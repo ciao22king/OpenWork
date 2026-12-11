@@ -218,23 +218,23 @@ fn validate_expression(expression: &Expression, scopes: &[HashSet<String>]) -> R
         }
         ExpressionKind::Call { name, arguments } => {
             let expected = match name.as_str() {
-                "arg" | "len" | "str" | "num" | "upper" | "lower" | "trim" | "abs" => {
+                "arg" | "len" | "str" | "num" | "upper" | "lower" | "trim" | "abs" | "sqrt" => {
                     Some("1 argument")
                 }
-                "contains" | "starts" | "ends" | "min" | "max" | "index" | "repeat" => {
+                "contains" | "starts" | "ends" | "min" | "max" | "index" | "repeat" | "pow" => {
                     Some("2 arguments")
                 }
-                "replace" | "sub" => Some("3 arguments"),
+                "replace" | "sub" | "clamp" => Some("3 arguments"),
                 "input" => Some("0 or 1 argument"),
                 _ => None,
             };
             let expected = expected
                 .ok_or_else(|| Error::new(expression.line, format!("unknown function `{name}`")))?;
             let allowed = match name.as_str() {
-                "contains" | "starts" | "ends" | "min" | "max" | "index" | "repeat" => {
+                "contains" | "starts" | "ends" | "min" | "max" | "index" | "repeat" | "pow" => {
                     arguments.len() == 2
                 }
-                "replace" | "sub" => arguments.len() == 3,
+                "replace" | "sub" | "clamp" => arguments.len() == 3,
                 "input" => arguments.len() <= 1,
                 _ => arguments.len() == 1,
             };

@@ -11,7 +11,8 @@ UTF-8 `.ow` source runs on each platform.
 - [`runner/`](runner): the `ow` command-line application. It owns process
   handling and starts the Go translator for `ow compile`.
 - [`c/`](c): the logic core, written in C and linked into the framework.
-  It does arithmetic, remainder, negation, and comparison.
+  It does arithmetic, remainder, negation, comparison, power, clamp, and
+  square root.
 - [`go/`](go): the translator. It scans a project with goroutines and builds
   the `.ow` wrapper.
 - [`examples/`](examples): runnable `.ow` programs.
@@ -121,6 +122,9 @@ Built-in functions:
 | `repeat(text, count)` | `text` repeated `count` times |
 | `sub(text, start, length)` | `length` characters of `text` from `start` |
 | `abs(number)` | absolute value |
+| `sqrt(number)` | square root |
+| `pow(base, exponent)` | base raised to exponent |
+| `clamp(value, min, max)` | value limited to the range |
 | `min(a, b)`, `max(a, b)` | smaller or larger number |
 | `input()`, `input(prompt)` | one line from standard input, with an optional prompt |
 

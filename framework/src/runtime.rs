@@ -411,6 +411,21 @@ impl<W: Write> Engine<'_, '_, W> {
                 let right = self.number_argument(&arguments[1], line, name)?;
                 logic_value(logic::maximum(left, right), line)
             }
+            "pow" => {
+                let base = self.number_argument(&arguments[0], line, name)?;
+                let exponent = self.number_argument(&arguments[1], line, name)?;
+                logic_value(logic::power(base, exponent), line)
+            }
+            "clamp" => {
+                let value = self.number_argument(&arguments[0], line, name)?;
+                let minimum = self.number_argument(&arguments[1], line, name)?;
+                let maximum = self.number_argument(&arguments[2], line, name)?;
+                logic_value(logic::clamp(value, minimum, maximum), line)
+            }
+            "sqrt" => logic_value(
+                logic::square_root(self.number_argument(&arguments[0], line, name)?),
+                line,
+            ),
             "input" => {
                 let prompt = if arguments.is_empty() {
                     String::new()

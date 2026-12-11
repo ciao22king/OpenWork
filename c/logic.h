@@ -23,6 +23,9 @@ ow_logic_status ow_logic_negate(double value, double *out);
 ow_logic_status ow_logic_absolute(double value, double *out);
 ow_logic_status ow_logic_minimum(double left, double right, double *out);
 ow_logic_status ow_logic_maximum(double left, double right, double *out);
+ow_logic_status ow_logic_power(double base, double exponent, double *out);
+ow_logic_status ow_logic_clamp(double value, double minimum, double maximum, double *out);
+ow_logic_status ow_logic_square_root(double value, double *out);
 
 /* Returns -1 (less), 0 (equal), 1 (greater), or 2 when a value is NaN. */
 int ow_logic_compare(double left, double right);

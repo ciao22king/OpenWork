@@ -27,6 +27,14 @@ extern "C" {
     fn ow_logic_absolute(value: c_double, out: *mut c_double) -> c_int;
     fn ow_logic_minimum(left: c_double, right: c_double, out: *mut c_double) -> c_int;
     fn ow_logic_maximum(left: c_double, right: c_double, out: *mut c_double) -> c_int;
+    fn ow_logic_power(base: c_double, exponent: c_double, out: *mut c_double) -> c_int;
+    fn ow_logic_clamp(
+        value: c_double,
+        minimum: c_double,
+        maximum: c_double,
+        out: *mut c_double,
+    ) -> c_int;
+    fn ow_logic_square_root(value: c_double, out: *mut c_double) -> c_int;
     fn ow_logic_compare(left: c_double, right: c_double) -> c_int;
 }
 
@@ -64,6 +72,27 @@ pub(crate) fn minimum(left: f64, right: f64) -> Result<f64, LogicError> {
 pub(crate) fn maximum(left: f64, right: f64) -> Result<f64, LogicError> {
     let mut result = 0.0;
     let status = unsafe { ow_logic_maximum(left, right, &mut result) };
+    status_result(status, result)
+}
+
+/// Base raised to an exponent, from the C logic core.
+pub(crate) fn power(base: f64, exponent: f64) -> Result<f64, LogicError> {
+    let mut result = 0.0;
+    let status = unsafe { ow_logic_power(base, exponent, &mut result) };
+    status_result(status, result)
+}
+
+/// Value limited to a range, from the C logic core.
+pub(crate) fn clamp(value: f64, minimum: f64, maximum: f64) -> Result<f64, LogicError> {
+    let mut result = 0.0;
+    let status = unsafe { ow_logic_clamp(value, minimum, maximum, &mut result) };
+    status_result(status, result)
+}
+
+/// Square root of a number, from the C logic core.
+pub(crate) fn square_root(value: f64) -> Result<f64, LogicError> {
+    let mut result = 0.0;
+    let status = unsafe { ow_logic_square_root(value, &mut result) };
     status_result(status, result)
 }
 

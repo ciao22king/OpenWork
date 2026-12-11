@@ -270,6 +270,23 @@ for i in 0..6 {
     }
 
     #[test]
+    fn supports_math_helpers_pow_clamp_sqrt() {
+        let mut output = Vec::new();
+
+        run(
+            r#"
+print pow(2, 10)
+print clamp(5, 0, 3)
+print sqrt(16)
+"#,
+            &mut output,
+        )
+        .unwrap();
+
+        assert_eq!(String::from_utf8(output).unwrap(), "1024\n3\n4\n");
+    }
+
+    #[test]
     fn supports_text_helpers_index_repeat_sub() {
         let mut output = Vec::new();
 

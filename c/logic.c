@@ -52,6 +52,27 @@ ow_logic_status ow_logic_maximum(double left, double right, double *out) {
     return finish(fmax(left, right), out);
 }
 
+ow_logic_status ow_logic_power(double base, double exponent, double *out) {
+    if (base == 0.0 && exponent < 0.0) {
+        return OW_LOGIC_DIVISION_BY_ZERO;
+    }
+    return finish(pow(base, exponent), out);
+}
+
+ow_logic_status ow_logic_clamp(double value, double minimum, double maximum, double *out) {
+    if (minimum > maximum) {
+        return OW_LOGIC_OUT_OF_RANGE;
+    }
+    return finish(fmin(fmax(value, minimum), maximum), out);
+}
+
+ow_logic_status ow_logic_square_root(double value, double *out) {
+    if (value < 0.0) {
+        return OW_LOGIC_OUT_OF_RANGE;
+    }
+    return finish(sqrt(value), out);
+}
+
 int ow_logic_compare(double left, double right) {
     if (isnan(left) || isnan(right)) {
         return 2;

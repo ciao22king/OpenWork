@@ -46,6 +46,10 @@ fn execute(args: &[String]) -> Result<(), String> {
         }
         [command, files @ ..] if command == "check" && !files.is_empty() => check_files(files),
         [command, path] if command == "new" => create_file(path),
+        [command, path] if command == "fmt" => format_file(path, false),
+        [command, flag, path] if command == "fmt" && (flag == "-w" || flag == "--write") => {
+            format_file(path, true)
+        }
         [command, directory] if command == "compile" => compile_directory(directory, None, false),
         [command, directory, flag]
             if command == "compile" && (flag == "--force" || flag == "-f") =>
@@ -173,6 +177,93 @@ fn create_file(path: &str) -> Result<(), String> {
     Ok(())
 }
 
+fn format_file(path: &str, write: bool) -> Result<(), String> {
+    let path = Path::new(path);
+    validate_extension(path)?;
+    let source = fs::read_to_string(path)
+        .map_err(|error| format!("could not read {}: {error}", path.display()))?;
+    let formatted = format_source(&source);
+    if write {
+        fs::write(path, &formatted)
+            .map_err(|error| format!("could not write {}: {error}", path.display()))?;
+        println!("Formatted {}", path.display());
+    } else {
+        print!("{}", formatted);
+    }
+    Ok(())
+}
+
+fn format_source(source: &str) -> String {
+    let mut output = String::new();
+    let mut depth: i32 = 0;
+    for raw_line in source.lines() {
+        let trimmed = raw_line.trim();
+        if trimmed.is_empty() {
+            output.push('\n');
+            continue;
+        }
+        let leading_closes = leading_closing_braces(trimmed);
+        let line_depth = (depth - leading_closes).max(0);
+        for _ in 0..line_depth {
+            output.push_str("  ");
+        }
+        output.push_str(trimmed);
+        output.push('\n');
+        depth += brace_delta(trimmed);
+        if depth < 0 {
+            depth = 0;
+        }
+    }
+    if !source.ends_with('\n') && output.ends_with('\n') {
+        output.pop();
+    }
+    output
+}
+
+fn leading_closing_braces(text: &str) -> i32 {
+    let mut count = 0;
+    for character in text.chars() {
+        if character == '}' {
+            count += 1;
+        } else if character == ' ' {
+            continue;
+        } else {
+            break;
+        }
+    }
+    count
+}
+
+fn brace_delta(text: &str) -> i32 {
+    let mut delta = 0;
+    let mut in_string = false;
+    let mut escaped = false;
+    let mut in_comment = false;
+    for character in text.chars() {
+        if in_comment {
+            continue;
+        }
+        if in_string {
+            if escaped {
+                escaped = false;
+            } else if character == '\\' {
+                escaped = true;
+            } else if character == '"' {
+                in_string = false;
+            }
+            continue;
+        }
+        match character {
+            '"' => in_string = true,
+            '#' => in_comment = true,
+            '{' => delta += 1,
+            '}' => delta -= 1,
+            _ => {}
+        }
+    }
+    delta
+}
+
 fn compile_directory(directory: &str, output: Option<&str>, force: bool) -> Result<(), String> {
     let directory = Path::new(directory);
     let generated = translator::create_wrapper(directory)?;
@@ -215,6 +306,7 @@ USAGE:\n\
   ow check <file.ow>...                 Validate one or more apps\n\
   ow new <file.ow>                      Create a starter app\n\
   ow compile <directory> [-o <file.ow>] [--force] Create the .ow wrapper for a project\n\
+  ow fmt <file.ow> [-w]                      Format an app (write in place with -w)\n\
   ow --version                          Show version\n\
   ow --help                             Show this help",
         env!("CARGO_PKG_VERSION")
