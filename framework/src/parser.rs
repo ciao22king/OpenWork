@@ -394,10 +394,7 @@ impl Parser {
         let mut left = self.parse_unary()?;
         let mut operator_count = 0;
 
-        loop {
-            let Some((operator, precedence)) = binary_operator(&self.peek().kind) else {
-                break;
-            };
+        while let Some((operator, precedence)) = binary_operator(&self.peek().kind) {
             if precedence < minimum_precedence {
                 break;
             }

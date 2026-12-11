@@ -94,6 +94,19 @@ func TestScanUsesGoroutinesForWideTrees(t *testing.T) {
 	}
 }
 
+func TestProjectNameForRelativePaths(t *testing.T) {
+	workingDirectory, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, want := projectName("."), filepath.Base(workingDirectory); got != want {
+		t.Fatalf("got %q, want %q", got, want)
+	}
+	if got, want := projectName("/tmp/app/./"), "app"; got != want {
+		t.Fatalf("got %q, want %q", got, want)
+	}
+}
+
 func TestQuoteKeepsTheWrapperValid(t *testing.T) {
 	if got := quote("a\"b\\c"); got != `"a\"b\\c"` {
 		t.Fatalf("got %s", got)

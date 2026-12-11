@@ -136,7 +136,7 @@ func Scan(root string) ([]Source, error) {
 
 // Wrapper builds the text of the `.ow` file for a project.
 func Wrapper(root string, sources []Source) string {
-	project := filepath.Base(filepath.Clean(root))
+	project := projectName(root)
 	var file strings.Builder
 	fmt.Fprintf(&file, "# OpenWork wrapper for the project in `%s`.\n", project)
 	file.WriteString("# Created by `ow compile`. The source code is not copied and not translated.\n")
@@ -157,6 +157,20 @@ func Wrapper(root string, sources []Source) string {
 		fmt.Fprintf(&file, "print %s\n", quote("  "+source.Relative))
 	}
 	return file.String()
+}
+
+// projectName is the directory name. `.` and `..` resolve to the real path.
+func projectName(root string) string {
+	cleaned := filepath.Clean(root)
+	name := filepath.Base(cleaned)
+	if name != "." && name != ".." {
+		return name
+	}
+	absolute, err := filepath.Abs(cleaned)
+	if err != nil {
+		return name
+	}
+	return filepath.Base(absolute)
 }
 
 func quote(value string) string {

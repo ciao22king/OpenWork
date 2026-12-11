@@ -122,6 +122,19 @@ fn check_one(path: &str) -> Result<(), String> {
     openwork_framework::check(&source).map_err(|error| report(path, &source, &error))
 }
 
+/// Name of the project directory. `.` and `..` have no file name, so resolve
+/// them to the real directory first.
+fn project_name(directory: &Path) -> Result<std::ffi::OsString, String> {
+    if let Some(name) = directory.file_name() {
+        return Ok(name.to_owned());
+    }
+    directory
+        .canonicalize()
+        .ok()
+        .and_then(|path| path.file_name().map(|name| name.to_owned()))
+        .ok_or_else(|| format!("could not determine project name: {}", directory.display()))
+}
+
 /// Add the source line to an error, so the user sees where it failed.
 fn report(path: &Path, source: &str, error: &openwork_framework::Error) -> String {
     let mut message = format!("{}: {error}", path.display());
@@ -154,11 +167,8 @@ fn compile_directory(directory: &str, output: Option<&str>) -> Result<(), String
     let output_path = match output {
         Some(path) => Path::new(path).to_owned(),
         None => {
-            let name = directory.file_name().ok_or_else(|| {
-                format!("could not determine project name: {}", directory.display())
-            })?;
-            let file_name = format!("{}.ow", name.to_string_lossy());
-            directory.with_file_name(file_name)
+            let name = project_name(directory)?;
+            directory.with_file_name(format!("{}.ow", name.to_string_lossy()))
         }
     };
     validate_extension(&output_path)?;
@@ -195,7 +205,7 @@ USAGE:\n\
 
 #[cfg(test)]
 mod tests {
-    use super::{execute, report, validate_extension};
+    use super::{execute, project_name, report, validate_extension};
     use std::path::Path;
 
     #[test]
@@ -209,6 +219,16 @@ mod tests {
         assert!(execute(&["install".to_owned(), "app.ow".to_owned()]).is_err());
         assert!(validate_extension(Path::new("app.txt")).is_err());
         assert!(validate_extension(Path::new("app.ow")).is_ok());
+    }
+
+    #[test]
+    fn finds_the_project_name_for_the_current_directory() {
+        let current = std::env::current_dir().unwrap();
+
+        assert_eq!(
+            project_name(Path::new(".")).unwrap(),
+            current.file_name().unwrap()
+        );
     }
 
     #[test]
