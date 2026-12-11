@@ -1,0 +1,12 @@
+let xs = [1, 2, 3]
+print xs
+print len(xs)
+print xs[1]
+print xs[0] + xs[2]
+
+let ys = append(xs, 4)
+print ys
+print xs
+
+print [1, 2] == [1, 2]
+print "abc"[1]

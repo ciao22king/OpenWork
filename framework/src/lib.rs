@@ -238,6 +238,30 @@ print fact(6)
     }
 
     #[test]
+    fn supports_lists_and_indexing() {
+        let source = r#"
+let xs = [1, 2, 3]
+print xs
+print len(xs)
+print xs[1]
+print xs[0] + xs[2]
+let ys = append(xs, 4)
+print ys
+print xs
+print [1, 2] == [1, 2]
+print "abc"[1]
+"#;
+        let mut output = Vec::new();
+
+        run(source, &mut output).unwrap();
+
+        assert_eq!(
+            String::from_utf8(output).unwrap(),
+            "[1, 2, 3]\n3\n2\n4\n[1, 2, 3, 4]\n[1, 2, 3]\ntrue\nb\n"
+        );
+    }
+
+    #[test]
     fn supports_break_and_continue() {
         let source = r#"
 let i = 0

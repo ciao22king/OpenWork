@@ -28,6 +28,11 @@ pub(crate) enum ExpressionKind {
         name: String,
         arguments: Vec<Expression>,
     },
+    List(Vec<Expression>),
+    Index {
+        target: Box<Expression>,
+        index: Box<Expression>,
+    },
 }
 
 #[derive(Debug, Clone)]
@@ -318,27 +323,27 @@ fn validate_expression(
                     | "index"
                     | "repeat"
                     | "pow"
+                    | "append"
                     | "replace"
                     | "sub"
                     | "clamp"
                     | "input"
             );
             if is_builtin {
-                let expected =
-                    match name.as_str() {
-                        "arg" | "len" | "str" | "num" | "upper" | "lower" | "trim" | "abs"
-                        | "sqrt" => Some("1 argument"),
-                        "contains" | "starts" | "ends" | "min" | "max" | "index" | "repeat"
-                        | "pow" => Some("2 arguments"),
-                        "replace" | "sub" | "clamp" => Some("3 arguments"),
-                        "input" => Some("0 or 1 argument"),
-                        _ => None,
-                    };
+                let expected = match name.as_str() {
+                    "arg" | "len" | "str" | "num" | "upper" | "lower" | "trim" | "abs" | "sqrt" => {
+                        Some("1 argument")
+                    }
+                    "contains" | "starts" | "ends" | "min" | "max" | "index" | "repeat" | "pow"
+                    | "append" => Some("2 arguments"),
+                    "replace" | "sub" | "clamp" => Some("3 arguments"),
+                    "input" => Some("0 or 1 argument"),
+                    _ => None,
+                };
                 let expected = expected.expect("builtin has an arity");
                 let allowed = match name.as_str() {
-                    "contains" | "starts" | "ends" | "min" | "max" | "index" | "repeat" | "pow" => {
-                        arguments.len() == 2
-                    }
+                    "contains" | "starts" | "ends" | "min" | "max" | "index" | "repeat" | "pow"
+                    | "append" => arguments.len() == 2,
                     "replace" | "sub" | "clamp" => arguments.len() == 3,
                     "input" => arguments.len() <= 1,
                     _ => arguments.len() == 1,
@@ -370,6 +375,16 @@ fn validate_expression(
                 validate_expression(argument, scopes, functions)?;
             }
             Ok(())
+        }
+        ExpressionKind::List(elements) => {
+            for element in elements {
+                validate_expression(element, scopes, functions)?;
+            }
+            Ok(())
+        }
+        ExpressionKind::Index { target, index } => {
+            validate_expression(target, scopes, functions)?;
+            validate_expression(index, scopes, functions)
         }
     }
 }
@@ -702,41 +717,92 @@ impl Parser {
     }
 
     fn parse_primary(&mut self) -> Result<Expression, Error> {
-        let token = self.advance().clone();
-        match token.kind {
-            TokenKind::String(value) => Ok(Expression {
-                kind: ExpressionKind::Literal(Literal::String(value)),
-                line: token.line,
-            }),
-            TokenKind::Number(value) => Ok(Expression {
-                kind: ExpressionKind::Literal(Literal::Number(value)),
-                line: token.line,
-            }),
-            TokenKind::LeftParen => {
-                let expression = self.parse_expression()?;
-                self.consume(TokenKind::RightParen, "expected `)` after expression")?;
-                Ok(expression)
-            }
-            TokenKind::Identifier(name) if name == "true" || name == "false" => Ok(Expression {
-                kind: ExpressionKind::Literal(Literal::Boolean(name == "true")),
-                line: token.line,
-            }),
-            TokenKind::Identifier(name) => {
-                if self.matches(&TokenKind::LeftParen) {
-                    let arguments = self.parse_arguments()?;
-                    Ok(Expression {
-                        kind: ExpressionKind::Call { name, arguments },
-                        line: token.line,
-                    })
-                } else {
-                    Ok(Expression {
-                        kind: ExpressionKind::Variable(name),
-                        line: token.line,
-                    })
+        let token = self.peek().clone();
+        let mut expression = match token.kind {
+            TokenKind::LeftBracket => {
+                self.advance();
+                let mut elements = Vec::new();
+                if !self.check(&TokenKind::RightBracket) {
+                    loop {
+                        elements.push(self.parse_expression()?);
+                        if self.check(&TokenKind::Comma) {
+                            self.advance();
+                        } else {
+                            break;
+                        }
+                    }
+                }
+                let line = token.line;
+                self.consume(TokenKind::RightBracket, "expected `]` after list")?;
+                Expression {
+                    kind: ExpressionKind::List(elements),
+                    line,
                 }
             }
-            _ => Err(Error::new(token.line, "expected an expression")),
+            TokenKind::String(value) => {
+                self.advance();
+                Expression {
+                    kind: ExpressionKind::Literal(Literal::String(value)),
+                    line: token.line,
+                }
+            }
+            TokenKind::Number(value) => {
+                self.advance();
+                Expression {
+                    kind: ExpressionKind::Literal(Literal::Number(value)),
+                    line: token.line,
+                }
+            }
+            TokenKind::LeftParen => {
+                self.advance();
+                let expression = self.parse_expression()?;
+                self.consume(TokenKind::RightParen, "expected `)` after expression")?;
+                expression
+            }
+            TokenKind::Identifier(name) if name == "true" || name == "false" => {
+                self.advance();
+                Expression {
+                    kind: ExpressionKind::Literal(Literal::Boolean(name == "true")),
+                    line: token.line,
+                }
+            }
+            TokenKind::Identifier(name) => {
+                self.advance();
+                if self.matches(&TokenKind::LeftParen) {
+                    let arguments = self.parse_arguments()?;
+                    Expression {
+                        kind: ExpressionKind::Call { name, arguments },
+                        line: token.line,
+                    }
+                } else {
+                    Expression {
+                        kind: ExpressionKind::Variable(name),
+                        line: token.line,
+                    }
+                }
+            }
+            _ => {
+                let token = self.advance().clone();
+                return Err(Error::new(token.line, "expected an expression"));
+            }
+        };
+
+        // Postfix indexing: expr[index]
+        while self.check(&TokenKind::LeftBracket) {
+            self.advance();
+            let index = self.parse_expression()?;
+            let line = expression.line;
+            self.consume(TokenKind::RightBracket, "expected `]` after index")?;
+            expression = Expression {
+                kind: ExpressionKind::Index {
+                    target: Box::new(expression),
+                    index: Box::new(index),
+                },
+                line,
+            };
         }
+
+        Ok(expression)
     }
 
     fn parse_arguments(&mut self) -> Result<Vec<Expression>, Error> {

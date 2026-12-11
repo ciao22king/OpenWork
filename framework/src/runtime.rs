@@ -15,6 +15,7 @@ pub enum Value {
     String(String),
     Number(f64),
     Boolean(bool),
+    List(Vec<Value>),
 }
 
 impl fmt::Display for Value {
@@ -23,6 +24,16 @@ impl fmt::Display for Value {
             Self::String(value) => f.write_str(value),
             Self::Number(value) => write!(f, "{value}"),
             Self::Boolean(value) => write!(f, "{value}"),
+            Self::List(values) => {
+                write!(f, "[")?;
+                for (index, value) in values.iter().enumerate() {
+                    if index > 0 {
+                        write!(f, ", ")?;
+                    }
+                    write!(f, "{value}")?;
+                }
+                write!(f, "]")
+            }
         }
     }
 }
@@ -243,6 +254,35 @@ impl<W: Write> Engine<'_, '_, W> {
                 right,
             } => self.evaluate_binary(left, *operator, right, expression.line),
             ExpressionKind::Call { name, arguments } => self.call(name, arguments, expression.line),
+            ExpressionKind::List(elements) => {
+                let mut values = Vec::with_capacity(elements.len());
+                for element in elements {
+                    values.push(self.evaluate(element)?);
+                }
+                Ok(Value::List(values))
+            }
+            ExpressionKind::Index { target, index } => {
+                let target = self.evaluate(target)?;
+                let index = self.evaluate(index)?.as_index(expression.line)?;
+                match target {
+                    Value::List(values) => values.get(index).cloned().ok_or_else(|| {
+                        Error::new(
+                            expression.line,
+                            format!("list index {index} is out of range"),
+                        )
+                    }),
+                    Value::String(text) => {
+                        let ch = text.chars().nth(index).ok_or_else(|| {
+                            Error::new(
+                                expression.line,
+                                format!("string index {index} is out of range"),
+                            )
+                        })?;
+                        Ok(Value::String(ch.to_string()))
+                    }
+                    _ => Err(type_error(expression.line, "expected a list or string")),
+                }
+            }
         }
     }
 
@@ -321,7 +361,8 @@ impl<W: Write> Engine<'_, '_, W> {
             }
             "len" => match self.evaluate(&arguments[0])? {
                 Value::String(value) => Ok(Value::Number(value.chars().count() as f64)),
-                _ => Err(Error::new(line, "`len` expects a string argument")),
+                Value::List(value) => Ok(Value::Number(value.len() as f64)),
+                _ => Err(Error::new(line, "`len` expects a string or list argument")),
             },
             "str" => Ok(Value::String(self.evaluate(&arguments[0])?.to_string())),
             "num" => {
@@ -372,6 +413,20 @@ impl<W: Write> Engine<'_, '_, W> {
                 let from = self.text_argument(&arguments[1], line, name)?;
                 let to = self.text_argument(&arguments[2], line, name)?;
                 Ok(Value::String(text.replace(&from, &to)))
+            }
+            "append" => {
+                let list = self.evaluate(&arguments[0])?;
+                let value = self.evaluate(&arguments[1])?;
+                match list {
+                    Value::List(mut values) => {
+                        values.push(value);
+                        Ok(Value::List(values))
+                    }
+                    _ => Err(type_error(
+                        line,
+                        "`append` expects a list as its first argument",
+                    )),
+                }
             }
             "abs" => logic_value(
                 logic::absolute(self.number_argument(&arguments[0], line, name)?),

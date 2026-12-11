@@ -77,6 +77,7 @@ Try the included examples:
 - `ow run examples/for.ow`: a `for` loop over a number range.
 - `ow run examples/strings.ow`: text and number helpers.
 - `ow run examples/functions.ow`: functions and recursion.
+- `ow run examples/lists.ow`: lists and indexing.
 - `printf 'Ada\n41\n' | ow run examples/input.ow`: standard input.
 
 ## `.ow` language
@@ -102,6 +103,7 @@ The runtime supports strings, numbers, booleans, variables, `print`,
 arithmetic (`+`, `-`, `*`, `/`, `%`), comparisons, equality, boolean operators
 (`and`, `or`, `not` or `!`), `if`/`else` (including `else if` chains), `while`, `for name in
 start..end { ... }`, and `fn name(params) { ... }` with `return`.
+Lists use `[a, b]` and indexing `list[index]` (strings support indexing too).
 Inside a loop, `break` leaves it and `continue` starts the next round.
 Strings support `\"`, `\\`, `\n`, `\r`, and `\t`. Statements are separated
 by a newline or `;`; `#` starts a comment.
@@ -120,6 +122,7 @@ Built-in functions:
 | `starts(text, prefix)`, `ends(text, suffix)` | `true` when the text starts or ends with the value |
 | `replace(text, from, to)` | the text with every `from` changed to `to` |
 | `index(text, part)` | position of `part` in `text` (0-based), or `-1` |
+| `append(list, value)` | a new list with `value` added at the end |
 | `repeat(text, count)` | `text` repeated `count` times |
 | `sub(text, start, length)` | `length` characters of `text` from `start` |
 | `abs(number)` | absolute value |
