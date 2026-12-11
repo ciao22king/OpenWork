@@ -1,0 +1,6 @@
+# Read one line from standard input.
+let name = input("Your name: ")
+print "Hello, " + name + "!"
+
+let age = num(input("Your age: "))
+print "Next year you are " + str(age + 1) + "."

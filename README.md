@@ -6,52 +6,74 @@ UTF-8 `.ow` source runs on each platform.
 
 ## Workspace layout
 
-- [`framework/`](framework): lexer, parser, validator, runtime, and Rust API.
-- [`runner/`](runner): the `ow` command-line application.
+- [`framework/`](framework): the `.ow` lexer, parser, validator, and runtime.
+  The runtime gets its numeric logic from the C core.
+- [`runner/`](runner): the `ow` command-line application. It owns process
+  handling and starts the Go translator for `ow compile`.
+- [`c/`](c): the logic core, written in C and linked into the framework.
+  It does arithmetic, remainder, negation, and comparison.
+- [`go/`](go): the translator. It scans a project with goroutines and builds
+  the `.ow` wrapper.
 - [`examples/`](examples): runnable `.ow` programs.
 
 ## Build and test
 
-Install Rust 1.70 or newer, then:
+Install Rust 1.70 or newer and Go 1.21 or newer. The framework compiles the C
+logic core with your system C compiler, so keep `cc` (GCC, Clang, or MSVC)
+available.
 
 ```sh
 cargo test
 cargo build --release
+cd go && go build -o ../target/release/ ./cmd/ow-translate
 ```
 
 The runner is `target/release/ow` (Windows: `target/release/ow.exe`). To
 cross-compile, install the desired Rust target and its platform linker, then
 build the runner package for that target with Cargo.
 
+`ow compile` needs the Go translator. The runner looks for `ow-translate` in
+`OW_TRANSLATOR`, then next to the `ow` binary, then on `PATH`.
+
 ## Use the runner
 
 ```sh
 ow new hello.ow
 ow check hello.ow
+ow check hello.ow arguments.ow
+cat app.ow | ow run - -- first-argument
 ow run hello.ow
 ow run app.ow -- first-argument second-argument
+printf 'Ada\n' | ow run examples/input.ow
 ow compile ./my-project
 ow compile ./my-project -o my-app.ow
 ```
 
 `ow new` refuses to overwrite an existing file. Application arguments are
 available to the program by zero-based index: `arg(0)` returns the first value.
+`ow run -` reads the app from standard input. `ow check` accepts one or more
+files and reports every failure.
 
-`ow compile` finds `.py`, `.rs`, `.go`, `.c`, `.cc`, `.cpp`, and `.cxx` files
-recursively and translates the supported console-program subset into one
-validated `.ow` file. The default output is a sibling named after the project
-directory; use `-o` to choose another `.ow` path. It never overwrites an
-existing output. This is a limited source translator, not a complete
-implementation of those languages: imports/includes are skipped, and
-unsupported syntax or external-library behavior is rejected or unavailable.
-The supported subset includes simple variable assignments, arithmetic,
-`print`/`println`/`printf`-style single-value output, `if`, and `while`
-(Go's condition-only `for` is translated to `while`). Translated programs are
-validated before the output file is created.
+`ow compile` creates one small `.ow` wrapper for a project. It finds `.py`,
+`.rs`, `.go`, `.c`, `.cc`, `.cpp`, and `.cxx` files recursively, then writes
+only the project name and the list of files. It does not copy, rewrite or
+translate your code: the sources stay in their own files, so you keep coding
+normally with your own language and tools. `ow run project.ow` prints the
+project name and the file list; it does not execute the sources. The default
+output is a sibling named after the project directory; use `-o` to choose
+another `.ow` path. It never overwrites an existing output. Hidden files,
+hidden directories, and `target`, `build`, `dist`, `vendor`, and
+`node_modules` are skipped. Run `ow compile` again after you add or rename
+source files. The runner validates the wrapper before it creates the output
+file.
 
-Try the included example with `ow run examples/hello.ow`.
-The [`arguments.ow`](examples/arguments.ow) example demonstrates passing
-arguments to an app.
+Try the included examples:
+
+- `ow run examples/hello.ow`: variables, arithmetic, and control flow.
+- `ow run examples/arguments.ow -- Ada`: command-line arguments.
+- `ow run examples/loops.ow`: `break` and `continue` in a loop.
+- `ow run examples/strings.ow`: text and number helpers.
+- `printf 'Ada\n41\n' | ow run examples/input.ow`: standard input.
 
 ## `.ow` language
 
@@ -74,10 +96,30 @@ if count == limit and not false {
 
 The runtime supports strings, numbers, booleans, variables, `print`,
 arithmetic (`+`, `-`, `*`, `/`, `%`), comparisons, equality, boolean operators
-(`and`, `or`, `not` or `!`), `if`/`else`, and `while`. Strings support `\"`,
-`\\`, `\n`, `\r`, and `\t`. `len(string)` counts Unicode characters, `str(value)`
-converts a value to text, and `arg(index)` reads command-line arguments.
-Statements are separated by a newline or `;`; `#` starts a comment.
+(`and`, `or`, `not` or `!`), `if`/`else` (including `else if` chains), and
+`while`. Inside a loop, `break` leaves it and `continue` starts the next
+round. Strings support `\"`, `\\`, `\n`, `\r`, and `\t`. Statements are
+separated by a newline or `;`; `#` starts a comment.
+
+Built-in functions:
+
+| Function | Result |
+| --- | --- |
+| `arg(index)` | command-line argument at a zero-based index |
+| `len(text)` | number of Unicode characters |
+| `str(value)` | the value as text |
+| `num(text)` | text as a number; fails when the text is not a number |
+| `upper(text)`, `lower(text)` | text in upper or lower case |
+| `trim(text)` | text without spaces at both ends |
+| `contains(text, part)` | `true` when `text` contains `part` |
+| `starts(text, prefix)`, `ends(text, suffix)` | `true` when the text starts or ends with the value |
+| `replace(text, from, to)` | the text with every `from` changed to `to` |
+| `abs(number)` | absolute value |
+| `min(a, b)`, `max(a, b)` | smaller or larger number |
+| `input()`, `input(prompt)` | one line from standard input, with an optional prompt |
+
+`abs`, `min`, and `max` run in the C logic core. When a program fails, `ow`
+prints the error and the source line it comes from.
 
 `ow check` parses and validates variable references before execution. Runtime
 errors include the source line. The default runtime also enforces a one-million
@@ -101,6 +143,9 @@ let program = compile("print \"Hello from Rust\"")?;
 Runtime::default().execute(&program, &[], &mut std::io::stdout())?;
 # Ok::<(), Box<dyn std::error::Error>>(())
 ```
+
+A Rust host can give `input()` its own reader with
+`Runtime::with_input(Box::new(reader))`; `execute` takes `&mut self`.
 
 The current runtime focuses on portable console apps. Native GUI toolkits,
 networking, filesystem APIs, and sandboxing are not included.

@@ -87,6 +87,12 @@ pub(crate) enum Statement {
         body: Vec<Statement>,
         line: usize,
     },
+    Break {
+        line: usize,
+    },
+    Continue {
+        line: usize,
+    },
 }
 
 pub(crate) fn parse(tokens: Vec<Token>) -> Result<Vec<Statement>, Error> {
@@ -94,6 +100,7 @@ pub(crate) fn parse(tokens: Vec<Token>) -> Result<Vec<Statement>, Error> {
         tokens,
         current: 0,
         block_depth: 0,
+        loop_depth: 0,
         expression_depth: 0,
     };
     parser.parse_statements(false)
@@ -156,6 +163,7 @@ fn validate_statements(
                 scopes.pop();
                 body_result?;
             }
+            Statement::Break { .. } | Statement::Continue { .. } => {}
         }
     }
     Ok(())
@@ -180,19 +188,27 @@ fn validate_expression(expression: &Expression, scopes: &[HashSet<String>]) -> R
             validate_expression(right, scopes)
         }
         ExpressionKind::Call { name, arguments } => {
-            let expected_arguments = match name.as_str() {
-                "arg" | "len" | "str" => 1,
-                _ => {
-                    return Err(Error::new(
-                        expression.line,
-                        format!("unknown function `{name}`"),
-                    ));
+            let expected = match name.as_str() {
+                "arg" | "len" | "str" | "num" | "upper" | "lower" | "trim" | "abs" => {
+                    Some("1 argument")
                 }
+                "contains" | "starts" | "ends" | "min" | "max" => Some("2 arguments"),
+                "replace" => Some("3 arguments"),
+                "input" => Some("0 or 1 argument"),
+                _ => None,
             };
-            if arguments.len() != expected_arguments {
+            let expected = expected
+                .ok_or_else(|| Error::new(expression.line, format!("unknown function `{name}`")))?;
+            let allowed = match name.as_str() {
+                "contains" | "starts" | "ends" | "min" | "max" => arguments.len() == 2,
+                "replace" => arguments.len() == 3,
+                "input" => arguments.len() <= 1,
+                _ => arguments.len() == 1,
+            };
+            if !allowed {
                 return Err(Error::new(
                     expression.line,
-                    format!("function `{name}` expects {expected_arguments} argument"),
+                    format!("function `{name}` expects {expected}"),
                 ));
             }
             for argument in arguments {
@@ -207,6 +223,7 @@ struct Parser {
     tokens: Vec<Token>,
     current: usize,
     block_depth: usize,
+    loop_depth: usize,
     expression_depth: usize,
 }
 
@@ -254,6 +271,24 @@ impl Parser {
             }),
             "if" => self.parse_if(token.line),
             "while" => self.parse_while(token.line),
+            "break" => {
+                if self.loop_depth == 0 {
+                    return Err(Error::new(
+                        token.line,
+                        "`break` is only allowed inside a loop",
+                    ));
+                }
+                Ok(Statement::Break { line: token.line })
+            }
+            "continue" => {
+                if self.loop_depth == 0 {
+                    return Err(Error::new(
+                        token.line,
+                        "`continue` is only allowed inside a loop",
+                    ));
+                }
+                Ok(Statement::Continue { line: token.line })
+            }
             _ => Err(Error::new(
                 token.line,
                 format!("unknown statement `{keyword}`"),
@@ -292,7 +327,16 @@ impl Parser {
             Some(TokenKind::Identifier(keyword)) if keyword == "else"
         ) {
             self.current = lookahead + 1;
-            self.parse_block()?
+            if matches!(
+                self.peek().kind,
+                TokenKind::Identifier(ref keyword) if keyword == "if"
+            ) {
+                let else_line = self.peek().line;
+                self.advance();
+                vec![self.parse_if(else_line)?]
+            } else {
+                self.parse_block()?
+            }
         } else {
             Vec::new()
         };
@@ -307,10 +351,12 @@ impl Parser {
 
     fn parse_while(&mut self, line: usize) -> Result<Statement, Error> {
         let condition = self.parse_expression()?;
-        let body = self.parse_block()?;
+        self.loop_depth += 1;
+        let body = self.parse_block();
+        self.loop_depth -= 1;
         Ok(Statement::While {
             condition,
-            body,
+            body: body?,
             line,
         })
     }
@@ -319,6 +365,7 @@ impl Parser {
         self.consume(TokenKind::LeftBrace, "expected `{` before block")?;
         self.block_depth += 1;
         if self.block_depth > 128 {
+            self.block_depth -= 1;
             return Err(Error::new(self.peek().line, "block nesting limit exceeded"));
         }
         let result = self.parse_statements(true);
@@ -537,6 +584,18 @@ fn binary_operator(kind: &TokenKind) -> Option<(BinaryOperator, u8)> {
 fn is_keyword(name: &str) -> bool {
     matches!(
         name,
-        "let" | "set" | "print" | "if" | "else" | "while" | "true" | "false" | "and" | "or" | "not"
+        "let"
+            | "set"
+            | "print"
+            | "if"
+            | "else"
+            | "while"
+            | "break"
+            | "continue"
+            | "true"
+            | "false"
+            | "and"
+            | "or"
+            | "not"
     )
 }

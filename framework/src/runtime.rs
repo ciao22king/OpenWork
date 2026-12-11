@@ -1,7 +1,8 @@
 use std::collections::HashMap;
 use std::fmt;
-use std::io::Write;
+use std::io::{BufRead, Write};
 
+use crate::logic::{self, LogicError, Operation};
 use crate::parser::{
     BinaryOperator, Expression, ExpressionKind, Literal, Statement, UnaryOperator,
 };
@@ -28,6 +29,7 @@ impl fmt::Display for Value {
 
 pub struct Runtime {
     execution_limit: usize,
+    input: Option<Box<dyn BufRead>>,
 }
 
 impl Default for Runtime {
@@ -38,11 +40,20 @@ impl Default for Runtime {
 
 impl Runtime {
     pub fn new(execution_limit: usize) -> Self {
-        Self { execution_limit }
+        Self {
+            execution_limit,
+            input: None,
+        }
+    }
+
+    /// Read `input()` from a custom reader instead of standard input.
+    pub fn with_input(mut self, input: Box<dyn BufRead>) -> Self {
+        self.input = Some(input);
+        self
     }
 
     pub fn execute(
-        &self,
+        &mut self,
         program: &Program,
         args: &[String],
         output: &mut impl Write,
@@ -51,23 +62,34 @@ impl Runtime {
             scopes: vec![HashMap::new()],
             args,
             output,
+            input: self.input.as_deref_mut(),
+            scope_pool: Vec::new(),
             steps: 0,
             execution_limit: self.execution_limit,
         };
-        engine.execute_statements(&program.statements)
+        engine.execute_statements(&program.statements).map(|_| ())
     }
 }
 
-struct Engine<'a, W> {
+struct Engine<'a, 'input, W> {
     scopes: Vec<HashMap<String, Value>>,
     args: &'a [String],
     output: &'a mut W,
+    input: Option<&'input mut (dyn BufRead + 'static)>,
+    scope_pool: Vec<HashMap<String, Value>>,
     steps: usize,
     execution_limit: usize,
 }
 
-impl<W: Write> Engine<'_, W> {
-    fn execute_statements(&mut self, statements: &[Statement]) -> Result<(), Error> {
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Flow {
+    None,
+    Continue,
+    Break,
+}
+
+impl<W: Write> Engine<'_, '_, W> {
+    fn execute_statements(&mut self, statements: &[Statement]) -> Result<Flow, Error> {
         for statement in statements {
             self.tick(statement_line(statement))?;
             match statement {
@@ -104,10 +126,13 @@ impl<W: Write> Engine<'_, W> {
                     line,
                 } => {
                     let condition = self.evaluate(condition)?.as_boolean(*line)?;
-                    if condition {
-                        self.execute_block(then_branch)?;
+                    let flow = if condition {
+                        self.execute_block(then_branch)?
                     } else {
-                        self.execute_block(else_branch)?;
+                        self.execute_block(else_branch)?
+                    };
+                    if flow != Flow::None {
+                        return Ok(flow);
                     }
                 }
                 Statement::While {
@@ -119,21 +144,31 @@ impl<W: Write> Engine<'_, W> {
                     if !self.evaluate(condition)?.as_boolean(*line)? {
                         break;
                     }
-                    self.execute_block(body)?;
+                    match self.execute_block(body)? {
+                        Flow::Break => break,
+                        Flow::None | Flow::Continue => {}
+                    }
                 },
+                Statement::Break { .. } => return Ok(Flow::Break),
+                Statement::Continue { .. } => return Ok(Flow::Continue),
             }
         }
-        Ok(())
+        Ok(Flow::None)
     }
 
-    fn execute_block(&mut self, statements: &[Statement]) -> Result<(), Error> {
-        self.scopes.push(HashMap::new());
+    fn execute_block(&mut self, statements: &[Statement]) -> Result<Flow, Error> {
+        let mut scope = self.scope_pool.pop().unwrap_or_default();
+        scope.clear();
+        self.scopes.push(scope);
         let result = self.execute_statements(statements);
-        self.scopes.pop();
+        if let Some(mut scope) = self.scopes.pop() {
+            scope.clear();
+            self.scope_pool.push(scope);
+        }
         result
     }
 
-    fn evaluate(&self, expression: &Expression) -> Result<Value, Error> {
+    fn evaluate(&mut self, expression: &Expression) -> Result<Value, Error> {
         match &expression.kind {
             ExpressionKind::Literal(literal) => Ok(match literal {
                 Literal::String(value) => Value::String(value.clone()),
@@ -155,7 +190,7 @@ impl<W: Write> Engine<'_, W> {
                     UnaryOperator::Not => Ok(Value::Boolean(!value.as_boolean(expression.line)?)),
                     UnaryOperator::Negate => {
                         let number = value.as_number(expression.line)?;
-                        checked_number(-number, expression.line)
+                        logic_number(Operation::Negate, number, 0.0, expression.line)
                     }
                 }
             }
@@ -164,41 +199,12 @@ impl<W: Write> Engine<'_, W> {
                 operator,
                 right,
             } => self.evaluate_binary(left, *operator, right, expression.line),
-            ExpressionKind::Call { name, arguments } => {
-                let argument = self.evaluate(&arguments[0])?;
-                match name.as_str() {
-                    "arg" => {
-                        let index = argument.as_index(expression.line)?;
-                        self.args
-                            .get(index)
-                            .cloned()
-                            .map(Value::String)
-                            .ok_or_else(|| {
-                                Error::new(
-                                    expression.line,
-                                    format!("argument index {index} is out of range"),
-                                )
-                            })
-                    }
-                    "len" => match argument {
-                        Value::String(value) => Ok(Value::Number(value.chars().count() as f64)),
-                        _ => Err(Error::new(
-                            expression.line,
-                            "`len` expects a string argument",
-                        )),
-                    },
-                    "str" => Ok(Value::String(argument.to_string())),
-                    _ => Err(Error::new(
-                        expression.line,
-                        format!("unknown function `{name}`"),
-                    )),
-                }
-            }
+            ExpressionKind::Call { name, arguments } => self.call(name, arguments, expression.line),
         }
     }
 
     fn evaluate_binary(
-        &self,
+        &mut self,
         left: &Expression,
         operator: BinaryOperator,
         right: &Expression,
@@ -219,7 +225,9 @@ impl<W: Write> Engine<'_, W> {
         let right_value = self.evaluate(right)?;
         match operator {
             BinaryOperator::Add => match (left_value, right_value) {
-                (Value::Number(left), Value::Number(right)) => checked_number(left + right, line),
+                (Value::Number(left), Value::Number(right)) => {
+                    logic_number(Operation::Add, left, right, line)
+                }
                 (Value::String(mut left), Value::String(right)) => {
                     left.push_str(&right);
                     Ok(Value::String(left))
@@ -232,17 +240,14 @@ impl<W: Write> Engine<'_, W> {
             | BinaryOperator::Remainder => {
                 let left = left_value.as_number(line)?;
                 let right = right_value.as_number(line)?;
-                let result = match operator {
-                    BinaryOperator::Subtract => left - right,
-                    BinaryOperator::Multiply => left * right,
-                    BinaryOperator::Divide if right != 0.0 => left / right,
-                    BinaryOperator::Remainder if right != 0.0 => left % right,
-                    BinaryOperator::Divide | BinaryOperator::Remainder => {
-                        return Err(Error::new(line, "division by zero"));
-                    }
+                let operation = match operator {
+                    BinaryOperator::Subtract => Operation::Subtract,
+                    BinaryOperator::Multiply => Operation::Multiply,
+                    BinaryOperator::Divide => Operation::Divide,
+                    BinaryOperator::Remainder => Operation::Remainder,
                     _ => unreachable!(),
                 };
-                checked_number(result, line)
+                logic_number(operation, left, right, line)
             }
             BinaryOperator::Equal => Ok(Value::Boolean(left_value == right_value)),
             BinaryOperator::NotEqual => Ok(Value::Boolean(left_value != right_value)),
@@ -254,6 +259,146 @@ impl<W: Write> Engine<'_, W> {
             }
             BinaryOperator::And | BinaryOperator::Or => unreachable!(),
         }
+    }
+
+    fn call(&mut self, name: &str, arguments: &[Expression], line: usize) -> Result<Value, Error> {
+        match name {
+            "arg" => {
+                let index = self.evaluate(&arguments[0])?.as_index(line)?;
+                self.args
+                    .get(index)
+                    .cloned()
+                    .map(Value::String)
+                    .ok_or_else(|| {
+                        Error::new(line, format!("argument index {index} is out of range"))
+                    })
+            }
+            "len" => match self.evaluate(&arguments[0])? {
+                Value::String(value) => Ok(Value::Number(value.chars().count() as f64)),
+                _ => Err(Error::new(line, "`len` expects a string argument")),
+            },
+            "str" => Ok(Value::String(self.evaluate(&arguments[0])?.to_string())),
+            "num" => {
+                let text = self.text_argument(&arguments[0], line, name)?;
+                let trimmed = text.trim();
+                match trimmed
+                    .parse::<f64>()
+                    .ok()
+                    .filter(|value| value.is_finite())
+                {
+                    Some(value) => Ok(Value::Number(value)),
+                    None => Err(Error::new(
+                        line,
+                        format!("`num` cannot read `{trimmed}` as a number"),
+                    )),
+                }
+            }
+            "upper" => Ok(Value::String(
+                self.text_argument(&arguments[0], line, name)?
+                    .to_uppercase(),
+            )),
+            "lower" => Ok(Value::String(
+                self.text_argument(&arguments[0], line, name)?
+                    .to_lowercase(),
+            )),
+            "trim" => Ok(Value::String(
+                self.text_argument(&arguments[0], line, name)?
+                    .trim()
+                    .to_owned(),
+            )),
+            "contains" => {
+                let text = self.text_argument(&arguments[0], line, name)?;
+                let part = self.text_argument(&arguments[1], line, name)?;
+                Ok(Value::Boolean(text.contains(&part)))
+            }
+            "starts" => {
+                let text = self.text_argument(&arguments[0], line, name)?;
+                let prefix = self.text_argument(&arguments[1], line, name)?;
+                Ok(Value::Boolean(text.starts_with(&prefix)))
+            }
+            "ends" => {
+                let text = self.text_argument(&arguments[0], line, name)?;
+                let suffix = self.text_argument(&arguments[1], line, name)?;
+                Ok(Value::Boolean(text.ends_with(&suffix)))
+            }
+            "replace" => {
+                let text = self.text_argument(&arguments[0], line, name)?;
+                let from = self.text_argument(&arguments[1], line, name)?;
+                let to = self.text_argument(&arguments[2], line, name)?;
+                Ok(Value::String(text.replace(&from, &to)))
+            }
+            "abs" => logic_value(
+                logic::absolute(self.number_argument(&arguments[0], line, name)?),
+                line,
+            ),
+            "min" => {
+                let left = self.number_argument(&arguments[0], line, name)?;
+                let right = self.number_argument(&arguments[1], line, name)?;
+                logic_value(logic::minimum(left, right), line)
+            }
+            "max" => {
+                let left = self.number_argument(&arguments[0], line, name)?;
+                let right = self.number_argument(&arguments[1], line, name)?;
+                logic_value(logic::maximum(left, right), line)
+            }
+            "input" => {
+                let prompt = if arguments.is_empty() {
+                    String::new()
+                } else {
+                    self.text_argument(&arguments[0], line, name)?
+                };
+                self.read_line(&prompt, line).map(Value::String)
+            }
+            _ => Err(Error::new(line, format!("unknown function `{name}`"))),
+        }
+    }
+
+    fn text_argument(
+        &mut self,
+        expression: &Expression,
+        line: usize,
+        function: &str,
+    ) -> Result<String, Error> {
+        match self.evaluate(expression)? {
+            Value::String(value) => Ok(value),
+            _ => Err(Error::new(
+                line,
+                format!("`{function}` expects a string argument"),
+            )),
+        }
+    }
+
+    fn number_argument(
+        &mut self,
+        expression: &Expression,
+        line: usize,
+        function: &str,
+    ) -> Result<f64, Error> {
+        self.evaluate(expression)?
+            .as_number(line)
+            .map_err(|_| Error::new(line, format!("`{function}` expects a number argument")))
+    }
+
+    /// Write the prompt, then read one line from the runtime input.
+    fn read_line(&mut self, prompt: &str, line: usize) -> Result<String, Error> {
+        if !prompt.is_empty() {
+            write!(self.output, "{prompt}")
+                .and_then(|_| self.output.flush())
+                .map_err(|error| Error::new(line, format!("could not write output: {error}")))?;
+        }
+        let mut buffer = String::new();
+        let result = match self.input {
+            Some(ref mut reader) => reader.read_line(&mut buffer),
+            None => std::io::stdin().read_line(&mut buffer),
+        };
+        result.map_err(|error| Error::new(line, format!("could not read input: {error}")))?;
+        if buffer.ends_with('\n') {
+            buffer.pop();
+            if buffer.ends_with('\r') {
+                buffer.pop();
+            }
+        }
+        Ok(buffer)
     }
 
     fn tick(&mut self, line: usize) -> Result<(), Error> {
@@ -299,7 +444,7 @@ fn compare_values(
     line: usize,
 ) -> Result<Value, Error> {
     let ordering = match (left, right) {
-        (Value::Number(left), Value::Number(right)) => left.partial_cmp(&right),
+        (Value::Number(left), Value::Number(right)) => logic::compare(left, right),
         (Value::String(left), Value::String(right)) => Some(left.cmp(&right)),
         _ => {
             return Err(type_error(
@@ -319,14 +464,18 @@ fn compare_values(
     Ok(Value::Boolean(result))
 }
 
-fn checked_number(value: f64, line: usize) -> Result<Value, Error> {
-    if value.is_finite() {
-        Ok(Value::Number(value))
-    } else {
-        Err(Error::new(
+fn logic_number(operation: Operation, left: f64, right: f64, line: usize) -> Result<Value, Error> {
+    logic_value(logic::apply(operation, left, right), line)
+}
+
+fn logic_value(result: Result<f64, LogicError>, line: usize) -> Result<Value, Error> {
+    match result {
+        Ok(value) => Ok(Value::Number(value)),
+        Err(LogicError::DivisionByZero) => Err(Error::new(line, "division by zero")),
+        Err(LogicError::OutOfRange) => Err(Error::new(
             line,
             "numeric result is outside the supported range",
-        ))
+        )),
     }
 }
 
@@ -340,6 +489,8 @@ fn statement_line(statement: &Statement) -> usize {
         | Statement::Set { line, .. }
         | Statement::Print { line, .. }
         | Statement::If { line, .. }
-        | Statement::While { line, .. } => *line,
+        | Statement::While { line, .. }
+        | Statement::Break { line }
+        | Statement::Continue { line } => *line,
     }
 }

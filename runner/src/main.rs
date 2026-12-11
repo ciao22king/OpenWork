@@ -1,10 +1,10 @@
 use std::env;
 use std::fs::{self, OpenOptions};
-use std::io::{self, Write};
+use std::io::{self, Read, Write};
 use std::path::Path;
 use std::process::ExitCode;
 
-mod translate;
+mod translator;
 
 const STARTER: &str = "# My OpenWork app\n\
 let greeting = \"Hello from OpenWork!\"\n\
@@ -34,17 +34,25 @@ fn execute(args: &[String]) -> Result<(), String> {
             println!("ow {}", env!("CARGO_PKG_VERSION"));
             Ok(())
         }
+        [command, path] if command == "run" && path == "-" => run_standard_input(&[]),
+        [command, path, separator, program_args @ ..]
+            if command == "run" && path == "-" && separator == "--" =>
+        {
+            run_standard_input(program_args)
+        }
         [command, path] if command == "run" => run_file(path, &[]),
         [command, path, separator, program_args @ ..] if command == "run" && separator == "--" => {
             run_file(path, program_args)
         }
-        [command, path] if command == "check" => check_file(path),
+        [command, files @ ..] if command == "check" && !files.is_empty() => check_files(files),
         [command, path] if command == "new" => create_file(path),
         [command, directory] if command == "compile" => compile_directory(directory, None),
         [command, directory, flag, output] if command == "compile" && flag == "-o" => {
             compile_directory(directory, Some(output))
         }
         _ => Err("usage: ow <run|check|new> <file.ow> [-- <app arguments>]\n\
+             \u{20}      ow run - [-- <app arguments>]\n\
+             \u{20}      ow check <file.ow>...\n\
              \u{20}      ow compile <directory> [-o <output.ow>]"
             .to_owned()),
     }
@@ -65,19 +73,62 @@ fn read_source(path: &Path) -> Result<String, String> {
     fs::read_to_string(path).map_err(|error| format!("could not read {}: {error}", path.display()))
 }
 
+fn run_writing(source: &str, path: &Path, args: &[String]) -> Result<(), String> {
+    let stdout = io::stdout();
+    let mut output = io::BufWriter::new(stdout.lock());
+    let result = openwork_framework::run_with_args(source, args, &mut output);
+    let flushed = output.flush();
+    result.map_err(|error| report(path, source, &error))?;
+    flushed.map_err(|error| format!("could not write output: {error}"))
+}
+
 fn run_file(path: &str, args: &[String]) -> Result<(), String> {
     let path = Path::new(path);
     let source = read_source(path)?;
-    openwork_framework::run_with_args(&source, args, &mut io::stdout().lock())
-        .map_err(|error| format!("{}: {error}", path.display()))
+    run_writing(&source, path, args)
 }
 
-fn check_file(path: &str) -> Result<(), String> {
+fn run_standard_input(args: &[String]) -> Result<(), String> {
+    let mut source = String::new();
+    io::stdin()
+        .read_to_string(&mut source)
+        .map_err(|error| format!("could not read standard input: {error}"))?;
+    run_writing(&source, Path::new("<stdin>"), args)
+}
+
+fn check_files(paths: &[String]) -> Result<(), String> {
+    let mut errors = Vec::new();
+    for path in paths {
+        match check_one(path) {
+            Ok(()) => println!("OK {path}"),
+            Err(message) => errors.push(message),
+        }
+    }
+    if errors.is_empty() {
+        return Ok(());
+    }
+    if errors.len() == 1 {
+        return Err(errors.remove(0));
+    }
+    for message in &errors {
+        eprintln!("ow: {message}");
+    }
+    Err(format!("{} of {} files failed", errors.len(), paths.len()))
+}
+
+fn check_one(path: &str) -> Result<(), String> {
     let path = Path::new(path);
     let source = read_source(path)?;
-    openwork_framework::check(&source).map_err(|error| format!("{}: {error}", path.display()))?;
-    println!("OK {}", path.display());
-    Ok(())
+    openwork_framework::check(&source).map_err(|error| report(path, &source, &error))
+}
+
+/// Add the source line to an error, so the user sees where it failed.
+fn report(path: &Path, source: &str, error: &openwork_framework::Error) -> String {
+    let mut message = format!("{}: {error}", path.display());
+    if let Some(line) = source.lines().nth(error.line.saturating_sub(1)) {
+        message.push_str(&format!("\n{:>5} | {}", error.line, line));
+    }
+    message
 }
 
 fn create_file(path: &str) -> Result<(), String> {
@@ -96,9 +147,9 @@ fn create_file(path: &str) -> Result<(), String> {
 
 fn compile_directory(directory: &str, output: Option<&str>) -> Result<(), String> {
     let directory = Path::new(directory);
-    let generated = translate::translate_directory(directory)?;
+    let generated = translator::create_wrapper(directory)?;
     openwork_framework::check(&generated)
-        .map_err(|error| format!("translated program is not valid .ow: {error}"))?;
+        .map_err(|error| format!("generated wrapper is not valid .ow: {error}"))?;
 
     let output_path = match output {
         Some(path) => Path::new(path).to_owned(),
@@ -106,7 +157,8 @@ fn compile_directory(directory: &str, output: Option<&str>) -> Result<(), String
             let name = directory.file_name().ok_or_else(|| {
                 format!("could not determine project name: {}", directory.display())
             })?;
-            directory.with_file_name(name).with_extension("ow")
+            let file_name = format!("{}.ow", name.to_string_lossy());
+            directory.with_file_name(file_name)
         }
     };
     validate_extension(&output_path)?;
@@ -118,9 +170,9 @@ fn compile_directory(directory: &str, output: Option<&str>) -> Result<(), String
     file.write_all(generated.as_bytes())
         .map_err(|error| format!("could not write {}: {error}", output_path.display()))?;
     println!(
-        "Compiled {} -> {}",
-        directory.display(),
-        output_path.display()
+        "Created {} for {}",
+        output_path.display(),
+        directory.display()
     );
     Ok(())
 }
@@ -131,9 +183,10 @@ fn print_help() {
 \n\
 USAGE:\n\
   ow run <file.ow> [-- <app arguments>]  Run an app\n\
-  ow check <file.ow>                    Validate an app\n\
+  ow run - [-- <app arguments>]         Run an app from standard input\n\
+  ow check <file.ow>...                 Validate one or more apps\n\
   ow new <file.ow>                      Create a starter app\n\
-  ow compile <directory> [-o <file.ow>] Translate a supported project to .ow\n\
+  ow compile <directory> [-o <file.ow>] Create the .ow wrapper for a project\n\
   ow --version                          Show version\n\
   ow --help                             Show this help",
         env!("CARGO_PKG_VERSION")
@@ -142,7 +195,7 @@ USAGE:\n\
 
 #[cfg(test)]
 mod tests {
-    use super::{execute, validate_extension};
+    use super::{execute, report, validate_extension};
     use std::path::Path;
 
     #[test]
@@ -156,5 +209,18 @@ mod tests {
         assert!(execute(&["install".to_owned(), "app.ow".to_owned()]).is_err());
         assert!(validate_extension(Path::new("app.txt")).is_err());
         assert!(validate_extension(Path::new("app.ow")).is_ok());
+    }
+
+    #[test]
+    fn shows_the_source_line_for_errors() {
+        let error = openwork_framework::Error {
+            line: 2,
+            message: "division by zero".to_owned(),
+        };
+
+        let message = report(Path::new("app.ow"), "print 1\nprint 1 / 0\n", &error);
+
+        assert!(message.contains("app.ow: line 2: division by zero"));
+        assert!(message.contains("    2 | print 1 / 0"));
     }
 }

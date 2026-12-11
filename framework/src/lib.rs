@@ -1,4 +1,5 @@
 mod lexer;
+mod logic;
 mod parser;
 mod runtime;
 
@@ -36,6 +37,8 @@ pub struct Program {
 
 /// Parse and validate a complete `.ow` program.
 pub fn compile(source: &str) -> Result<Program, Error> {
+    // Editors on Windows sometimes save a UTF-8 byte order mark.
+    let source = source.strip_prefix('\u{feff}').unwrap_or(source);
     let tokens = lexer::lex(source)?;
     let statements = parser::parse(tokens)?;
     parser::validate(&statements)?;
@@ -142,6 +145,130 @@ if count == 3 {
     }
 
     #[test]
+    fn supports_text_number_and_math_builtins() {
+        let source = r#"
+print upper("openwork")
+print lower("OpenWork")
+print trim("  ready  ")
+print num(" 42 ") + 1
+print contains("OpenWork", "Work")
+print contains("OpenWork", "work")
+print abs(-7)
+print min(3, 8)
+print max(3, 8)
+print starts("OpenWork", "Open")
+print ends("OpenWork", "Work")
+print replace("a-b-c", "-", "+")
+"#;
+        let mut output = Vec::new();
+
+        run(source, &mut output).unwrap();
+
+        assert_eq!(
+            String::from_utf8(output).unwrap(),
+            "OPENWORK\nopenwork\nready\n43\ntrue\nfalse\n7\n3\n8\ntrue\ntrue\na+b+c\n"
+        );
+    }
+
+    #[test]
+    fn reads_input_with_and_without_a_prompt() {
+        let program = super::compile(
+            "let name = input(\"Name: \")\nprint \"Hello, \" + name + \"!\"\nprint input()\n",
+        )
+        .unwrap();
+        let mut output = Vec::new();
+        let mut runtime =
+            super::Runtime::default().with_input(Box::new(std::io::Cursor::new(b"Ada\nsecond\n")));
+
+        runtime.execute(&program, &[], &mut output).unwrap();
+
+        assert_eq!(
+            String::from_utf8(output).unwrap(),
+            "Name: Hello, Ada!\nsecond\n"
+        );
+    }
+
+    #[test]
+    fn rejects_unknown_functions_and_bad_arguments() {
+        let error = check("print mystery(1)").unwrap_err();
+        assert!(error.message.contains("unknown function"));
+
+        let error = check("print len(1, 2)").unwrap_err();
+        assert!(error.message.contains("expects 1 argument"));
+
+        let error = check("print contains(\"a\")").unwrap_err();
+        assert!(error.message.contains("expects 2 arguments"));
+
+        let error = check("print input(1, 2)").unwrap_err();
+        assert!(error.message.contains("expects 0 or 1 argument"));
+    }
+
+    #[test]
+    fn rejects_text_that_is_not_a_number() {
+        let mut output = Vec::new();
+
+        let error = run("print num(\"abc\")", &mut output).unwrap_err();
+
+        assert!(error.message.contains("cannot read `abc` as a number"));
+    }
+
+    #[test]
+    fn supports_break_and_continue() {
+        let source = r#"
+let i = 0
+while i < 6 {
+  set i = i + 1
+  if i == 2 {
+    continue
+  }
+  if i == 5 {
+    break
+  }
+  print i
+}
+print "done"
+"#;
+        let mut output = Vec::new();
+
+        run(source, &mut output).unwrap();
+
+        assert_eq!(String::from_utf8(output).unwrap(), "1\n3\n4\ndone\n");
+    }
+
+    #[test]
+    fn rejects_break_and_continue_outside_a_loop() {
+        let error = check("break").unwrap_err();
+        assert!(error.message.contains("only allowed inside a loop"));
+
+        let error = check("continue").unwrap_err();
+        assert!(error.message.contains("only allowed inside a loop"));
+
+        let error = check("if true {\n  break\n}").unwrap_err();
+        assert!(error.message.contains("only allowed inside a loop"));
+    }
+
+    #[test]
+    fn keeps_outer_scopes_intact_after_continue() {
+        let source = r#"
+let total = 0
+let i = 0
+while i < 3 {
+  set i = i + 1
+  if true {
+    set total = total + 10
+    continue
+  }
+}
+print total
+"#;
+        let mut output = Vec::new();
+
+        run(source, &mut output).unwrap();
+
+        assert_eq!(String::from_utf8(output).unwrap(), "30\n");
+    }
+
+    #[test]
     fn variables_declared_in_blocks_do_not_escape() {
         let error = check("if true {\n let local = 1\n}\nprint local").unwrap_err();
         assert_eq!(error.line, 4);
@@ -154,7 +281,7 @@ if count == 3 {
         assert!(error.message.contains("division by zero"));
 
         let program = super::compile("while true {\n}\n").unwrap();
-        let runtime = super::Runtime::new(4);
+        let mut runtime = super::Runtime::new(4);
         let error = runtime.execute(&program, &[], &mut output).unwrap_err();
         assert!(error.message.contains("execution limit"));
     }
@@ -170,6 +297,41 @@ if count == 3 {
                 message: "unterminated string".to_owned()
             }
         );
+    }
+
+    #[test]
+    fn supports_else_if_chains() {
+        let source = r#"
+let n = 2
+if n == 1 {
+  print "one"
+} else if n == 2 {
+  print "two"
+} else if n == 3 {
+  print "three"
+} else {
+  print "many"
+}
+if n == 1 {
+  print "first"
+} else if n > 1 {
+  print "bigger"
+}
+"#;
+        let mut output = Vec::new();
+
+        run(source, &mut output).unwrap();
+
+        assert_eq!(String::from_utf8(output).unwrap(), "two\nbigger\n");
+    }
+
+    #[test]
+    fn ignores_a_utf8_byte_order_mark() {
+        let mut output = Vec::new();
+
+        run("\u{feff}print \"ready\"", &mut output).unwrap();
+
+        assert_eq!(String::from_utf8(output).unwrap(), "ready\n");
     }
 
     #[test]

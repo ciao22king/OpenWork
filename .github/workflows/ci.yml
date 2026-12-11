@@ -1,4 +1,4 @@
-name: Rust
+name: Build and test
 
 on:
   push:
@@ -16,6 +16,20 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt
-      - run: cargo fmt --all -- --check
-      - run: cargo test --workspace
-      - run: cargo build --workspace --release
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.21"
+      - name: Check Rust formatting
+        run: cargo fmt --all -- --check
+      - name: Test and build Rust (links the C logic core)
+        run: |
+          cargo test --workspace
+          cargo build --workspace --release
+      - name: Vet and test the Go translator
+        working-directory: go
+        run: |
+          go vet ./...
+          go test -race ./...
+      - name: Build the Go translator next to the runner
+        working-directory: go
+        run: go build -o ../target/release/ ./cmd/ow-translate

@@ -1,0 +1,11 @@
+# Text and number helpers.
+let name = "  OpenWork  "
+print trim(name)
+print upper(trim(name))
+print lower(trim(name))
+print contains(name, "Work")
+print contains(name, "work")
+print num(" 42 ") + 1
+print abs(-7)
+print min(3, 8)
+print max(3, 8)
