@@ -35,6 +35,8 @@ extern "C" {
         out: *mut c_double,
     ) -> c_int;
     fn ow_logic_square_root(value: c_double, out: *mut c_double) -> c_int;
+    fn ow_logic_gcd(left: c_double, right: c_double, out: *mut c_double) -> c_int;
+    fn ow_logic_lcm(left: c_double, right: c_double, out: *mut c_double) -> c_int;
     fn ow_logic_compare(left: c_double, right: c_double) -> c_int;
 }
 
@@ -93,6 +95,20 @@ pub(crate) fn clamp(value: f64, minimum: f64, maximum: f64) -> Result<f64, Logic
 pub(crate) fn square_root(value: f64) -> Result<f64, LogicError> {
     let mut result = 0.0;
     let status = unsafe { ow_logic_square_root(value, &mut result) };
+    status_result(status, result)
+}
+
+/// Greatest common divisor of two non-negative integers, from the C logic core.
+pub(crate) fn gcd(left: f64, right: f64) -> Result<f64, LogicError> {
+    let mut result = 0.0;
+    let status = unsafe { ow_logic_gcd(left, right, &mut result) };
+    status_result(status, result)
+}
+
+/// Least common multiple of two non-negative integers, from the C logic core.
+pub(crate) fn lcm(left: f64, right: f64) -> Result<f64, LogicError> {
+    let mut result = 0.0;
+    let status = unsafe { ow_logic_lcm(left, right, &mut result) };
     status_result(status, result)
 }
 

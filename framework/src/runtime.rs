@@ -491,6 +491,16 @@ impl<W: Write> Engine<'_, '_, W> {
                 let exponent = self.number_argument(&arguments[1], line, name)?;
                 logic_value(logic::power(base, exponent), line)
             }
+            "gcd" => {
+                let left = self.number_argument(&arguments[0], line, name)?;
+                let right = self.number_argument(&arguments[1], line, name)?;
+                logic_value(logic::gcd(left, right), line)
+            }
+            "lcm" => {
+                let left = self.number_argument(&arguments[0], line, name)?;
+                let right = self.number_argument(&arguments[1], line, name)?;
+                logic_value(logic::lcm(left, right), line)
+            }
             "clamp" => {
                 let value = self.number_argument(&arguments[0], line, name)?;
                 let minimum = self.number_argument(&arguments[1], line, name)?;

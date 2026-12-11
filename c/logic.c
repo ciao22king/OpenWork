@@ -73,6 +73,46 @@ ow_logic_status ow_logic_square_root(double value, double *out) {
     return finish(sqrt(value), out);
 }
 
+static long long as_integer(double value) {
+    if (value < 0.0 || value > 9223372036854775807.0 || value != (double)(long long)value) {
+        return -1;
+    }
+    return (long long)value;
+}
+
+ow_logic_status ow_logic_gcd(double left, double right, double *out) {
+    long long a = as_integer(left);
+    long long b = as_integer(right);
+    if (a < 0 || b < 0) {
+        return OW_LOGIC_OUT_OF_RANGE;
+    }
+    while (b != 0) {
+        long long temp = b;
+        b = a % b;
+        a = temp;
+    }
+    return finish((double)a, out);
+}
+
+ow_logic_status ow_logic_lcm(double left, double right, double *out) {
+    long long a = as_integer(left);
+    long long b = as_integer(right);
+    if (a < 0 || b < 0) {
+        return OW_LOGIC_OUT_OF_RANGE;
+    }
+    if (a == 0 || b == 0) {
+        return finish(0.0, out);
+    }
+    long long g = a;
+    long long bb = b;
+    while (bb != 0) {
+        long long temp = bb;
+        bb = g % bb;
+        g = temp;
+    }
+    return finish((double)((a / g) * b), out);
+}
+
 int ow_logic_compare(double left, double right) {
     if (isnan(left) || isnan(right)) {
         return 2;

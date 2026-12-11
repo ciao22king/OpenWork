@@ -130,6 +130,7 @@ Built-in functions:
 | `pow(base, exponent)` | base raised to exponent |
 | `clamp(value, min, max)` | value limited to the range |
 | `min(a, b)`, `max(a, b)` | smaller or larger number |
+| `gcd(a, b)`, `lcm(a, b)` | greatest common divisor / least common multiple |
 | `input()`, `input(prompt)` | one line from standard input, with an optional prompt |
 
 `abs`, `min`, and `max` run in the C logic core. When a program fails, `ow`
