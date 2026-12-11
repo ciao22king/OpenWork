@@ -87,6 +87,13 @@ pub(crate) enum Statement {
         body: Vec<Statement>,
         line: usize,
     },
+    For {
+        name: String,
+        start: Expression,
+        end: Expression,
+        body: Vec<Statement>,
+        line: usize,
+    },
     Break {
         line: usize,
     },
@@ -163,6 +170,28 @@ fn validate_statements(
                 scopes.pop();
                 body_result?;
             }
+            Statement::For {
+                name,
+                start,
+                end,
+                body,
+                line,
+            } => {
+                validate_expression(start, scopes)?;
+                validate_expression(end, scopes)?;
+                scopes.push(HashSet::new());
+                let current = scopes.last_mut().expect("root scope always exists");
+                if !current.insert(name.clone()) {
+                    scopes.pop();
+                    return Err(Error::new(
+                        *line,
+                        format!("variable `{name}` is already defined in this block"),
+                    ));
+                }
+                let body_result = validate_statements(body, scopes);
+                scopes.pop();
+                body_result?;
+            }
             Statement::Break { .. } | Statement::Continue { .. } => {}
         }
     }
@@ -192,16 +221,20 @@ fn validate_expression(expression: &Expression, scopes: &[HashSet<String>]) -> R
                 "arg" | "len" | "str" | "num" | "upper" | "lower" | "trim" | "abs" => {
                     Some("1 argument")
                 }
-                "contains" | "starts" | "ends" | "min" | "max" => Some("2 arguments"),
-                "replace" => Some("3 arguments"),
+                "contains" | "starts" | "ends" | "min" | "max" | "index" | "repeat" => {
+                    Some("2 arguments")
+                }
+                "replace" | "sub" => Some("3 arguments"),
                 "input" => Some("0 or 1 argument"),
                 _ => None,
             };
             let expected = expected
                 .ok_or_else(|| Error::new(expression.line, format!("unknown function `{name}`")))?;
             let allowed = match name.as_str() {
-                "contains" | "starts" | "ends" | "min" | "max" => arguments.len() == 2,
-                "replace" => arguments.len() == 3,
+                "contains" | "starts" | "ends" | "min" | "max" | "index" | "repeat" => {
+                    arguments.len() == 2
+                }
+                "replace" | "sub" => arguments.len() == 3,
                 "input" => arguments.len() <= 1,
                 _ => arguments.len() == 1,
             };
@@ -271,6 +304,7 @@ impl Parser {
             }),
             "if" => self.parse_if(token.line),
             "while" => self.parse_while(token.line),
+            "for" => self.parse_for(token.line),
             "break" => {
                 if self.loop_depth == 0 {
                     return Err(Error::new(
@@ -356,6 +390,37 @@ impl Parser {
         self.loop_depth -= 1;
         Ok(Statement::While {
             condition,
+            body: body?,
+            line,
+        })
+    }
+
+    fn parse_for(&mut self, line: usize) -> Result<Statement, Error> {
+        let name_token = self.advance().clone();
+        let name = match name_token.kind {
+            TokenKind::Identifier(name) if !is_keyword(&name) => name,
+            _ => return Err(Error::new(name_token.line, "expected a loop variable")),
+        };
+        let in_token = self.advance().clone();
+        match in_token.kind {
+            TokenKind::Identifier(keyword) if keyword == "in" => {}
+            _ => {
+                return Err(Error::new(
+                    in_token.line,
+                    "expected `in` after the loop variable",
+                ));
+            }
+        }
+        let start = self.parse_expression()?;
+        self.consume(TokenKind::DotDot, "expected `..` in the `for` range")?;
+        let end = self.parse_expression()?;
+        self.loop_depth += 1;
+        let body = self.parse_block();
+        self.loop_depth -= 1;
+        Ok(Statement::For {
+            name,
+            start,
+            end,
             body: body?,
             line,
         })
@@ -587,6 +652,8 @@ fn is_keyword(name: &str) -> bool {
             | "if"
             | "else"
             | "while"
+            | "for"
+            | "in"
             | "break"
             | "continue"
             | "true"

@@ -149,6 +149,32 @@ impl<W: Write> Engine<'_, '_, W> {
                         Flow::None | Flow::Continue => {}
                     }
                 },
+                Statement::For {
+                    name,
+                    start,
+                    end,
+                    body,
+                    line,
+                } => {
+                    let start = self.evaluate(start)?.as_index(*line)?;
+                    let end = self.evaluate(end)?.as_index(*line)?;
+                    for value in start..end {
+                        self.tick(*line)?;
+                        let mut scope = self.scope_pool.pop().unwrap_or_default();
+                        scope.clear();
+                        scope.insert(name.clone(), Value::Number(value as f64));
+                        self.scopes.push(scope);
+                        let flow = self.execute_statements(body)?;
+                        if let Some(mut scope) = self.scopes.pop() {
+                            scope.clear();
+                            self.scope_pool.push(scope);
+                        }
+                        match flow {
+                            Flow::Break => break,
+                            Flow::None | Flow::Continue => {}
+                        }
+                    }
+                }
                 Statement::Break { .. } => return Ok(Flow::Break),
                 Statement::Continue { .. } => return Ok(Flow::Continue),
             }
@@ -331,6 +357,50 @@ impl<W: Write> Engine<'_, '_, W> {
                 logic::absolute(self.number_argument(&arguments[0], line, name)?),
                 line,
             ),
+            "index" => {
+                let text = self.text_argument(&arguments[0], line, name)?;
+                let part = self.text_argument(&arguments[1], line, name)?;
+                let value = if part.is_empty() {
+                    0.0
+                } else if let Some(byte_index) = text.find(&part) {
+                    text[..byte_index].chars().count() as f64
+                } else {
+                    -1.0
+                };
+                Ok(Value::Number(value))
+            }
+            "repeat" => {
+                let text = self.text_argument(&arguments[0], line, name)?;
+                let count = self.number_argument(&arguments[1], line, name)?;
+                if count < 0.0 || count.fract() != 0.0 {
+                    return Err(Error::new(
+                        line,
+                        format!("`{name}` count must be a non-negative integer"),
+                    ));
+                }
+                Ok(Value::String(text.repeat(count as usize)))
+            }
+            "sub" => {
+                let text = self.text_argument(&arguments[0], line, name)?;
+                let start = self.number_argument(&arguments[1], line, name)?;
+                let length = self.number_argument(&arguments[2], line, name)?;
+                if start < 0.0 || length < 0.0 || start.fract() != 0.0 || length.fract() != 0.0 {
+                    return Err(Error::new(
+                        line,
+                        format!("`{name}` start and length must be non-negative integers"),
+                    ));
+                }
+                let start = start as usize;
+                let length = length as usize;
+                let chars: Vec<char> = text.chars().collect();
+                if start + length > chars.len() {
+                    return Err(Error::new(
+                        line,
+                        format!("`{name}` range is outside the text"),
+                    ));
+                }
+                Ok(Value::String(chars[start..start + length].iter().collect()))
+            }
             "min" => {
                 let left = self.number_argument(&arguments[0], line, name)?;
                 let right = self.number_argument(&arguments[1], line, name)?;
@@ -490,6 +560,7 @@ fn statement_line(statement: &Statement) -> usize {
         | Statement::Print { line, .. }
         | Statement::If { line, .. }
         | Statement::While { line, .. }
+        | Statement::For { line, .. }
         | Statement::Break { line }
         | Statement::Continue { line } => *line,
     }

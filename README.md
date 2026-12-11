@@ -47,6 +47,7 @@ ow run app.ow -- first-argument second-argument
 printf 'Ada\n' | ow run examples/input.ow
 ow compile ./my-project
 ow compile ./my-project -o my-app.ow
+ow compile ./my-project --force
 ```
 
 `ow new` refuses to overwrite an existing file. Application arguments are
@@ -61,7 +62,7 @@ translate your code: the sources stay in their own files, so you keep coding
 normally with your own language and tools. `ow run project.ow` prints the
 project name and the file list; it does not execute the sources. The default
 output is a sibling named after the project directory; use `-o` to choose
-another `.ow` path. It never overwrites an existing output. Hidden files,
+another `.ow` path. It never overwrites an existing output unless `--force` is given. Hidden files,
 hidden directories, and `target`, `build`, `dist`, `vendor`, and
 `node_modules` are skipped. Run `ow compile` again after you add or rename
 source files. The runner validates the wrapper before it creates the output
@@ -72,6 +73,7 @@ Try the included examples:
 - `ow run examples/hello.ow`: variables, arithmetic, and control flow.
 - `ow run examples/arguments.ow -- Ada`: command-line arguments.
 - `ow run examples/loops.ow`: `break` and `continue` in a loop.
+- `ow run examples/for.ow`: a `for` loop over a number range.
 - `ow run examples/strings.ow`: text and number helpers.
 - `printf 'Ada\n41\n' | ow run examples/input.ow`: standard input.
 
@@ -96,10 +98,11 @@ if count == limit and not false {
 
 The runtime supports strings, numbers, booleans, variables, `print`,
 arithmetic (`+`, `-`, `*`, `/`, `%`), comparisons, equality, boolean operators
-(`and`, `or`, `not` or `!`), `if`/`else` (including `else if` chains), and
-`while`. Inside a loop, `break` leaves it and `continue` starts the next
-round. Strings support `\"`, `\\`, `\n`, `\r`, and `\t`. Statements are
-separated by a newline or `;`; `#` starts a comment.
+(`and`, `or`, `not` or `!`), `if`/`else` (including `else if` chains), `while`, and
+`for name in start..end { ... }`. Inside a loop, `break` leaves it and
+`continue` starts the next round. Strings support `\"`, `\\`, `\n`, `\r`,
+and `\t`. Statements are separated by a newline or `;`; `#` starts a
+comment.
 
 Built-in functions:
 
@@ -114,6 +117,9 @@ Built-in functions:
 | `contains(text, part)` | `true` when `text` contains `part` |
 | `starts(text, prefix)`, `ends(text, suffix)` | `true` when the text starts or ends with the value |
 | `replace(text, from, to)` | the text with every `from` changed to `to` |
+| `index(text, part)` | position of `part` in `text` (0-based), or `-1` |
+| `repeat(text, count)` | `text` repeated `count` times |
+| `sub(text, start, length)` | `length` characters of `text` from `start` |
 | `abs(number)` | absolute value |
 | `min(a, b)`, `max(a, b)` | smaller or larger number |
 | `input()`, `input(prompt)` | one line from standard input, with an optional prompt |

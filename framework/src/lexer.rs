@@ -23,6 +23,7 @@ pub(crate) enum TokenKind {
     LeftBrace,
     RightBrace,
     Comma,
+    DotDot,
     Semicolon,
     Newline,
     Eof,
@@ -150,6 +151,23 @@ pub(crate) fn lex(source: &str) -> Result<Vec<Token>, Error> {
                     TokenKind::Greater
                 };
                 push(&mut tokens, kind, line, &mut index);
+            }
+            b'.' if bytes.get(index + 1) == Some(&b'.') => {
+                tokens.push(Token {
+                    kind: TokenKind::DotDot,
+                    line,
+                });
+                index += 2;
+            }
+            b'.' => {
+                let character = source[index..]
+                    .chars()
+                    .next()
+                    .expect("valid UTF-8 boundary");
+                return Err(Error::new(
+                    line,
+                    format!("unexpected character `{character}`"),
+                ));
             }
             _ => {
                 let character = source[index..]

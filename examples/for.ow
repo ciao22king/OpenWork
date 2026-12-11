@@ -1,0 +1,18 @@
+# Count from 0 to 4.
+for i in 0..5 {
+  print i
+}
+
+# Sum the first four numbers, then stop.
+let total = 0
+for i in 1..10 {
+  if i > 4 { break }
+  set total = total + i
+}
+print total
+
+# Skip even numbers with continue.
+for i in 0..6 {
+  if i % 2 == 0 { continue }
+  print i
+}

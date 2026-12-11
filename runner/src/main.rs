@@ -46,9 +46,24 @@ fn execute(args: &[String]) -> Result<(), String> {
         }
         [command, files @ ..] if command == "check" && !files.is_empty() => check_files(files),
         [command, path] if command == "new" => create_file(path),
-        [command, directory] if command == "compile" => compile_directory(directory, None),
+        [command, directory] if command == "compile" => compile_directory(directory, None, false),
+        [command, directory, flag]
+            if command == "compile" && (flag == "--force" || flag == "-f") =>
+        {
+            compile_directory(directory, None, true)
+        }
         [command, directory, flag, output] if command == "compile" && flag == "-o" => {
-            compile_directory(directory, Some(output))
+            compile_directory(directory, Some(output), false)
+        }
+        [command, directory, flag, output, force]
+            if command == "compile" && flag == "-o" && (force == "--force" || force == "-f") =>
+        {
+            compile_directory(directory, Some(output), true)
+        }
+        [command, directory, force, flag, output]
+            if command == "compile" && (force == "--force" || force == "-f") && flag == "-o" =>
+        {
+            compile_directory(directory, Some(output), true)
         }
         _ => Err("usage: ow <run|check|new> <file.ow> [-- <app arguments>]\n\
              \u{20}      ow run - [-- <app arguments>]\n\
@@ -158,7 +173,7 @@ fn create_file(path: &str) -> Result<(), String> {
     Ok(())
 }
 
-fn compile_directory(directory: &str, output: Option<&str>) -> Result<(), String> {
+fn compile_directory(directory: &str, output: Option<&str>, force: bool) -> Result<(), String> {
     let directory = Path::new(directory);
     let generated = translator::create_wrapper(directory)?;
     openwork_framework::check(&generated)
@@ -172,6 +187,9 @@ fn compile_directory(directory: &str, output: Option<&str>) -> Result<(), String
         }
     };
     validate_extension(&output_path)?;
+    if force {
+        let _ = fs::remove_file(&output_path);
+    }
     let mut file = OpenOptions::new()
         .write(true)
         .create_new(true)
@@ -196,7 +214,7 @@ USAGE:\n\
   ow run - [-- <app arguments>]         Run an app from standard input\n\
   ow check <file.ow>...                 Validate one or more apps\n\
   ow new <file.ow>                      Create a starter app\n\
-  ow compile <directory> [-o <file.ow>] Create the .ow wrapper for a project\n\
+  ow compile <directory> [-o <file.ow>] [--force] Create the .ow wrapper for a project\n\
   ow --version                          Show version\n\
   ow --help                             Show this help",
         env!("CARGO_PKG_VERSION")

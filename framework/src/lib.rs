@@ -236,6 +236,58 @@ print "done"
     }
 
     #[test]
+    fn supports_for_loops() {
+        let source = r#"
+for i in 0..5 {
+  print i
+}
+let total = 0
+for i in 1..10 {
+  if i > 4 { break }
+  set total = total + i
+}
+print total
+for i in 0..6 {
+  if i % 2 == 0 { continue }
+  print i
+}
+"#;
+        let mut output = Vec::new();
+
+        run(source, &mut output).unwrap();
+
+        assert_eq!(
+            String::from_utf8(output).unwrap(),
+            "0\n1\n2\n3\n4\n10\n1\n3\n5\n"
+        );
+    }
+
+    #[test]
+    fn rejects_for_loop_with_bad_range() {
+        let mut output = Vec::new();
+        let error = run("for i in \"a\"..5 { print i }", &mut output).unwrap_err();
+        assert!(error.message.contains("number"));
+    }
+
+    #[test]
+    fn supports_text_helpers_index_repeat_sub() {
+        let mut output = Vec::new();
+
+        run(
+            r#"
+print index("banana", "na")
+print index("banana", "zz")
+print repeat("ab", 3)
+print sub("hello", 1, 3)
+"#,
+            &mut output,
+        )
+        .unwrap();
+
+        assert_eq!(String::from_utf8(output).unwrap(), "2\n-1\nababab\nell\n");
+    }
+
+    #[test]
     fn rejects_break_and_continue_outside_a_loop() {
         let error = check("break").unwrap_err();
         assert!(error.message.contains("only allowed inside a loop"));
