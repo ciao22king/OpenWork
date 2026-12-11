@@ -10,6 +10,23 @@ const STARTER: &str = "# My OpenWork app\n\
 let greeting = \"Hello from OpenWork!\"\n\
 print greeting\n";
 
+const LOOP_STARTER: &str = "# Loop example\n\
+let total = 0\n\
+for i in 1..6 {\n\
+  set total = total + i\n\
+}\n\
+print total\n";
+
+const FUNCTION_STARTER: &str = "# Function example\n\
+fn double(x) {\n\
+  return x * 2\n\
+}\n\
+print double(21)\n";
+
+const INPUT_STARTER: &str = "# Input example\n\
+let name = input(\"What is your name? \")\n\
+print \"Hello, \" + name\n";
+
 fn main() -> ExitCode {
     match execute(&env::args().skip(1).collect::<Vec<_>>()) {
         Ok(()) => ExitCode::SUCCESS,
@@ -45,7 +62,17 @@ fn execute(args: &[String]) -> Result<(), String> {
             run_file(path, program_args)
         }
         [command, files @ ..] if command == "check" && !files.is_empty() => check_files(files),
-        [command, path] if command == "new" => create_file(path),
+        [command, path] if command == "new" => create_file(path, "hello"),
+        [command, path, flag, name]
+            if command == "new" && (flag == "--template" || flag == "-t") =>
+        {
+            create_file(path, name)
+        }
+        [command, flag, name, path]
+            if command == "new" && (flag == "--template" || flag == "-t") =>
+        {
+            create_file(path, name)
+        }
         [command, path] if command == "fmt" => format_file(path, false),
         [command, flag, path] if command == "fmt" && (flag == "-w" || flag == "--write") => {
             format_file(path, true)
@@ -163,18 +190,31 @@ fn report(path: &Path, source: &str, error: &openwork_framework::Error) -> Strin
     message
 }
 
-fn create_file(path: &str) -> Result<(), String> {
+fn create_file(path: &str, template: &str) -> Result<(), String> {
     let path = Path::new(path);
     validate_extension(path)?;
+    let starter = starter_for(template)?;
     let mut file = OpenOptions::new()
         .write(true)
         .create_new(true)
         .open(path)
         .map_err(|error| format!("could not create {}: {error}", path.display()))?;
-    file.write_all(STARTER.as_bytes())
+    file.write_all(starter.as_bytes())
         .map_err(|error| format!("could not write {}: {error}", path.display()))?;
     println!("Created {}", path.display());
     Ok(())
+}
+
+fn starter_for(template: &str) -> Result<&'static str, String> {
+    match template {
+        "hello" => Ok(STARTER),
+        "loop" => Ok(LOOP_STARTER),
+        "function" => Ok(FUNCTION_STARTER),
+        "input" => Ok(INPUT_STARTER),
+        other => Err(format!(
+            "unknown template `{other}` (use hello, loop, function, or input)"
+        )),
+    }
 }
 
 fn format_file(path: &str, write: bool) -> Result<(), String> {
@@ -304,7 +344,7 @@ USAGE:\n\
   ow run <file.ow> [-- <app arguments>]  Run an app\n\
   ow run - [-- <app arguments>]         Run an app from standard input\n\
   ow check <file.ow>...                 Validate one or more apps\n\
-  ow new <file.ow>                      Create a starter app\n\
+  ow new <file.ow> [--template <name>]   Create a starter app (hello, loop, function, input)\n\
   ow compile <directory> [-o <file.ow>] [--force] Create the .ow wrapper for a project\n\
   ow fmt <file.ow> [-w]                      Format an app (write in place with -w)\n\
   ow --version                          Show version\n\
