@@ -213,6 +213,31 @@ print replace("a-b-c", "-", "+")
     }
 
     #[test]
+    fn supports_functions_and_recursion() {
+        let source = r#"
+fn double(x) {
+  return x * 2
+}
+fn add(a, b) {
+  return a + b
+}
+fn fact(n) {
+  if n <= 1 { return 1 }
+  return n * fact(n - 1)
+}
+print double(5)
+print add(3, 4)
+print double(add(1, 2))
+print fact(6)
+"#;
+        let mut output = Vec::new();
+
+        run(source, &mut output).unwrap();
+
+        assert_eq!(String::from_utf8(output).unwrap(), "10\n7\n6\n720\n");
+    }
+
+    #[test]
     fn supports_break_and_continue() {
         let source = r#"
 let i = 0

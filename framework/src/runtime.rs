@@ -58,6 +58,8 @@ impl Runtime {
         args: &[String],
         output: &mut impl Write,
     ) -> Result<(), Error> {
+        let mut functions = HashMap::new();
+        collect_functions(&program.statements, &mut functions);
         let mut engine = Engine {
             scopes: vec![HashMap::new()],
             args,
@@ -66,6 +68,8 @@ impl Runtime {
             scope_pool: Vec::new(),
             steps: 0,
             execution_limit: self.execution_limit,
+            functions,
+            call_depth: 0,
         };
         engine.execute_statements(&program.statements).map(|_| ())
     }
@@ -79,13 +83,16 @@ struct Engine<'a, 'input, W> {
     scope_pool: Vec<HashMap<String, Value>>,
     steps: usize,
     execution_limit: usize,
+    functions: HashMap<String, (Vec<String>, Vec<Statement>)>,
+    call_depth: usize,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, PartialEq)]
 enum Flow {
     None,
     Continue,
     Break,
+    Return(Option<Value>),
 }
 
 impl<W: Write> Engine<'_, '_, W> {
@@ -147,6 +154,7 @@ impl<W: Write> Engine<'_, '_, W> {
                     match self.execute_block(body)? {
                         Flow::Break => break,
                         Flow::None | Flow::Continue => {}
+                        Flow::Return(value) => return Ok(Flow::Return(value)),
                     }
                 },
                 Statement::For {
@@ -172,8 +180,17 @@ impl<W: Write> Engine<'_, '_, W> {
                         match flow {
                             Flow::Break => break,
                             Flow::None | Flow::Continue => {}
+                            Flow::Return(value) => return Ok(Flow::Return(value)),
                         }
                     }
+                }
+                Statement::Function { .. } => {}
+                Statement::Return { value, line: _ } => {
+                    let value = match value {
+                        Some(expression) => Some(self.evaluate(expression)?),
+                        None => Some(Value::Number(0.0)),
+                    };
+                    return Ok(Flow::Return(value));
                 }
                 Statement::Break { .. } => return Ok(Flow::Break),
                 Statement::Continue { .. } => return Ok(Flow::Continue),
@@ -288,6 +305,9 @@ impl<W: Write> Engine<'_, '_, W> {
     }
 
     fn call(&mut self, name: &str, arguments: &[Expression], line: usize) -> Result<Value, Error> {
+        if self.functions.contains_key(name) {
+            return self.call_function(name, arguments, line);
+        }
         match name {
             "arg" => {
                 let index = self.evaluate(&arguments[0])?.as_index(line)?;
@@ -438,6 +458,43 @@ impl<W: Write> Engine<'_, '_, W> {
         }
     }
 
+    fn call_function(
+        &mut self,
+        name: &str,
+        arguments: &[Expression],
+        line: usize,
+    ) -> Result<Value, Error> {
+        if self.call_depth >= 256 {
+            return Err(Error::new(line, "function call depth limit exceeded"));
+        }
+        let (params, body) = self
+            .functions
+            .get(name)
+            .cloned()
+            .ok_or_else(|| Error::new(line, format!("unknown function `{name}`")))?;
+        let mut arg_values = Vec::with_capacity(arguments.len());
+        for argument in arguments {
+            arg_values.push(self.evaluate(argument)?);
+        }
+        let mut scope = self.scope_pool.pop().unwrap_or_default();
+        scope.clear();
+        for (param, value) in params.iter().zip(arg_values) {
+            scope.insert(param.clone(), value);
+        }
+        self.scopes.push(scope);
+        self.call_depth += 1;
+        let flow = self.execute_statements(&body)?;
+        self.call_depth -= 1;
+        if let Some(mut scope) = self.scopes.pop() {
+            scope.clear();
+            self.scope_pool.push(scope);
+        }
+        match flow {
+            Flow::Return(value) => Ok(value.unwrap_or(Value::Number(0.0))),
+            Flow::None | Flow::Continue | Flow::Break => Ok(Value::Number(0.0)),
+        }
+    }
+
     fn text_argument(
         &mut self,
         expression: &Expression,
@@ -576,7 +633,36 @@ fn statement_line(statement: &Statement) -> usize {
         | Statement::If { line, .. }
         | Statement::While { line, .. }
         | Statement::For { line, .. }
+        | Statement::Function { line, .. }
+        | Statement::Return { line, .. }
         | Statement::Break { line }
         | Statement::Continue { line } => *line,
+    }
+}
+
+fn collect_functions(
+    statements: &[Statement],
+    functions: &mut HashMap<String, (Vec<String>, Vec<Statement>)>,
+) {
+    for statement in statements {
+        match statement {
+            Statement::Function {
+                name, params, body, ..
+            } => {
+                functions.insert(name.clone(), (params.clone(), body.clone()));
+                collect_functions(body, functions);
+            }
+            Statement::If {
+                then_branch,
+                else_branch,
+                ..
+            } => {
+                collect_functions(then_branch, functions);
+                collect_functions(else_branch, functions);
+            }
+            Statement::While { body, .. } => collect_functions(body, functions),
+            Statement::For { body, .. } => collect_functions(body, functions),
+            _ => {}
+        }
     }
 }

@@ -76,6 +76,7 @@ Try the included examples:
 - `ow run examples/loops.ow`: `break` and `continue` in a loop.
 - `ow run examples/for.ow`: a `for` loop over a number range.
 - `ow run examples/strings.ow`: text and number helpers.
+- `ow run examples/functions.ow`: functions and recursion.
 - `printf 'Ada\n41\n' | ow run examples/input.ow`: standard input.
 
 ## `.ow` language
@@ -99,11 +100,11 @@ if count == limit and not false {
 
 The runtime supports strings, numbers, booleans, variables, `print`,
 arithmetic (`+`, `-`, `*`, `/`, `%`), comparisons, equality, boolean operators
-(`and`, `or`, `not` or `!`), `if`/`else` (including `else if` chains), `while`, and
-`for name in start..end { ... }`. Inside a loop, `break` leaves it and
-`continue` starts the next round. Strings support `\"`, `\\`, `\n`, `\r`,
-and `\t`. Statements are separated by a newline or `;`; `#` starts a
-comment.
+(`and`, `or`, `not` or `!`), `if`/`else` (including `else if` chains), `while`, `for name in
+start..end { ... }`, and `fn name(params) { ... }` with `return`.
+Inside a loop, `break` leaves it and `continue` starts the next round.
+Strings support `\"`, `\\`, `\n`, `\r`, and `\t`. Statements are separated
+by a newline or `;`; `#` starts a comment.
 
 Built-in functions:
 

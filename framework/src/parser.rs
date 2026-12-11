@@ -1,4 +1,4 @@
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use crate::lexer::{Token, TokenKind};
 use crate::Error;
@@ -94,6 +94,16 @@ pub(crate) enum Statement {
         body: Vec<Statement>,
         line: usize,
     },
+    Function {
+        name: String,
+        params: Vec<String>,
+        body: Vec<Statement>,
+        line: usize,
+    },
+    Return {
+        value: Option<Expression>,
+        line: usize,
+    },
     Break {
         line: usize,
     },
@@ -114,18 +124,67 @@ pub(crate) fn parse(tokens: Vec<Token>) -> Result<Vec<Statement>, Error> {
 }
 
 pub(crate) fn validate(statements: &[Statement]) -> Result<(), Error> {
+    let mut functions = HashMap::new();
+    collect_functions(statements, &mut functions)?;
     let mut scopes = vec![HashSet::new()];
-    validate_statements(statements, &mut scopes)
+    validate_statements(statements, &mut scopes, &functions)
+}
+
+fn collect_functions(
+    statements: &[Statement],
+    functions: &mut HashMap<String, usize>,
+) -> Result<(), Error> {
+    for statement in statements {
+        match statement {
+            Statement::Function {
+                name,
+                params,
+                body,
+                line,
+            } => {
+                if functions.contains_key(name) {
+                    return Err(Error::new(
+                        *line,
+                        format!("function `{name}` is already defined"),
+                    ));
+                }
+                let mut seen = HashSet::new();
+                for param in params {
+                    if !seen.insert(param.clone()) {
+                        return Err(Error::new(
+                            *line,
+                            format!("duplicate parameter `{param}` in function `{name}`"),
+                        ));
+                    }
+                }
+                functions.insert(name.clone(), params.len());
+                collect_functions(body, functions)?;
+            }
+            Statement::If {
+                then_branch,
+                else_branch,
+                ..
+            } => {
+                collect_functions(then_branch, functions)?;
+                collect_functions(else_branch, functions)?;
+            }
+            Statement::While { body, .. } => collect_functions(body, functions)?,
+            Statement::For { body, .. } => collect_functions(body, functions)?,
+            _ => {}
+        }
+    }
+    Ok(())
 }
 
 fn validate_statements(
     statements: &[Statement],
     scopes: &mut Vec<HashSet<String>>,
+    functions: &HashMap<String, usize>,
 ) -> Result<(), Error> {
     for statement in statements {
         match statement {
             Statement::Let { name, value, line } => {
-                validate_expression(value, scopes)?;
+                validate_expression(value, scopes, functions)?;
                 let current_scope = scopes.last_mut().expect("root scope always exists");
                 if !current_scope.insert(name.clone()) {
                     return Err(Error::new(
@@ -135,7 +194,7 @@ fn validate_statements(
                 }
             }
             Statement::Set { name, value, line } => {
-                validate_expression(value, scopes)?;
+                validate_expression(value, scopes, functions)?;
                 if !scopes.iter().rev().any(|scope| scope.contains(name)) {
                     return Err(Error::new(
                         *line,
@@ -143,30 +202,30 @@ fn validate_statements(
                     ));
                 }
             }
-            Statement::Print { value, .. } => validate_expression(value, scopes)?,
+            Statement::Print { value, .. } => validate_expression(value, scopes, functions)?,
             Statement::If {
                 condition,
                 then_branch,
                 else_branch,
                 ..
             } => {
-                validate_expression(condition, scopes)?;
+                validate_expression(condition, scopes, functions)?;
                 scopes.push(HashSet::new());
-                let then_result = validate_statements(then_branch, scopes);
+                let then_result = validate_statements(then_branch, scopes, functions);
                 scopes.pop();
                 then_result?;
 
                 scopes.push(HashSet::new());
-                let else_result = validate_statements(else_branch, scopes);
+                let else_result = validate_statements(else_branch, scopes, functions);
                 scopes.pop();
                 else_result?;
             }
             Statement::While {
                 condition, body, ..
             } => {
-                validate_expression(condition, scopes)?;
+                validate_expression(condition, scopes, functions)?;
                 scopes.push(HashSet::new());
-                let body_result = validate_statements(body, scopes);
+                let body_result = validate_statements(body, scopes, functions);
                 scopes.pop();
                 body_result?;
             }
@@ -177,8 +236,8 @@ fn validate_statements(
                 body,
                 line,
             } => {
-                validate_expression(start, scopes)?;
-                validate_expression(end, scopes)?;
+                validate_expression(start, scopes, functions)?;
+                validate_expression(end, scopes, functions)?;
                 scopes.push(HashSet::new());
                 let current = scopes.last_mut().expect("root scope always exists");
                 if !current.insert(name.clone()) {
@@ -188,9 +247,28 @@ fn validate_statements(
                         format!("variable `{name}` is already defined in this block"),
                     ));
                 }
-                let body_result = validate_statements(body, scopes);
+                let body_result = validate_statements(body, scopes, functions);
                 scopes.pop();
                 body_result?;
+            }
+            Statement::Function {
+                params, body, line, ..
+            } => {
+                scopes.push(HashSet::new());
+                let current = scopes.last_mut().expect("root scope always exists");
+                for param in params {
+                    if !current.insert(param.clone()) {
+                        return Err(Error::new(*line, format!("duplicate parameter `{param}`")));
+                    }
+                }
+                let body_result = validate_statements(body, scopes, functions);
+                scopes.pop();
+                body_result?;
+            }
+            Statement::Return { value, .. } => {
+                if let Some(value) = value {
+                    validate_expression(value, scopes, functions)?;
+                }
             }
             Statement::Break { .. } | Statement::Continue { .. } => {}
         }
@@ -198,7 +276,11 @@ fn validate_statements(
     Ok(())
 }
 
-fn validate_expression(expression: &Expression, scopes: &[HashSet<String>]) -> Result<(), Error> {
+fn validate_expression(
+    expression: &Expression,
+    scopes: &[HashSet<String>],
+    functions: &HashMap<String, usize>,
+) -> Result<(), Error> {
     match &expression.kind {
         ExpressionKind::Literal(_) => Ok(()),
         ExpressionKind::Variable(name) => {
@@ -211,41 +293,81 @@ fn validate_expression(expression: &Expression, scopes: &[HashSet<String>]) -> R
                 ))
             }
         }
-        ExpressionKind::Unary { operand, .. } => validate_expression(operand, scopes),
+        ExpressionKind::Unary { operand, .. } => validate_expression(operand, scopes, functions),
         ExpressionKind::Binary { left, right, .. } => {
-            validate_expression(left, scopes)?;
-            validate_expression(right, scopes)
+            validate_expression(left, scopes, functions)?;
+            validate_expression(right, scopes, functions)
         }
         ExpressionKind::Call { name, arguments } => {
-            let expected = match name.as_str() {
-                "arg" | "len" | "str" | "num" | "upper" | "lower" | "trim" | "abs" | "sqrt" => {
-                    Some("1 argument")
+            let is_builtin = matches!(
+                name.as_str(),
+                "arg"
+                    | "len"
+                    | "str"
+                    | "num"
+                    | "upper"
+                    | "lower"
+                    | "trim"
+                    | "abs"
+                    | "sqrt"
+                    | "contains"
+                    | "starts"
+                    | "ends"
+                    | "min"
+                    | "max"
+                    | "index"
+                    | "repeat"
+                    | "pow"
+                    | "replace"
+                    | "sub"
+                    | "clamp"
+                    | "input"
+            );
+            if is_builtin {
+                let expected =
+                    match name.as_str() {
+                        "arg" | "len" | "str" | "num" | "upper" | "lower" | "trim" | "abs"
+                        | "sqrt" => Some("1 argument"),
+                        "contains" | "starts" | "ends" | "min" | "max" | "index" | "repeat"
+                        | "pow" => Some("2 arguments"),
+                        "replace" | "sub" | "clamp" => Some("3 arguments"),
+                        "input" => Some("0 or 1 argument"),
+                        _ => None,
+                    };
+                let expected = expected.expect("builtin has an arity");
+                let allowed = match name.as_str() {
+                    "contains" | "starts" | "ends" | "min" | "max" | "index" | "repeat" | "pow" => {
+                        arguments.len() == 2
+                    }
+                    "replace" | "sub" | "clamp" => arguments.len() == 3,
+                    "input" => arguments.len() <= 1,
+                    _ => arguments.len() == 1,
+                };
+                if !allowed {
+                    return Err(Error::new(
+                        expression.line,
+                        format!("function `{name}` expects {expected}"),
+                    ));
                 }
-                "contains" | "starts" | "ends" | "min" | "max" | "index" | "repeat" | "pow" => {
-                    Some("2 arguments")
+            } else if let Some(arity) = functions.get(name) {
+                if arguments.len() != *arity {
+                    return Err(Error::new(
+                        expression.line,
+                        format!(
+                            "function `{name}` expects {} argument{}",
+                            arity,
+                            if *arity == 1 { "" } else { "s" }
+                        ),
+                    ));
                 }
-                "replace" | "sub" | "clamp" => Some("3 arguments"),
-                "input" => Some("0 or 1 argument"),
-                _ => None,
-            };
-            let expected = expected
-                .ok_or_else(|| Error::new(expression.line, format!("unknown function `{name}`")))?;
-            let allowed = match name.as_str() {
-                "contains" | "starts" | "ends" | "min" | "max" | "index" | "repeat" | "pow" => {
-                    arguments.len() == 2
-                }
-                "replace" | "sub" | "clamp" => arguments.len() == 3,
-                "input" => arguments.len() <= 1,
-                _ => arguments.len() == 1,
-            };
-            if !allowed {
+            } else {
                 return Err(Error::new(
                     expression.line,
-                    format!("function `{name}` expects {expected}"),
+                    format!("unknown function `{name}`"),
                 ));
             }
             for argument in arguments {
-                validate_expression(argument, scopes)?;
+                validate_expression(argument, scopes, functions)?;
             }
             Ok(())
         }
@@ -305,6 +427,8 @@ impl Parser {
             "if" => self.parse_if(token.line),
             "while" => self.parse_while(token.line),
             "for" => self.parse_for(token.line),
+            "fn" => self.parse_function(token.line),
+            "return" => self.parse_return(token.line),
             "break" => {
                 if self.loop_depth == 0 {
                     return Err(Error::new(
@@ -422,6 +546,63 @@ impl Parser {
             start,
             end,
             body: body?,
+            line,
+        })
+    }
+
+    fn parse_function(&mut self, line: usize) -> Result<Statement, Error> {
+        let name_token = self.advance().clone();
+        let name = match name_token.kind {
+            TokenKind::Identifier(name) if !is_keyword(&name) => name,
+            _ => return Err(Error::new(name_token.line, "expected a function name")),
+        };
+        self.consume(TokenKind::LeftParen, "expected `(` after the function name")?;
+        let mut params = Vec::new();
+        if !self.check(&TokenKind::RightParen) {
+            loop {
+                let param_token = self.advance().clone();
+                match param_token.kind {
+                    TokenKind::Identifier(param) if !is_keyword(&param) => {
+                        if params.contains(&param) {
+                            return Err(Error::new(
+                                param_token.line,
+                                format!("duplicate parameter `{param}`"),
+                            ));
+                        }
+                        params.push(param);
+                    }
+                    _ => {
+                        return Err(Error::new(param_token.line, "expected a parameter name"));
+                    }
+                }
+                if self.check(&TokenKind::Comma) {
+                    self.advance();
+                } else {
+                    break;
+                }
+            }
+        }
+        self.consume(TokenKind::RightParen, "expected `)` after the parameters")?;
+        let body = self.parse_block()?;
+        Ok(Statement::Function {
+            name,
+            params,
+            body,
+            line,
+        })
+    }
+
+    fn parse_return(&mut self, line: usize) -> Result<Statement, Error> {
+        if self.check(&TokenKind::Newline)
+            || self.check(&TokenKind::Semicolon)
+            || self.check(&TokenKind::RightBrace)
+            || self.is_at_end()
+        {
+            return Ok(Statement::Return { value: None, line });
+        }
+        let value = self.parse_expression()?;
+        Ok(Statement::Return {
+            value: Some(value),
             line,
         })
     }
@@ -654,6 +835,8 @@ fn is_keyword(name: &str) -> bool {
             | "while"
             | "for"
             | "in"
+            | "fn"
+            | "return"
             | "break"
             | "continue"
             | "true"
