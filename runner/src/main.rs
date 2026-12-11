@@ -3,6 +3,7 @@ use std::fs::{self, OpenOptions};
 use std::io::{self, Read, Write};
 use std::path::Path;
 use std::process::ExitCode;
+use std::time::Instant;
 
 mod translator;
 
@@ -51,15 +52,43 @@ fn execute(args: &[String]) -> Result<(), String> {
             println!("ow {}", env!("CARGO_PKG_VERSION"));
             Ok(())
         }
-        [command, path] if command == "run" && path == "-" => run_standard_input(&[]),
+        [command, path] if command == "run" && path == "-" => run_standard_input(&[], false),
+        [command, flag, path] if command == "run" && flag == "--time" && path == "-" => {
+            run_standard_input(&[], true)
+        }
+        [command, path, flag] if command == "run" && path == "-" && flag == "--time" => {
+            run_standard_input(&[], true)
+        }
         [command, path, separator, program_args @ ..]
             if command == "run" && path == "-" && separator == "--" =>
         {
-            run_standard_input(program_args)
+            run_standard_input(program_args, false)
         }
-        [command, path] if command == "run" => run_file(path, &[]),
+        [command, path, separator, flag, program_args @ ..]
+            if command == "run" && path == "-" && separator == "--" && flag == "--time" =>
+        {
+            run_standard_input(program_args, true)
+        }
+        [command, flag, path, separator, program_args @ ..]
+            if command == "run" && flag == "--time" && path == "-" && separator == "--" =>
+        {
+            run_standard_input(program_args, true)
+        }
+        [command, path] if command == "run" => run_file(path, &[], false),
+        [command, flag, path] if command == "run" && flag == "--time" => run_file(path, &[], true),
+        [command, path, flag] if command == "run" && flag == "--time" => run_file(path, &[], true),
         [command, path, separator, program_args @ ..] if command == "run" && separator == "--" => {
-            run_file(path, program_args)
+            run_file(path, program_args, false)
+        }
+        [command, path, flag, separator, program_args @ ..]
+            if command == "run" && flag == "--time" && separator == "--" =>
+        {
+            run_file(path, program_args, true)
+        }
+        [command, path, separator, flag, program_args @ ..]
+            if command == "run" && separator == "--" && flag == "--time" =>
+        {
+            run_file(path, program_args, true)
         }
         [command, files @ ..] if command == "check" && !files.is_empty() => check_files(files),
         [command, path] if command == "new" => create_file(path, "hello"),
@@ -128,18 +157,32 @@ fn run_writing(source: &str, path: &Path, args: &[String]) -> Result<(), String>
     flushed.map_err(|error| format!("could not write output: {error}"))
 }
 
-fn run_file(path: &str, args: &[String]) -> Result<(), String> {
+fn run_file(path: &str, args: &[String], timed: bool) -> Result<(), String> {
     let path = Path::new(path);
     let source = read_source(path)?;
-    run_writing(&source, path, args)
+    if timed {
+        let start = Instant::now();
+        let result = run_writing(&source, path, args);
+        eprintln!("elapsed: {} ms", start.elapsed().as_millis());
+        result
+    } else {
+        run_writing(&source, path, args)
+    }
 }
 
-fn run_standard_input(args: &[String]) -> Result<(), String> {
+fn run_standard_input(args: &[String], timed: bool) -> Result<(), String> {
     let mut source = String::new();
     io::stdin()
         .read_to_string(&mut source)
         .map_err(|error| format!("could not read standard input: {error}"))?;
-    run_writing(&source, Path::new("<stdin>"), args)
+    if timed {
+        let start = Instant::now();
+        let result = run_writing(&source, Path::new("<stdin>"), args);
+        eprintln!("elapsed: {} ms", start.elapsed().as_millis());
+        result
+    } else {
+        run_writing(&source, Path::new("<stdin>"), args)
+    }
 }
 
 fn check_files(paths: &[String]) -> Result<(), String> {
