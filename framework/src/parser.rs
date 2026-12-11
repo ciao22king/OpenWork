@@ -1,0 +1,542 @@
+use std::collections::HashSet;
+
+use crate::lexer::{Token, TokenKind};
+use crate::Error;
+
+const MAX_EXPRESSION_NESTING: usize = 128;
+
+#[derive(Debug, Clone)]
+pub(crate) struct Expression {
+    pub(crate) kind: ExpressionKind,
+    pub(crate) line: usize,
+}
+
+#[derive(Debug, Clone)]
+pub(crate) enum ExpressionKind {
+    Literal(Literal),
+    Variable(String),
+    Unary {
+        operator: UnaryOperator,
+        operand: Box<Expression>,
+    },
+    Binary {
+        left: Box<Expression>,
+        operator: BinaryOperator,
+        right: Box<Expression>,
+    },
+    Call {
+        name: String,
+        arguments: Vec<Expression>,
+    },
+}
+
+#[derive(Debug, Clone)]
+pub(crate) enum Literal {
+    String(String),
+    Number(f64),
+    Boolean(bool),
+}
+
+#[derive(Debug, Clone, Copy)]
+pub(crate) enum UnaryOperator {
+    Not,
+    Negate,
+}
+
+#[derive(Debug, Clone, Copy)]
+pub(crate) enum BinaryOperator {
+    Add,
+    Subtract,
+    Multiply,
+    Divide,
+    Remainder,
+    Equal,
+    NotEqual,
+    Less,
+    LessEqual,
+    Greater,
+    GreaterEqual,
+    And,
+    Or,
+}
+
+#[derive(Debug, Clone)]
+pub(crate) enum Statement {
+    Let {
+        name: String,
+        value: Expression,
+        line: usize,
+    },
+    Set {
+        name: String,
+        value: Expression,
+        line: usize,
+    },
+    Print {
+        value: Expression,
+        line: usize,
+    },
+    If {
+        condition: Expression,
+        then_branch: Vec<Statement>,
+        else_branch: Vec<Statement>,
+        line: usize,
+    },
+    While {
+        condition: Expression,
+        body: Vec<Statement>,
+        line: usize,
+    },
+}
+
+pub(crate) fn parse(tokens: Vec<Token>) -> Result<Vec<Statement>, Error> {
+    let mut parser = Parser {
+        tokens,
+        current: 0,
+        block_depth: 0,
+        expression_depth: 0,
+    };
+    parser.parse_statements(false)
+}
+
+pub(crate) fn validate(statements: &[Statement]) -> Result<(), Error> {
+    let mut scopes = vec![HashSet::new()];
+    validate_statements(statements, &mut scopes)
+}
+
+fn validate_statements(
+    statements: &[Statement],
+    scopes: &mut Vec<HashSet<String>>,
+) -> Result<(), Error> {
+    for statement in statements {
+        match statement {
+            Statement::Let { name, value, line } => {
+                validate_expression(value, scopes)?;
+                let current_scope = scopes.last_mut().expect("root scope always exists");
+                if !current_scope.insert(name.clone()) {
+                    return Err(Error::new(
+                        *line,
+                        format!("variable `{name}` is already defined in this block"),
+                    ));
+                }
+            }
+            Statement::Set { name, value, line } => {
+                validate_expression(value, scopes)?;
+                if !scopes.iter().rev().any(|scope| scope.contains(name)) {
+                    return Err(Error::new(
+                        *line,
+                        format!("variable `{name}` is not defined"),
+                    ));
+                }
+            }
+            Statement::Print { value, .. } => validate_expression(value, scopes)?,
+            Statement::If {
+                condition,
+                then_branch,
+                else_branch,
+                ..
+            } => {
+                validate_expression(condition, scopes)?;
+                scopes.push(HashSet::new());
+                let then_result = validate_statements(then_branch, scopes);
+                scopes.pop();
+                then_result?;
+
+                scopes.push(HashSet::new());
+                let else_result = validate_statements(else_branch, scopes);
+                scopes.pop();
+                else_result?;
+            }
+            Statement::While {
+                condition, body, ..
+            } => {
+                validate_expression(condition, scopes)?;
+                scopes.push(HashSet::new());
+                let body_result = validate_statements(body, scopes);
+                scopes.pop();
+                body_result?;
+            }
+        }
+    }
+    Ok(())
+}
+
+fn validate_expression(expression: &Expression, scopes: &[HashSet<String>]) -> Result<(), Error> {
+    match &expression.kind {
+        ExpressionKind::Literal(_) => Ok(()),
+        ExpressionKind::Variable(name) => {
+            if scopes.iter().rev().any(|scope| scope.contains(name)) {
+                Ok(())
+            } else {
+                Err(Error::new(
+                    expression.line,
+                    format!("variable `{name}` is not defined"),
+                ))
+            }
+        }
+        ExpressionKind::Unary { operand, .. } => validate_expression(operand, scopes),
+        ExpressionKind::Binary { left, right, .. } => {
+            validate_expression(left, scopes)?;
+            validate_expression(right, scopes)
+        }
+        ExpressionKind::Call { name, arguments } => {
+            let expected_arguments = match name.as_str() {
+                "arg" | "len" | "str" => 1,
+                _ => {
+                    return Err(Error::new(
+                        expression.line,
+                        format!("unknown function `{name}`"),
+                    ));
+                }
+            };
+            if arguments.len() != expected_arguments {
+                return Err(Error::new(
+                    expression.line,
+                    format!("function `{name}` expects {expected_arguments} argument"),
+                ));
+            }
+            for argument in arguments {
+                validate_expression(argument, scopes)?;
+            }
+            Ok(())
+        }
+    }
+}
+
+struct Parser {
+    tokens: Vec<Token>,
+    current: usize,
+    block_depth: usize,
+    expression_depth: usize,
+}
+
+impl Parser {
+    fn parse_statements(&mut self, in_block: bool) -> Result<Vec<Statement>, Error> {
+        let mut statements = Vec::new();
+        self.skip_separators();
+
+        while !self.is_at_end() && !(in_block && self.check(&TokenKind::RightBrace)) {
+            if self.check(&TokenKind::RightBrace) {
+                return Err(Error::new(self.peek().line, "unexpected `}`"));
+            }
+            statements.push(self.parse_statement()?);
+            if !self.is_at_end()
+                && !(in_block && self.check(&TokenKind::RightBrace))
+                && !self.is_separator()
+            {
+                return Err(Error::new(
+                    self.peek().line,
+                    "expected a newline or `;` between statements",
+                ));
+            }
+            self.skip_separators();
+        }
+
+        if in_block {
+            self.consume(TokenKind::RightBrace, "expected `}` to close this block")?;
+        }
+        Ok(statements)
+    }
+
+    fn parse_statement(&mut self) -> Result<Statement, Error> {
+        let token = self.advance().clone();
+        let keyword = match token.kind {
+            TokenKind::Identifier(keyword) => keyword,
+            _ => return Err(Error::new(token.line, "expected a statement")),
+        };
+
+        match keyword.as_str() {
+            "let" => self.parse_binding(token.line, false),
+            "set" => self.parse_binding(token.line, true),
+            "print" => Ok(Statement::Print {
+                value: self.parse_expression()?,
+                line: token.line,
+            }),
+            "if" => self.parse_if(token.line),
+            "while" => self.parse_while(token.line),
+            _ => Err(Error::new(
+                token.line,
+                format!("unknown statement `{keyword}`"),
+            )),
+        }
+    }
+
+    fn parse_binding(&mut self, line: usize, mutable: bool) -> Result<Statement, Error> {
+        let name_token = self.advance().clone();
+        let name = match name_token.kind {
+            TokenKind::Identifier(name) if !is_keyword(&name) => name,
+            _ => return Err(Error::new(name_token.line, "expected a variable name")),
+        };
+        self.consume(TokenKind::Equal, "expected `=` after variable name")?;
+        let value = self.parse_expression()?;
+        if mutable {
+            Ok(Statement::Set { name, value, line })
+        } else {
+            Ok(Statement::Let { name, value, line })
+        }
+    }
+
+    fn parse_if(&mut self, line: usize) -> Result<Statement, Error> {
+        let condition = self.parse_expression()?;
+        let then_branch = self.parse_block()?;
+
+        let mut lookahead = self.current;
+        while matches!(
+            self.tokens.get(lookahead).map(|token| &token.kind),
+            Some(TokenKind::Newline)
+        ) {
+            lookahead += 1;
+        }
+        let else_branch = if matches!(
+            self.tokens.get(lookahead).map(|token| &token.kind),
+            Some(TokenKind::Identifier(keyword)) if keyword == "else"
+        ) {
+            self.current = lookahead + 1;
+            self.parse_block()?
+        } else {
+            Vec::new()
+        };
+
+        Ok(Statement::If {
+            condition,
+            then_branch,
+            else_branch,
+            line,
+        })
+    }
+
+    fn parse_while(&mut self, line: usize) -> Result<Statement, Error> {
+        let condition = self.parse_expression()?;
+        let body = self.parse_block()?;
+        Ok(Statement::While {
+            condition,
+            body,
+            line,
+        })
+    }
+
+    fn parse_block(&mut self) -> Result<Vec<Statement>, Error> {
+        self.consume(TokenKind::LeftBrace, "expected `{` before block")?;
+        self.block_depth += 1;
+        if self.block_depth > 128 {
+            return Err(Error::new(self.peek().line, "block nesting limit exceeded"));
+        }
+        let result = self.parse_statements(true);
+        self.block_depth -= 1;
+        result
+    }
+
+    fn parse_expression(&mut self) -> Result<Expression, Error> {
+        self.parse_precedence(1)
+    }
+
+    fn parse_precedence(&mut self, minimum_precedence: u8) -> Result<Expression, Error> {
+        if self.expression_depth >= MAX_EXPRESSION_NESTING {
+            return Err(Error::new(
+                self.peek().line,
+                "expression nesting limit exceeded",
+            ));
+        }
+        self.expression_depth += 1;
+        let result = self.parse_precedence_inner(minimum_precedence);
+        self.expression_depth -= 1;
+        result
+    }
+
+    fn parse_precedence_inner(&mut self, minimum_precedence: u8) -> Result<Expression, Error> {
+        let mut left = self.parse_unary()?;
+        let mut operator_count = 0;
+
+        loop {
+            let Some((operator, precedence)) = binary_operator(&self.peek().kind) else {
+                break;
+            };
+            if precedence < minimum_precedence {
+                break;
+            }
+            if operator_count >= MAX_EXPRESSION_NESTING {
+                return Err(Error::new(
+                    self.peek().line,
+                    "expression nesting limit exceeded",
+                ));
+            }
+            operator_count += 1;
+            self.advance();
+            let right = self.parse_precedence(precedence + 1)?;
+            let line = left.line;
+            left = Expression {
+                kind: ExpressionKind::Binary {
+                    left: Box::new(left),
+                    operator,
+                    right: Box::new(right),
+                },
+                line,
+            };
+        }
+
+        Ok(left)
+    }
+
+    fn parse_unary(&mut self) -> Result<Expression, Error> {
+        if self.expression_depth >= MAX_EXPRESSION_NESTING {
+            return Err(Error::new(
+                self.peek().line,
+                "expression nesting limit exceeded",
+            ));
+        }
+        self.expression_depth += 1;
+        let result = self.parse_unary_inner();
+        self.expression_depth -= 1;
+        result
+    }
+
+    fn parse_unary_inner(&mut self) -> Result<Expression, Error> {
+        let operator = match &self.peek().kind {
+            TokenKind::Bang => Some(UnaryOperator::Not),
+            TokenKind::Minus => Some(UnaryOperator::Negate),
+            TokenKind::Identifier(keyword) if keyword == "not" => Some(UnaryOperator::Not),
+            _ => None,
+        };
+        if let Some(operator) = operator {
+            let line = self.advance().line;
+            let operand = self.parse_unary()?;
+            return Ok(Expression {
+                kind: ExpressionKind::Unary {
+                    operator,
+                    operand: Box::new(operand),
+                },
+                line,
+            });
+        }
+        self.parse_primary()
+    }
+
+    fn parse_primary(&mut self) -> Result<Expression, Error> {
+        let token = self.advance().clone();
+        match token.kind {
+            TokenKind::String(value) => Ok(Expression {
+                kind: ExpressionKind::Literal(Literal::String(value)),
+                line: token.line,
+            }),
+            TokenKind::Number(value) => Ok(Expression {
+                kind: ExpressionKind::Literal(Literal::Number(value)),
+                line: token.line,
+            }),
+            TokenKind::LeftParen => {
+                let expression = self.parse_expression()?;
+                self.consume(TokenKind::RightParen, "expected `)` after expression")?;
+                Ok(expression)
+            }
+            TokenKind::Identifier(name) if name == "true" || name == "false" => Ok(Expression {
+                kind: ExpressionKind::Literal(Literal::Boolean(name == "true")),
+                line: token.line,
+            }),
+            TokenKind::Identifier(name) => {
+                if self.matches(&TokenKind::LeftParen) {
+                    let arguments = self.parse_arguments()?;
+                    Ok(Expression {
+                        kind: ExpressionKind::Call { name, arguments },
+                        line: token.line,
+                    })
+                } else {
+                    Ok(Expression {
+                        kind: ExpressionKind::Variable(name),
+                        line: token.line,
+                    })
+                }
+            }
+            _ => Err(Error::new(token.line, "expected an expression")),
+        }
+    }
+
+    fn parse_arguments(&mut self) -> Result<Vec<Expression>, Error> {
+        let mut arguments = Vec::new();
+        if self.check(&TokenKind::RightParen) {
+            self.advance();
+            return Ok(arguments);
+        }
+        loop {
+            arguments.push(self.parse_expression()?);
+            if !self.matches(&TokenKind::Comma) {
+                break;
+            }
+        }
+        self.consume(TokenKind::RightParen, "expected `)` after arguments")?;
+        Ok(arguments)
+    }
+
+    fn skip_separators(&mut self) {
+        while self.is_separator() {
+            self.advance();
+        }
+    }
+
+    fn is_separator(&self) -> bool {
+        matches!(self.peek().kind, TokenKind::Newline | TokenKind::Semicolon)
+    }
+
+    fn is_at_end(&self) -> bool {
+        self.check(&TokenKind::Eof)
+    }
+
+    fn check(&self, kind: &TokenKind) -> bool {
+        std::mem::discriminant(&self.peek().kind) == std::mem::discriminant(kind)
+    }
+
+    fn matches(&mut self, kind: &TokenKind) -> bool {
+        if self.check(kind) {
+            self.advance();
+            true
+        } else {
+            false
+        }
+    }
+
+    fn consume(&mut self, kind: TokenKind, message: &str) -> Result<(), Error> {
+        if self.check(&kind) {
+            self.advance();
+            Ok(())
+        } else {
+            Err(Error::new(self.peek().line, message))
+        }
+    }
+
+    fn peek(&self) -> &Token {
+        &self.tokens[self.current]
+    }
+
+    fn advance(&mut self) -> &Token {
+        let current = self.current;
+        if !self.is_at_end() {
+            self.current += 1;
+        }
+        &self.tokens[current]
+    }
+}
+
+fn binary_operator(kind: &TokenKind) -> Option<(BinaryOperator, u8)> {
+    let operator = match kind {
+        TokenKind::Identifier(keyword) if keyword == "or" => (BinaryOperator::Or, 1),
+        TokenKind::Identifier(keyword) if keyword == "and" => (BinaryOperator::And, 2),
+        TokenKind::EqualEqual => (BinaryOperator::Equal, 3),
+        TokenKind::BangEqual => (BinaryOperator::NotEqual, 3),
+        TokenKind::Less => (BinaryOperator::Less, 4),
+        TokenKind::LessEqual => (BinaryOperator::LessEqual, 4),
+        TokenKind::Greater => (BinaryOperator::Greater, 4),
+        TokenKind::GreaterEqual => (BinaryOperator::GreaterEqual, 4),
+        TokenKind::Plus => (BinaryOperator::Add, 5),
+        TokenKind::Minus => (BinaryOperator::Subtract, 5),
+        TokenKind::Star => (BinaryOperator::Multiply, 6),
+        TokenKind::Slash => (BinaryOperator::Divide, 6),
+        TokenKind::Percent => (BinaryOperator::Remainder, 6),
+        _ => return None,
+    };
+    Some(operator)
+}
+
+fn is_keyword(name: &str) -> bool {
+    matches!(
+        name,
+        "let" | "set" | "print" | "if" | "else" | "while" | "true" | "false" | "and" | "or" | "not"
+    )
+}

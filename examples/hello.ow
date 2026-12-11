@@ -1,0 +1,14 @@
+# Single-file app with variables, arithmetic, mutation and control flow.
+let limit = 3
+let count = 0
+
+while count < limit {
+  print "iteration"
+  set count = count + 1
+}
+
+if count == limit {
+  print "OpenWork is ready."
+} else {
+  print "Unexpected result."
+}

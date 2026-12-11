@@ -1,0 +1,1 @@
+print "First argument: " + arg(0)
