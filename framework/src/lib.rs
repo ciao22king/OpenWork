@@ -599,17 +599,117 @@ if n == 1 {
         assert_eq!(String::from_utf8(output).unwrap(), "true\n");
     }
 
-    #[test]
-    fn reports_a_deep_recursion_as_an_error_and_not_a_crash() {
-        let source =
-            "fn down(n) {\n  if n == 0 { return 0 }\n  return down(n - 1)\n}\nprint down(50)";
-        let mut output = Vec::new();
-        run(source, &mut output).unwrap();
-        assert_eq!(String::from_utf8(output).unwrap(), "0\n");
+    /// Run a program on a large stack: a debug build uses much more stack per
+    /// call than a release build, and the limit is measured on the release one.
+    fn run_on_a_large_stack(source: String) -> Result<String, Error> {
+        std::thread::Builder::new()
+            .stack_size(16 * 1024 * 1024)
+            .spawn(move || {
+                let mut output = Vec::new();
+                run(&source, &mut output).map(|_| String::from_utf8(output).unwrap())
+            })
+            .unwrap()
+            .join()
+            .unwrap()
+    }
 
-        let error = error_of("fn f(n) { return f(n + 1) }\nprint f(0)");
-        assert_eq!(error.line, 1);
+    fn countdown(depth: usize) -> String {
+        format!(
+            "fn down(n) {{\n  if n == 0 {{ return 0 }}\n  return down(n - 1)\n}}\nprint down({depth})"
+        )
+    }
+
+    #[test]
+    fn supports_deep_recursion_below_the_limit() {
+        assert_eq!(run_on_a_large_stack(countdown(200)).unwrap(), "0\n");
+        // The limit is 384 calls, and `down(383)` makes exactly 384.
+        assert_eq!(run_on_a_large_stack(countdown(383)).unwrap(), "0\n");
+    }
+
+    #[test]
+    fn reports_one_call_past_the_limit_without_a_stack_crash() {
+        let error = run_on_a_large_stack(countdown(384)).unwrap_err();
+        assert_eq!(error.line, 3);
         assert_eq!(error.message, "function call depth limit exceeded");
+    }
+
+    #[test]
+    fn runs_open_with_a_host_function() {
+        let program = super::compile("print open(\"notes.txt\")").unwrap();
+        let mut output = Vec::new();
+        let mut runtime = Runtime::new(10).with_opener(|_| true);
+        runtime.execute(&program, &[], &mut output).unwrap();
+        assert_eq!(String::from_utf8(output).unwrap(), "true\n");
+
+        let mut output = Vec::new();
+        let mut runtime = Runtime::new(10).with_opener(|path| path == "notes.txt");
+        runtime.execute(&program, &[], &mut output).unwrap();
+        assert_eq!(String::from_utf8(output).unwrap(), "true\n");
+    }
+
+    #[test]
+    fn rejects_a_non_text_path_for_open() {
+        assert_eq!(
+            error_of("print open(1)").message,
+            "`open` expects a string argument"
+        );
+    }
+
+    struct BrokenReader;
+
+    impl std::io::Read for BrokenReader {
+        fn read(&mut self, _buffer: &mut [u8]) -> std::io::Result<usize> {
+            Err(std::io::Error::new(
+                std::io::ErrorKind::Other,
+                "input closed",
+            ))
+        }
+    }
+
+    impl std::io::BufRead for BrokenReader {
+        fn fill_buf(&mut self) -> std::io::Result<&[u8]> {
+            Err(std::io::Error::new(
+                std::io::ErrorKind::Other,
+                "input closed",
+            ))
+        }
+
+        fn consume(&mut self, _count: usize) {}
+    }
+
+    struct BrokenWriter;
+
+    impl std::io::Write for BrokenWriter {
+        fn write(&mut self, _buffer: &[u8]) -> std::io::Result<usize> {
+            Err(std::io::Error::new(
+                std::io::ErrorKind::Other,
+                "output closed",
+            ))
+        }
+
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn reports_a_closed_input_reader() {
+        let program = super::compile("print input()").unwrap();
+        let mut runtime = Runtime::new(10).with_input(Box::new(BrokenReader));
+        let error = runtime.execute(&program, &[], &mut Vec::new()).unwrap_err();
+        assert_eq!(error.line, 1);
+        assert_eq!(error.message, "could not read input: input closed");
+    }
+
+    #[test]
+    fn reports_a_prompt_that_cannot_be_written() {
+        let program = super::compile("print input(\"Name: \")").unwrap();
+        let mut runtime = Runtime::new(10).with_input(Box::new(std::io::Cursor::new(b"Ada\n")));
+        let error = runtime
+            .execute(&program, &[], &mut BrokenWriter)
+            .unwrap_err();
+        assert_eq!(error.line, 1);
+        assert_eq!(error.message, "could not write output: output closed");
     }
 
     #[test]

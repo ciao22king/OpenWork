@@ -12,9 +12,11 @@ use crate::{Error, Program};
 
 pub const DEFAULT_EXECUTION_LIMIT: usize = 1_000_000;
 
-/// Nested calls allowed before the runtime stops with an error. The limit keeps
-/// the native stack small enough for a 1 MB stack, the default on Windows.
-const MAX_CALL_DEPTH: usize = 64;
+/// Nested calls allowed before the runtime stops with an error. A release
+/// build with a 1 MB stack, the Windows main-thread default, handled 500
+/// calls in a test; 600 overflowed. This limit keeps a margin for functions
+/// with more locals.
+const MAX_CALL_DEPTH: usize = 384;
 
 /// Largest text `repeat` may build, so a bad count cannot exhaust memory.
 const MAX_REPEAT_LENGTH: usize = 10_000_000;
@@ -56,6 +58,7 @@ impl fmt::Display for Value {
 pub struct Runtime {
     execution_limit: usize,
     input: Option<Box<dyn BufRead>>,
+    opener: fn(&str) -> bool,
 }
 
 impl Default for Runtime {
@@ -69,12 +72,20 @@ impl Runtime {
         Self {
             execution_limit,
             input: None,
+            opener: open_path,
         }
     }
 
     /// Read `input()` from a custom reader instead of standard input.
     pub fn with_input(mut self, input: Box<dyn BufRead>) -> Self {
         self.input = Some(input);
+        self
+    }
+
+    /// Use a custom function for `open()`. A host without a desktop can pass
+    /// a function that opens its own viewer and report whether it worked.
+    pub fn with_opener(mut self, opener: fn(&str) -> bool) -> Self {
+        self.opener = opener;
         self
     }
 
@@ -96,6 +107,7 @@ impl Runtime {
             execution_limit: self.execution_limit,
             functions,
             call_depth: 0,
+            opener: self.opener,
         };
         engine.execute_statements(&program.statements).map(|_| ())
     }
@@ -111,6 +123,7 @@ struct Engine<'a, 'input, W> {
     execution_limit: usize,
     functions: HashMap<String, Rc<Function>>,
     call_depth: usize,
+    opener: fn(&str) -> bool,
 }
 
 /// A function body, shared between calls instead of cloned for each one.
@@ -567,7 +580,7 @@ impl<W: Write> Engine<'_, '_, W> {
             }
             "open" => {
                 let path = self.text_argument(&arguments[0], line, name)?;
-                Ok(Value::Boolean(open_path(&path)))
+                Ok(Value::Boolean((self.opener)(&path)))
             }
             _ => Err(Error::new(line, format!("unknown function `{name}`"))),
         }
@@ -792,27 +805,30 @@ fn current_dir() -> String {
 fn open_path(path: &str) -> bool {
     #[cfg(target_os = "windows")]
     {
-        std::process::Command::new("explorer")
-            .arg(path)
-            .spawn()
-            .is_ok()
+        spawn_opener("explorer", path)
     }
     #[cfg(target_os = "macos")]
     {
-        std::process::Command::new("open").arg(path).spawn().is_ok()
+        spawn_opener("open", path)
     }
     #[cfg(target_os = "linux")]
     {
-        std::process::Command::new("xdg-open")
-            .arg(path)
-            .spawn()
-            .is_ok()
+        spawn_opener("xdg-open", path)
     }
     #[cfg(not(any(target_os = "windows", target_os = "macos", target_os = "linux")))]
     {
         let _ = path;
         false
     }
+}
+
+/// Start the system handler for a path. The handler runs on its own, so `ow`
+/// only reports whether it could start.
+fn spawn_opener(program: &str, path: &str) -> bool {
+    std::process::Command::new(program)
+        .arg(path)
+        .spawn()
+        .is_ok()
 }
 
 fn statement_line(statement: &Statement) -> usize {
@@ -857,5 +873,18 @@ fn collect_functions(statements: &[Statement], functions: &mut HashMap<String, R
             Statement::For { body, .. } => collect_functions(body, functions),
             _ => {}
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::spawn_opener;
+
+    #[test]
+    fn reports_a_failed_opener_spawn() {
+        assert!(!spawn_opener(
+            "openwork-no-such-opener-program",
+            "notes.txt"
+        ));
     }
 }

@@ -210,8 +210,9 @@ prints the error and the source line it comes from.
 errors include the source line. The default runtime also enforces a one-million
 statement execution limit; Rust hosts can configure this limit. Blocks and
 expression nesting are limited to 128 levels to keep parsing and execution
-bounded. Nested function calls stop with an error after 64 calls, so a deep
-recursion cannot overflow the native stack.
+bounded. Nested function calls stop with an error after 384 calls, so a deep
+recursion cannot overflow the native stack. On a 1 MB stack, the Windows
+default, a release build handled 500 calls, so the limit keeps a margin.
 
 ## Embed the framework
 
