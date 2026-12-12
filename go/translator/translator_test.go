@@ -94,6 +94,28 @@ func TestScanUsesGoroutinesForWideTrees(t *testing.T) {
 	}
 }
 
+func TestScanSkipsSymbolicLinks(t *testing.T) {
+	root := t.TempDir()
+	writeFile(t, root, "inside.py", "print('inside')\n")
+	outside := t.TempDir()
+	writeFile(t, outside, "outside.py", "print('outside')\n")
+	if err := os.Symlink(filepath.Join(outside, "outside.py"), filepath.Join(root, "link.py")); err != nil {
+		t.Skipf("symbolic links are not available: %v", err)
+	}
+	if err := os.Symlink(outside, filepath.Join(root, "linkdir")); err != nil {
+		t.Skipf("symbolic links are not available: %v", err)
+	}
+
+	sources, err := Scan(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if got, want := strings.Join(names(sources), ","), "inside.py"; got != want {
+		t.Fatalf("got %q, want %q", got, want)
+	}
+}
+
 func TestProjectNameForRelativePaths(t *testing.T) {
 	workingDirectory, err := os.Getwd()
 	if err != nil {

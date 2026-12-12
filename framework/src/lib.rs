@@ -63,7 +63,7 @@ pub fn run_with_args(source: &str, args: &[String], output: &mut impl Write) -> 
 
 #[cfg(test)]
 mod tests {
-    use super::{check, run, run_with_args, Error};
+    use super::{check, run, run_with_args, Error, Runtime, Value, DEFAULT_EXECUTION_LIMIT};
 
     #[test]
     fn runs_variables_expressions_and_escaped_strings() {
@@ -542,5 +542,60 @@ if n == 1 {
         let binary = format!("print {}", vec!["1"; 130].join(" + "));
         let error = check(&binary).unwrap_err();
         assert!(error.message.contains("expression nesting limit"));
+    }
+
+    #[test]
+    fn shows_error_and_value_text() {
+        let error = Error::new(3, "bad input");
+        assert_eq!(error.to_string(), "line 3: bad input");
+
+        let value = Value::List(vec![
+            Value::Number(1.0),
+            Value::String("a".to_owned()),
+            Value::Boolean(true),
+        ]);
+        assert_eq!(value.to_string(), "[1, a, true]");
+    }
+
+    #[test]
+    fn exposes_the_default_execution_limit() {
+        assert_eq!(DEFAULT_EXECUTION_LIMIT, 1_000_000);
+    }
+
+    #[test]
+    fn accepts_empty_programs() {
+        check("").unwrap();
+        let mut output = Vec::new();
+
+        run("", &mut output).unwrap();
+
+        assert!(output.is_empty());
+    }
+
+    #[test]
+    fn runs_a_program_twice_on_the_same_runtime() {
+        let program = super::compile("let x = 1\nprint x\n").unwrap();
+        let mut runtime = Runtime::new(10);
+        let mut first = Vec::new();
+        let mut second = Vec::new();
+
+        runtime.execute(&program, &[], &mut first).unwrap();
+        runtime.execute(&program, &[], &mut second).unwrap();
+
+        assert_eq!(String::from_utf8(first).unwrap(), "1\n");
+        assert_eq!(String::from_utf8(second).unwrap(), "1\n");
+    }
+
+    #[test]
+    fn reads_environment_variables() {
+        let mut output = Vec::new();
+
+        run(
+            "print env(\"OPENWORK_TEST_MISSING_VARIABLE\") == \"\"",
+            &mut output,
+        )
+        .unwrap();
+
+        assert_eq!(String::from_utf8(output).unwrap(), "true\n");
     }
 }

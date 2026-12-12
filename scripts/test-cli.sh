@@ -185,6 +185,72 @@ printf 'print("hi")\n' >"space dir/project y/main.py"
   fail "compile with spaces fails"
 "$OW" verify "space dir/out app.ow" >/dev/null || fail "verify with spaces fails"
 
+# Paths outside the folder, links, and hostile input.
+mkdir -p away/deep
+printf 'print "away"\n' >away/deep/app.ow
+same "away" "$("$OW" run away/deep/../deep/app.ow)" "path with .."
+same "away" "$("$OW" run "$(pwd)/away/deep/app.ow")" "absolute path"
+ln -s away/deep/app.ow linked-app.ow
+same "away" "$("$OW" run linked-app.ow)" "symbolic link"
+ln -s missing.ow broken-app.ow
+if "$OW" check broken-app.ow >/dev/null 2>&1; then
+  fail "check accepts a broken link"
+fi
+"$OW" check away/deep/app.ow >/dev/null || fail "check outside the folder"
+"$OW" fmt away/deep/app.ow >/dev/null || fail "fmt outside the folder"
+mkdir target
+printf 'print("t")\n' >target/a.py
+"$OW" compile target -o away/deep/moved.ow >/dev/null ||
+  fail "compile to another folder"
+"$OW" verify away/deep/moved.ow >/dev/null ||
+  fail "verify an app in another folder"
+
+# A project must not follow a link to a source outside the project.
+mkdir linkedproject linked-out
+printf 'print("inside")\n' >linkedproject/inside.py
+printf 'print("outside")\n' >away/outside.py
+ln -s ../away/outside.py linkedproject/outside.py
+"$OW" compile linkedproject -o linked-out/linkedproject.ow >/dev/null ||
+  fail "compile with a linked source fails"
+if "$OW" run linked-out/linkedproject.ow | grep -q 'outside.py'; then
+  fail "compile follows a linked source"
+fi
+
+# A strange file name and binary input.
+odd=$(printf 'odd\nname "q" %s.ow' 'é')
+"$OW" new "$odd" >/dev/null || fail "new with a strange name fails"
+"$OW" check "$odd" >/dev/null || fail "check with a strange name fails"
+"$OW" run "$odd" >/dev/null || fail "run with a strange name fails"
+"$OW" fmt -w "$odd" >/dev/null || fail "fmt with a strange name fails"
+printf '\377\376\000\001' >binary.ow
+if "$OW" check binary.ow >/dev/null 2>&1; then
+  fail "check accepts binary input"
+fi
+# A large file is read and checked without a panic.
+yes '# comment line' 2>/dev/null | head -n 200000 >large.ow
+"$OW" check large.ow >/dev/null || fail "check rejects a large file"
+"$OW" run large.ow >/dev/null || fail "run rejects a large file"
+
+# A second app in the same folder must not take another app's certificate.
+mkdir owner-a owner-b own
+printf 'print("a")\n' >owner-a/a.py
+printf 'print("b")\n' >owner-b/b.py
+"$OW" compile owner-a -o own/owner-a.ow >/dev/null
+if "$OW" compile owner-b -o own/owner-b.ow --force >/dev/null 2>owner.txt; then
+  fail "compile overwrites another app's certificate"
+fi
+grep -q 'certificate of `owner-a.ow`' owner.txt ||
+  fail "compile does not name the certificate owner"
+if [ -f own/owner-b.ow ]; then
+  fail "compile writes an app before the certificate check"
+fi
+cp own/owner-a.ow own/copy-of-a.ow
+"$OW" run own/copy-of-a.ow >/dev/null 2>copy.txt ||
+  fail "run fails next to another app's certificate"
+if [ -s copy.txt ]; then
+  fail "run warns about another app's certificate"
+fi
+
 # Errors from check.
 printf 'print unknownName\n' >broken.ow
 if "$OW" check broken.ow >/dev/null 2>&1; then
