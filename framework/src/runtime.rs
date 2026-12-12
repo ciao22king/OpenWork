@@ -2,6 +2,7 @@ use std::collections::HashMap;
 use std::env;
 use std::fmt;
 use std::io::{BufRead, Write};
+use std::rc::Rc;
 
 use crate::logic::{self, LogicError, Operation};
 use crate::parser::{
@@ -98,8 +99,14 @@ struct Engine<'a, 'input, W> {
     scope_pool: Vec<HashMap<String, Value>>,
     steps: usize,
     execution_limit: usize,
-    functions: HashMap<String, (Vec<String>, Vec<Statement>)>,
+    functions: HashMap<String, Rc<Function>>,
     call_depth: usize,
+}
+
+/// A function body, shared between calls instead of cloned for each one.
+struct Function {
+    params: Vec<String>,
+    body: Rc<Vec<Statement>>,
 }
 
 #[derive(Clone, PartialEq)]
@@ -553,7 +560,7 @@ impl<W: Write> Engine<'_, '_, W> {
         if self.call_depth >= 256 {
             return Err(Error::new(line, "function call depth limit exceeded"));
         }
-        let (params, body) = self
+        let function = self
             .functions
             .get(name)
             .cloned()
@@ -564,18 +571,18 @@ impl<W: Write> Engine<'_, '_, W> {
         }
         let mut scope = self.scope_pool.pop().unwrap_or_default();
         scope.clear();
-        for (param, value) in params.iter().zip(arg_values) {
+        for (param, value) in function.params.iter().zip(arg_values) {
             scope.insert(param.clone(), value);
         }
         self.scopes.push(scope);
         self.call_depth += 1;
-        let flow = self.execute_statements(&body)?;
+        let flow = self.execute_statements(&function.body);
         self.call_depth -= 1;
         if let Some(mut scope) = self.scopes.pop() {
             scope.clear();
             self.scope_pool.push(scope);
         }
-        match flow {
+        match flow? {
             Flow::Return(value) => Ok(value.unwrap_or(Value::Number(0.0))),
             Flow::None | Flow::Continue | Flow::Break => Ok(Value::Number(0.0)),
         }
@@ -785,16 +792,19 @@ fn statement_line(statement: &Statement) -> usize {
     }
 }
 
-fn collect_functions(
-    statements: &[Statement],
-    functions: &mut HashMap<String, (Vec<String>, Vec<Statement>)>,
-) {
+fn collect_functions(statements: &[Statement], functions: &mut HashMap<String, Rc<Function>>) {
     for statement in statements {
         match statement {
             Statement::Function {
                 name, params, body, ..
             } => {
-                functions.insert(name.clone(), (params.clone(), body.clone()));
+                functions.insert(
+                    name.clone(),
+                    Rc::new(Function {
+                        params: params.clone(),
+                        body: Rc::new(body.clone()),
+                    }),
+                );
                 collect_functions(body, functions);
             }
             Statement::If {
