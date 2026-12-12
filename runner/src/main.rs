@@ -879,7 +879,13 @@ mod tests {
         let app = directory.join("out.ow");
         std::fs::write(&app, "print 1\n").unwrap();
         let path = app.to_string_lossy().into_owned();
-        assert!(execute(&["run".to_owned(), path.clone(), "--".to_owned(), "hi".to_owned()]).is_ok());
+        assert!(execute(&[
+            "run".to_owned(),
+            path.clone(),
+            "--".to_owned(),
+            "hi".to_owned()
+        ])
+        .is_ok());
         assert!(execute(&["run".to_owned(), "--time".to_owned(), path.clone()]).is_ok());
         assert!(execute(&["run".to_owned(), path.clone(), "--time".to_owned()]).is_ok());
         let _ = std::fs::remove_dir_all(&directory);
@@ -993,7 +999,12 @@ mod tests {
         let mut perms = std::fs::metadata(&app).unwrap().permissions();
         perms.set_readonly(true);
         std::fs::set_permissions(&app, perms).unwrap();
-        let error = execute(&["fmt".to_owned(), "-w".to_owned(), app.to_string_lossy().into_owned()]).unwrap_err();
+        let error = execute(&[
+            "fmt".to_owned(),
+            "-w".to_owned(),
+            app.to_string_lossy().into_owned(),
+        ])
+        .unwrap_err();
         // restore
         #[cfg(unix)]
         {
@@ -1064,7 +1075,8 @@ mod tests {
         perms.set_readonly(true);
         std::fs::set_permissions(&dir, perms).unwrap();
         let blocked = dir.join("out.ow");
-        let error = execute(&["new".to_owned(), blocked.to_string_lossy().into_owned()]).unwrap_err();
+        let error =
+            execute(&["new".to_owned(), blocked.to_string_lossy().into_owned()]).unwrap_err();
         // restore
         #[cfg(unix)]
         {
@@ -1271,4 +1283,3 @@ mod tests {
         let _ = std::fs::remove_dir_all(&directory);
     }
 }
-

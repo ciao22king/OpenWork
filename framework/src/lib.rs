@@ -779,25 +779,21 @@ if n == 1 {
     fn reports_a_print_that_cannot_be_written() {
         let program = super::compile("print 1").unwrap();
         let mut runtime = Runtime::new(10);
-        let error = runtime.execute(&program, &[], &mut BrokenWriter).unwrap_err();
+        let error = runtime
+            .execute(&program, &[], &mut BrokenWriter)
+            .unwrap_err();
         assert_eq!(error.line, 1);
         assert_eq!(error.message, "could not write output: output closed");
     }
 
     #[test]
     fn reports_a_set_to_an_undefined_variable() {
-        assert_eq!(
-            error_of("set x = 1").message,
-            "variable `x` is not defined"
-        );
+        assert_eq!(error_of("set x = 1").message, "variable `x` is not defined");
     }
 
     #[test]
     fn reports_an_undefined_variable_in_an_expression() {
-        assert_eq!(
-            error_of("print x").message,
-            "variable `x` is not defined"
-        );
+        assert_eq!(error_of("print x").message, "variable `x` is not defined");
     }
 
     #[test]
@@ -844,10 +840,7 @@ if n == 1 {
             error_of("print (1 + \"a\")").message,
             "`+` expects two numbers or two strings"
         );
-        assert_eq!(
-            error_of("print foo()").message,
-            "unknown function `foo`"
-        );
+        assert_eq!(error_of("print foo()").message, "unknown function `foo`");
     }
 
     #[test]
