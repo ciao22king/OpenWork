@@ -177,3 +177,9 @@ archive and run the launcher to open the app without installing the CLI.
 On Windows you can also register `.ow` files with the bundled runner by
 running `register-ow-windows.bat` as Administrator; after that, double-clicking
 any `.ow` file opens it with `ow run`.
+
+## Single binary
+
+The Go translator is now linked into the `ow` binary as a static C library
+(built automatically by `runner/build.rs` via `go build -buildmode=c-archive`).
+`ow compile` no longer needs a separate `ow-translate` executable.
