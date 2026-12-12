@@ -1043,6 +1043,82 @@ if n == 1 {
     }
 
     #[test]
+    fn try_catches_runtime_error() {
+        assert_eq!(
+            run_output("try { print 1 / 0 } catch e { print \"caught: \" + e }\n"),
+            "caught: division by zero\n"
+        );
+    }
+
+    #[test]
+    fn try_skips_catch_on_success() {
+        assert_eq!(
+            run_output("try { print \"ok\" } catch e { print \"should not run\" }\n"),
+            "ok\n"
+        );
+    }
+
+    #[test]
+    fn try_catches_error_from_called_function() {
+        assert_eq!(
+            run_output("fn f() { return 1 / 0 }\ntry { print f() } catch e { print \"caught: \" + e }\n"),
+            "caught: division by zero\n"
+        );
+    }
+
+    #[test]
+    fn nested_try_propagates_to_outer() {
+        assert_eq!(
+            run_output("try { try { print 1 / 0 } catch e { print \"inner: \" + e; print 1 / 0 } } catch e { print \"outer: \" + e }\n"),
+            "inner: division by zero\nouter: division by zero\n"
+        );
+    }
+
+    #[test]
+    fn error_in_catch_stops_program() {
+        let mut output = Vec::new();
+        assert!(run("try { print 1 / 0 } catch e { print 1 / 0 }\n", &mut output).is_err());
+    }
+
+    #[test]
+    fn try_catch_message_for_num_and_index() {
+        assert_eq!(
+            run_output("try { print num(\"abc\") } catch e { print e }\n"),
+            "`num` cannot read `abc` as a number\n"
+        );
+        assert_eq!(
+            run_output("try { print [1, 2][5] } catch e { print e }\n"),
+            "list index 5 is out of range\n"
+        );
+        assert_eq!(
+            run_output("try { print read(\"nope.txt\") } catch e { print e }\n"),
+            "`read` cannot read `nope.txt`: No such file or directory (os error 2)\n"
+        );
+    }
+
+    #[test]
+    fn try_catch_returns_value_from_branch() {
+        assert_eq!(
+            run_output("fn f() { try { return 10 } catch e { return 20 } }\nprint f()\n"),
+            "10\n"
+        );
+        assert_eq!(
+            run_output("fn f() { try { print 1 / 0 } catch e { return 20 } }\nprint f()\n"),
+            "20\n"
+        );
+    }
+
+    #[test]
+    fn try_without_catch_is_syntax_error() {
+        assert!(check("try { print 1 }").is_err());
+    }
+
+    #[test]
+    fn catch_without_try_is_syntax_error() {
+        assert!(check("catch e { print e }").is_err());
+    }
+
+    #[test]
     fn reports_runtime_and_syntax_errors_with_correct_lines() {
         assert_eq!(error_of("print 1\nprint 1 / 0").line, 2);
         assert_eq!(error_of("print 1\nprint num(\"abc\")").line, 2);
