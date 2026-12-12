@@ -1065,6 +1065,29 @@ if n == 1 {
         run(source, &mut output).unwrap_err()
     }
 
+    #[test]
+    fn contains_and_index_work_on_lists() {
+        assert_eq!(run_output("print contains([1, 2, 3], 2)\n"), "true\n");
+        assert_eq!(run_output("print contains([1, 2, 3], 9)\n"), "false\n");
+        assert_eq!(run_output("print index([1, 2, 3], 2)\n"), "1\n");
+        assert_eq!(run_output("print index([1, 2, 3], 9)\n"), "-1\n");
+        assert_eq!(run_output("print index([], 1)\n"), "-1\n");
+    }
+
+    #[test]
+    fn contains_and_index_compare_nested_lists_by_value() {
+        assert_eq!(run_output("print contains([[1, 2], [3]], [1, 2])\n"), "true\n");
+        assert_eq!(run_output("print index([[1, 2], [3]], [3])\n"), "1\n");
+    }
+
+    #[test]
+    fn contains_and_index_reject_wrong_types() {
+        let mut output = Vec::new();
+        assert!(run("print contains(1, 2)\n", &mut output).is_err());
+        let mut output = Vec::new();
+        assert!(run("print index(1, 2)\n", &mut output).is_err());
+    }
+
     fn run_output(source: &str) -> String {
         let mut output = Vec::new();
         run(source, &mut output).unwrap();
