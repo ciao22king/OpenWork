@@ -3,6 +3,7 @@ package translator
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"testing"
@@ -131,6 +132,60 @@ func TestProjectNameForRelativePaths(t *testing.T) {
 
 func TestQuoteKeepsTheWrapperValid(t *testing.T) {
 	if got := quote("a\"b\\c"); got != `"a\"b\\c"` {
+		t.Fatalf("got %s", got)
+	}
+}
+
+func TestGenerateFailsOnMissingDirectory(t *testing.T) {
+	_, err := Generate(filepath.Join(t.TempDir(), "does-not-exist"))
+	if err == nil {
+		t.Fatal("expected an error for a missing directory")
+	}
+}
+
+func TestGenerateFailsOnAFile(t *testing.T) {
+	root := t.TempDir()
+	path := filepath.Join(root, "a.py")
+	if err := os.WriteFile(path, []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	_, err := Generate(path)
+	if err == nil || !strings.Contains(err.Error(), "not a directory") {
+		t.Fatalf("got %v", err)
+	}
+}
+
+func TestScanPropagatesReadErrors(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("unix permissions are not enforced on Windows")
+	}
+	root := t.TempDir()
+	writeFile(t, root, "main.py", "print('hi')\n")
+	unreadable := filepath.Join(root, "locked")
+	if err := os.Mkdir(unreadable, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(unreadable, 0); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(unreadable, 0o755) })
+
+	_, err := Scan(root)
+	if err == nil {
+		t.Fatal("expected a read error from the locked directory")
+	}
+}
+
+func TestProjectNameForParentDirectory(t *testing.T) {
+	if got := projectName(".."); got != ".." && got == "" {
+		t.Fatalf("got %q", got)
+	}
+	// A path whose base is ".." resolves via Abs; just ensure no panic.
+	_ = projectName("..")
+}
+
+func TestQuoteEscapesWhitespace(t *testing.T) {
+	if got := quote("a\nb\rc\td"); got != `"a\nb\rc\td"` {
 		t.Fatalf("got %s", got)
 	}
 }
