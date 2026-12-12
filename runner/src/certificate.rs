@@ -710,6 +710,66 @@ mod tests {
     }
 
     #[test]
+    fn reports_a_renamed_app() {
+        let directory = new_directory("openwork-certificate-renamed-test");
+        let app = directory.join("app.ow");
+        let renamed = directory.join("renamed.ow");
+        std::fs::write(&app, b"print 1\n").unwrap();
+        let certificate = Certificate::new("app.ow", "demo", b"print 1\n");
+        std::fs::write(path_for(&app), certificate.to_json()).unwrap();
+        // rename the app file
+        std::fs::rename(&app, &renamed).unwrap();
+        let error = super::verify(&renamed).unwrap_err();
+        assert!(error.contains("was renamed"), "{error}");
+        let _ = std::fs::remove_dir_all(&directory);
+    }
+
+    #[test]
+    fn reports_a_changed_app() {
+        let directory = new_directory("openwork-certificate-changed-test");
+        let app = directory.join("app.ow");
+        std::fs::write(&app, b"print 1\n").unwrap();
+        let certificate = Certificate::new("app.ow", "demo", b"print 1\n");
+        std::fs::write(path_for(&app), certificate.to_json()).unwrap();
+        std::fs::write(&app, b"print 2\n").unwrap();
+        let error = super::verify(&app).unwrap_err();
+        assert!(error.contains("was changed"), "{error}");
+        let _ = std::fs::remove_dir_all(&directory);
+    }
+
+    #[test]
+    fn round_trips_escaped_strings() {
+        let directory = new_directory("openwork-certificate-escape-test");
+        let app = directory.join("a\"b.ow");
+        std::fs::write(&app, b"print 1\n").unwrap();
+        let certificate = Certificate::new("a\"b.ow", "p\\q\n\r\t", b"print 1\n");
+        let json = certificate.to_json();
+        std::fs::write(path_for(&app), &json).unwrap();
+        let read = super::Certificate::read(&path_for(&app)).unwrap();
+        assert_eq!(read.app, "a\"b.ow");
+        assert_eq!(read.project, "p\\q\n\r\t");
+        let _ = std::fs::remove_dir_all(&directory);
+    }
+
+    #[test]
+    fn reports_a_missing_signature_field() {
+        let directory = new_directory("openwork-certificate-missig-test");
+        let app = directory.join("app.ow");
+        std::fs::write(&app, b"print 1\n").unwrap();
+        let certificate = Certificate::new("app.ow", "demo", b"print 1\n");
+        let json = certificate
+            .to_json()
+            .lines()
+            .filter(|line| !line.contains("\"signature\":"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        std::fs::write(path_for(&app), json).unwrap();
+        let error = super::Certificate::read(&path_for(&app)).unwrap_err();
+        assert!(error.contains("signature"), "{error}");
+        let _ = std::fs::remove_dir_all(&directory);
+    }
+
+    #[test]
     fn certificate_lives_next_to_the_app() {
         assert_eq!(
             path_for(std::path::Path::new("out/app.ow")),
