@@ -1,0 +1,244 @@
+//! Run the real `ow` binary and check its exit code and output.
+
+use std::io::Write;
+use std::process::{Command, Output, Stdio};
+
+fn ow(args: &[&str]) -> Output {
+    Command::new(env!("CARGO_BIN_EXE_ow"))
+        .args(args)
+        .stdin(Stdio::null())
+        .output()
+        .unwrap()
+}
+
+fn stderr(output: &Output) -> String {
+    String::from_utf8_lossy(&output.stderr).into_owned()
+}
+
+fn stdout(output: &Output) -> String {
+    String::from_utf8_lossy(&output.stdout).into_owned()
+}
+
+fn temporary(name: &str) -> std::path::PathBuf {
+    let directory = std::env::temp_dir().join(name);
+    let _ = std::fs::remove_dir_all(&directory);
+    std::fs::create_dir_all(&directory).unwrap();
+    directory
+}
+
+#[test]
+fn no_arguments_shows_the_help_and_succeeds() {
+    let output = ow(&[]);
+
+    assert!(output.status.success());
+    assert!(stdout(&output).contains("USAGE:"));
+    assert!(stdout(&output).contains("ow run <file.ow>"));
+}
+
+#[test]
+fn an_unknown_command_fails_with_the_usage() {
+    let output = ow(&["install", "app.ow"]);
+
+    assert_eq!(output.status.code(), Some(1));
+    assert!(stderr(&output).contains("usage: ow <run|check|verify>"));
+    assert!(stdout(&output).is_empty());
+}
+
+#[test]
+fn every_subcommand_shows_the_help() {
+    for command in ["run", "check", "verify", "info", "new", "compile", "fmt"] {
+        let output = ow(&[command, "--help"]);
+
+        assert!(output.status.success(), "{command}");
+        assert!(stdout(&output).contains("USAGE:"), "{command}");
+        assert!(stdout(&output).contains("ow --help"), "{command}");
+    }
+}
+
+#[test]
+fn version_prints_the_program_name() {
+    let output = ow(&["--version"]);
+
+    assert!(output.status.success());
+    assert!(stdout(&output).starts_with("ow "));
+}
+
+#[test]
+fn runs_a_valid_file_and_returns_its_output() {
+    let directory = temporary("openwork-cli-run-test");
+    let app = directory.join("app.ow");
+    std::fs::write(&app, "print \"ready\"\n").unwrap();
+
+    let output = ow(&["run", &app.to_string_lossy()]);
+
+    assert!(output.status.success(), "{}", stderr(&output));
+    assert_eq!(stdout(&output), "ready\n");
+    let _ = std::fs::remove_dir_all(&directory);
+}
+
+#[test]
+fn runs_a_program_from_standard_input() {
+    let mut child = Command::new(env!("CARGO_BIN_EXE_ow"))
+        .args(["run", "-"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    child
+        .stdin
+        .as_mut()
+        .unwrap()
+        .write_all(b"print 2 * 3\n")
+        .unwrap();
+    let output = child.wait_with_output().unwrap();
+
+    assert!(output.status.success());
+    assert_eq!(stdout(&output), "6\n");
+}
+
+#[test]
+fn a_missing_file_fails_with_its_path() {
+    let output = ow(&["run", "missing.ow"]);
+
+    assert_eq!(output.status.code(), Some(1));
+    assert!(stderr(&output).contains("could not read missing.ow"));
+    assert!(stderr(&output).contains("No such file"));
+}
+
+#[test]
+fn check_reports_a_good_file() {
+    let directory = temporary("openwork-cli-check-test");
+    let app = directory.join("app.ow");
+    std::fs::write(&app, "print 1\n").unwrap();
+    let path = app.to_string_lossy().into_owned();
+
+    let output = ow(&["check", &path]);
+
+    assert!(output.status.success());
+    assert_eq!(stdout(&output), format!("OK {path}\n"));
+    let _ = std::fs::remove_dir_all(&directory);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_file_without_read_permission_fails_with_a_clear_error() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let directory = temporary("openwork-cli-unreadable-test");
+    let app = directory.join("app.ow");
+    std::fs::write(&app, "print 1\n").unwrap();
+    std::fs::set_permissions(&app, std::fs::Permissions::from_mode(0o000)).unwrap();
+
+    // A root user reads the file anyway: then this check cannot run.
+    if std::fs::read(&app).is_ok() {
+        std::fs::set_permissions(&app, std::fs::Permissions::from_mode(0o644)).unwrap();
+        let _ = std::fs::remove_dir_all(&directory);
+        return;
+    }
+
+    let output = ow(&["run", &app.to_string_lossy()]);
+
+    assert_eq!(output.status.code(), Some(1));
+    assert!(stderr(&output).contains("could not read"));
+    assert!(
+        stderr(&output).contains("Permission denied"),
+        "{}",
+        stderr(&output)
+    );
+
+    std::fs::set_permissions(&app, std::fs::Permissions::from_mode(0o644)).unwrap();
+    let _ = std::fs::remove_dir_all(&directory);
+}
+
+#[test]
+fn creates_a_starter_app_and_formats_it_in_place() {
+    let directory = temporary("openwork-cli-new-test");
+    let app = directory.join("app.ow");
+    let path = app.to_string_lossy().into_owned();
+
+    let output = ow(&["new", &path, "--template", "loop"]);
+    assert!(output.status.success(), "{}", stderr(&output));
+    assert!(std::fs::read_to_string(&app)
+        .unwrap()
+        .contains("for i in 1..6"));
+
+    std::fs::write(&app, "if true {\nprint 1\n}\n").unwrap();
+    let output = ow(&["fmt", &path, "-w"]);
+    assert!(output.status.success(), "{}", stderr(&output));
+    assert_eq!(
+        std::fs::read_to_string(&app).unwrap(),
+        "if true {\n  print 1\n}\n"
+    );
+
+    let output = ow(&["fmt", &path]);
+    assert!(output.status.success());
+    assert_eq!(stdout(&output), "if true {\n  print 1\n}\n");
+
+    let output = ow(&["new", &path]);
+    assert_eq!(output.status.code(), Some(1));
+    assert!(
+        stderr(&output).contains("already exists"),
+        "{}",
+        stderr(&output)
+    );
+    let _ = std::fs::remove_dir_all(&directory);
+}
+
+#[test]
+fn compiles_a_python_project_and_shows_its_certificate() {
+    let directory = temporary("openwork-cli-compile-test");
+    let project = directory.join("project");
+    std::fs::create_dir_all(&project).unwrap();
+    std::fs::write(project.join("hello.py"), "print('hello')\n").unwrap();
+    let app = directory.join("demo.ow");
+    let path = app.to_string_lossy().into_owned();
+
+    let output = ow(&["compile", &project.to_string_lossy(), "-o", &path]);
+    assert!(output.status.success(), "{}", stderr(&output));
+    assert!(app.exists());
+    assert!(directory.join("certificate.json").exists());
+
+    let output = ow(&["verify", &path]);
+    assert!(output.status.success(), "{}", stderr(&output));
+    assert!(stdout(&output).contains("matches its certificate"));
+
+    let output = ow(&["info", &path]);
+    assert!(output.status.success(), "{}", stderr(&output));
+    assert!(stdout(&output).contains("app:       demo.ow"));
+    assert!(stdout(&output).contains("status:    OK, the app matches its certificate"));
+    let _ = std::fs::remove_dir_all(&directory);
+}
+
+#[test]
+fn passes_arguments_and_reports_the_elapsed_time() {
+    let directory = temporary("openwork-cli-time-test");
+    let app = directory.join("app.ow");
+    std::fs::write(&app, "print arg(0)\n").unwrap();
+
+    let output = ow(&["run", &app.to_string_lossy(), "--time", "--", "Ada"]);
+
+    assert!(output.status.success(), "{}", stderr(&output));
+    assert_eq!(stdout(&output), "Ada\n");
+    assert!(stderr(&output).contains("elapsed:"));
+    let _ = std::fs::remove_dir_all(&directory);
+}
+
+#[test]
+fn counts_the_files_that_failed() {
+    let directory = temporary("openwork-cli-many-failures-test");
+    let first = directory.join("first.ow");
+    let second = directory.join("second.ow");
+    std::fs::write(&first, "print missing\n").unwrap();
+    std::fs::write(&second, "print missing\n").unwrap();
+
+    let output = ow(&["check", &first.to_string_lossy(), &second.to_string_lossy()]);
+
+    assert_eq!(output.status.code(), Some(1));
+    assert!(
+        stderr(&output).contains("2 of 2 files failed"),
+        "{}",
+        stderr(&output)
+    );
+    let _ = std::fs::remove_dir_all(&directory);
+}

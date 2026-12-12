@@ -81,6 +81,16 @@ fn execute(args: &[String]) -> Result<(), String> {
             out_line(format_args!("ow {}", env!("CARGO_PKG_VERSION")));
             Ok(())
         }
+        [command, flag, ..]
+            if (flag == "--help" || flag == "-h")
+                && matches!(
+                    command.as_str(),
+                    "run" | "check" | "verify" | "info" | "new" | "compile" | "fmt"
+                ) =>
+        {
+            print_help();
+            Ok(())
+        }
         [command, path] if command == "run" && path == "-" => run_standard_input(&[], false),
         [command, flag, path] if command == "run" && flag == "--time" && path == "-" => {
             run_standard_input(&[], true)
@@ -138,6 +148,9 @@ fn execute(args: &[String]) -> Result<(), String> {
         }
         [command, path] if command == "fmt" => format_file(path, false),
         [command, flag, path] if command == "fmt" && (flag == "-w" || flag == "--write") => {
+            format_file(path, true)
+        }
+        [command, path, flag] if command == "fmt" && (flag == "-w" || flag == "--write") => {
             format_file(path, true)
         }
         [command, files @ ..] if command == "verify" && !files.is_empty() => verify_files(files),
@@ -319,7 +332,16 @@ fn create_file(path: &str, template: &str) -> Result<(), String> {
         .write(true)
         .create_new(true)
         .open(path)
-        .map_err(|error| format!("could not create {}: {error}", path.display()))?;
+        .map_err(|error| {
+            if error.kind() == std::io::ErrorKind::AlreadyExists {
+                format!(
+                    "{} already exists: choose another name or remove it",
+                    path.display()
+                )
+            } else {
+                format!("could not create {}: {error}", path.display())
+            }
+        })?;
     file.write_all(starter.as_bytes())
         .map_err(|error| format!("could not write {}: {error}", path.display()))?;
     out_line(format_args!("Created {}", path.display()));
