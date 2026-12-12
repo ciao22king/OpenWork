@@ -36,14 +36,18 @@ fn main() {
             println!("cargo:rustc-link-lib=pthread");
         }
         "windows" => {
+            println!("cargo:rustc-link-lib=ntdll");
             println!("cargo:rustc-link-lib=ws2_32");
-            println!("cargo:rustc-link-lib=userenv");
+            println!("cargo:rustc-link-lib=winmm");
         }
         _ => {}
     }
 
     // Re-run build if Go sources change.
     println!("cargo:rerun-if-changed={}", go_dir.join("go.mod").display());
-    println!("cargo:rerun-if-changed={}", go_dir.join("translator").display());
+    println!(
+        "cargo:rerun-if-changed={}",
+        go_dir.join("translator").display()
+    );
     println!("cargo:rerun-if-changed={}", go_dir.join("cmd").display());
 }

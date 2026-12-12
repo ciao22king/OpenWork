@@ -132,6 +132,12 @@ Built-in functions:
 | `min(a, b)`, `max(a, b)` | smaller or larger number |
 | `gcd(a, b)`, `lcm(a, b)` | greatest common divisor / least common multiple |
 | `input()`, `input(prompt)` | one line from standard input, with an optional prompt |
+| `os()` | current operating system: `windows`, `macos`, `linux`, or `unknown` |
+| `home()` | the current user's home directory |
+| `sep()` | the path separator for the current operating system |
+| `cwd()` | the current working directory |
+| `env(name)` | the value of an environment variable, or empty text |
+| `open(path)` | open a file or folder with the system default handler; `true` on success |
 
 `abs`, `min`, and `max` run in the C logic core. When a program fails, `ow`
 prints the error and the source line it comes from.

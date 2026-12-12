@@ -444,6 +444,27 @@ if n == 1 {
     }
 
     #[test]
+    fn reports_the_current_platform_and_paths() {
+        let mut output = Vec::new();
+
+        run(
+            "print os()\nprint sep()\nprint len(home()) > 0\nprint len(cwd()) > 0",
+            &mut output,
+        )
+        .unwrap();
+
+        let text = String::from_utf8(output).unwrap();
+        let mut lines = text.lines();
+        assert!(matches!(
+            lines.next().unwrap(),
+            "windows" | "macos" | "linux" | "unknown"
+        ));
+        assert!(matches!(lines.next().unwrap(), "/" | "\\"));
+        assert_eq!(lines.next().unwrap(), "true");
+        assert_eq!(lines.next().unwrap(), "true");
+    }
+
+    #[test]
     fn ignores_a_utf8_byte_order_mark() {
         let mut output = Vec::new();
 

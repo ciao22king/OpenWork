@@ -1,4 +1,5 @@
 use std::collections::HashMap;
+use std::env;
 use std::fmt;
 use std::io::{BufRead, Write};
 
@@ -519,6 +520,18 @@ impl<W: Write> Engine<'_, '_, W> {
                 };
                 self.read_line(&prompt, line).map(Value::String)
             }
+            "os" => Ok(Value::String(current_os().to_owned())),
+            "home" => Ok(Value::String(home_dir())),
+            "sep" => Ok(Value::String(path_separator().to_owned())),
+            "cwd" => Ok(Value::String(current_dir())),
+            "env" => {
+                let key = self.text_argument(&arguments[0], line, name)?;
+                Ok(Value::String(env::var(&key).unwrap_or_default()))
+            }
+            "open" => {
+                let path = self.text_argument(&arguments[0], line, name)?;
+                Ok(Value::Boolean(open_path(&path)))
+            }
             _ => Err(Error::new(line, format!("unknown function `{name}`"))),
         }
     }
@@ -688,6 +701,68 @@ fn logic_value(result: Result<f64, LogicError>, line: usize) -> Result<Value, Er
 
 fn type_error(line: usize, message: &str) -> Error {
     Error::new(line, message)
+}
+
+fn current_os() -> &'static str {
+    if cfg!(target_os = "windows") {
+        "windows"
+    } else if cfg!(target_os = "macos") {
+        "macos"
+    } else if cfg!(target_os = "linux") {
+        "linux"
+    } else {
+        "unknown"
+    }
+}
+
+fn path_separator() -> &'static str {
+    if cfg!(target_os = "windows") {
+        "\\"
+    } else {
+        "/"
+    }
+}
+
+fn home_dir() -> String {
+    if cfg!(target_os = "windows") {
+        env::var("USERPROFILE")
+            .or_else(|_| env::var("HOMEDRIVE").map(|drive| drive + "\\"))
+            .unwrap_or_default()
+    } else {
+        env::var("HOME").unwrap_or_default()
+    }
+}
+
+fn current_dir() -> String {
+    env::current_dir()
+        .map(|path| path.display().to_string())
+        .unwrap_or_default()
+}
+
+fn open_path(path: &str) -> bool {
+    #[cfg(target_os = "windows")]
+    {
+        std::process::Command::new("explorer")
+            .arg(path)
+            .spawn()
+            .is_ok()
+    }
+    #[cfg(target_os = "macos")]
+    {
+        std::process::Command::new("open").arg(path).spawn().is_ok()
+    }
+    #[cfg(target_os = "linux")]
+    {
+        std::process::Command::new("xdg-open")
+            .arg(path)
+            .spawn()
+            .is_ok()
+    }
+    #[cfg(not(any(target_os = "windows", target_os = "macos", target_os = "linux")))]
+    {
+        let _ = path;
+        false
+    }
 }
 
 fn statement_line(statement: &Statement) -> usize {
