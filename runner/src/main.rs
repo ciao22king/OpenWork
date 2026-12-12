@@ -50,7 +50,7 @@ fn execute(args: &[String]) -> Result<(), String> {
             Ok(())
         }
         [command] if command == "--version" || command == "-V" => {
-            println!("ow {}", env!("CARGO_PKG_VERSION"));
+            out_line(format_args!("ow {}", env!("CARGO_PKG_VERSION")));
             Ok(())
         }
         [command, path] if command == "run" && path == "-" => run_standard_input(&[], false),
@@ -161,7 +161,23 @@ fn run_writing(source: &str, path: &Path, args: &[String]) -> Result<(), String>
     let result = openwork_framework::run_with_args(source, args, &mut output);
     let flushed = output.flush();
     result.map_err(|error| report(path, source, &error))?;
-    flushed.map_err(|error| format!("could not write output: {error}"))
+    match flushed {
+        Ok(()) => Ok(()),
+        // The reader went away, as in `ow run app.ow | head`. Not an error.
+        Err(error) if error.kind() == io::ErrorKind::BrokenPipe => Ok(()),
+        Err(error) => Err(format!("could not write output: {error}")),
+    }
+}
+
+/// Print one line on standard output. A closed pipe, as in `ow check app.ow |
+/// head`, is not an error: the user asked for less output.
+fn out_line(text: impl std::fmt::Display) {
+    let _ = writeln!(io::stdout(), "{text}");
+}
+
+/// Print text without a closing newline, and ignore a closed pipe.
+fn out_text(text: impl std::fmt::Display) {
+    let _ = write!(io::stdout(), "{text}");
 }
 
 fn run_file(path: &str, args: &[String], timed: bool) -> Result<(), String> {
@@ -222,7 +238,7 @@ fn check_files(paths: &[String]) -> Result<(), String> {
     let mut errors = Vec::new();
     for path in paths {
         match check_one(path) {
-            Ok(()) => println!("OK {path}"),
+            Ok(()) => out_line(format_args!("OK {path}")),
             Err(message) => errors.push(message),
         }
     }
@@ -268,7 +284,7 @@ fn create_file(path: &str, template: &str) -> Result<(), String> {
         .map_err(|error| format!("could not create {}: {error}", path.display()))?;
     file.write_all(starter.as_bytes())
         .map_err(|error| format!("could not write {}: {error}", path.display()))?;
-    println!("Created {}", path.display());
+    out_line(format_args!("Created {}", path.display()));
     Ok(())
 }
 
@@ -293,9 +309,9 @@ fn format_file(path: &str, write: bool) -> Result<(), String> {
     if write {
         fs::write(path, &formatted)
             .map_err(|error| format!("could not write {}: {error}", path.display()))?;
-        println!("Formatted {}", path.display());
+        out_line(format_args!("Formatted {}", path.display()));
     } else {
-        print!("{}", formatted);
+        out_text(&formatted);
     }
     Ok(())
 }
@@ -418,16 +434,16 @@ fn compile_directory(directory: &str, output: Option<&str>, force: bool) -> Resu
     fs::write(&certificate_path, signed.to_json())
         .map_err(|error| format!("could not write {}: {error}", certificate_path.display()))?;
 
-    println!(
+    out_line(format_args!(
         "Created {} for {}",
         output_path.display(),
         directory.display()
-    );
-    println!(
+    ));
+    out_line(format_args!(
         "Created {} (sha256 {})",
         certificate_path.display(),
         signed.sha256
-    );
+    ));
     Ok(())
 }
 
@@ -436,7 +452,7 @@ fn verify_files(paths: &[String]) -> Result<(), String> {
     for path in paths {
         let path = Path::new(path);
         match validate_extension(path).and_then(|()| certificate::verify(path)) {
-            Ok(message) => println!("OK {message}"),
+            Ok(message) => out_line(format_args!("OK {message}")),
             Err(message) => errors.push(message),
         }
     }
@@ -448,7 +464,7 @@ fn info_files(paths: &[String]) -> Result<(), String> {
     let mut errors = Vec::new();
     for (index, path) in paths.iter().enumerate() {
         if index > 0 {
-            println!();
+            out_line("");
         }
         if let Err(message) = info_one(path) {
             errors.push(message);
@@ -461,22 +477,22 @@ fn info_one(path: &str) -> Result<(), String> {
     let path = Path::new(path);
     validate_extension(path)?;
     let certificate = certificate::Certificate::read(&certificate::path_for(path))?;
-    println!("app:       {}", certificate.app);
-    println!("project:   {}", certificate.project);
-    println!("size:      {} bytes", certificate.size);
-    println!("sha256:    {}", certificate.sha256);
-    println!("created:   {}", certificate.created);
-    println!("built by:  ow {}", certificate.built_by);
-    println!("signature: {}", certificate.signature);
+    out_line(format_args!("app:       {}", certificate.app));
+    out_line(format_args!("project:   {}", certificate.project));
+    out_line(format_args!("size:      {} bytes", certificate.size));
+    out_line(format_args!("sha256:    {}", certificate.sha256));
+    out_line(format_args!("created:   {}", certificate.created));
+    out_line(format_args!("built by:  ow {}", certificate.built_by));
+    out_line(format_args!("signature: {}", certificate.signature));
     match certificate::check(path) {
-        Ok(_) => println!("status:    OK, the app matches its certificate"),
-        Err(message) => println!("status:    NOT OK ({message})"),
+        Ok(_) => out_line("status:    OK, the app matches its certificate"),
+        Err(message) => out_line(format_args!("status:    NOT OK ({message})")),
     }
     Ok(())
 }
 
 fn print_help() {
-    println!(
+    out_text(format!(
         "OpenWork {} - cross-platform .ow app runner\n\
 \n\
 USAGE:\n\
@@ -491,7 +507,7 @@ USAGE:\n\
   ow --version                          Show version\n\
   ow --help                             Show this help",
         env!("CARGO_PKG_VERSION")
-    );
+    ));
 }
 
 #[cfg(test)]
