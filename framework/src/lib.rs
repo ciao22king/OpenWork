@@ -1081,4 +1081,43 @@ if n == 1 {
         run(source, &mut output).unwrap();
         String::from_utf8(output).unwrap()
     }
+
+    #[test]
+    fn read_returns_file_contents() {
+        let path = std::env::temp_dir().join("openwork-read-normal.txt");
+        std::fs::write(&path, "hello\nworld").unwrap();
+        let source = format!("print read(\"{}\")", path.display());
+        assert_eq!(run_output(&source), "hello\nworld\n");
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn read_returns_empty_file() {
+        let path = std::env::temp_dir().join("openwork-read-empty.txt");
+        std::fs::write(&path, "").unwrap();
+        let source = format!("print read(\"{}\")", path.display());
+        assert_eq!(run_output(&source), "\n");
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn read_missing_file_errors() {
+        let path = std::env::temp_dir().join("openwork-read-missing.txt");
+        let _ = std::fs::remove_file(&path);
+        let source = format!("print read(\"{}\")", path.display());
+        let error = error_of(&source);
+        assert!(error.message.contains("cannot read"));
+        assert!(error.message.contains(&path.display().to_string()));
+    }
+
+    #[test]
+    fn read_directory_errors() {
+        let path = std::env::temp_dir().join("openwork-read-dir");
+        let _ = std::fs::remove_dir_all(&path);
+        std::fs::create_dir(&path).unwrap();
+        let source = format!("print read(\"{}\")", path.display());
+        let error = error_of(&source);
+        assert!(error.message.contains("cannot read"));
+        let _ = std::fs::remove_dir_all(&path);
+    }
 }
