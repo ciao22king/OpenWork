@@ -598,4 +598,218 @@ if n == 1 {
 
         assert_eq!(String::from_utf8(output).unwrap(), "true\n");
     }
+
+    #[test]
+    fn reports_a_deep_recursion_as_an_error_and_not_a_crash() {
+        let source =
+            "fn down(n) {\n  if n == 0 { return 0 }\n  return down(n - 1)\n}\nprint down(50)";
+        let mut output = Vec::new();
+        run(source, &mut output).unwrap();
+        assert_eq!(String::from_utf8(output).unwrap(), "0\n");
+
+        let error = error_of("fn f(n) { return f(n + 1) }\nprint f(0)");
+        assert_eq!(error.line, 1);
+        assert_eq!(error.message, "function call depth limit exceeded");
+    }
+
+    #[test]
+    fn reports_numeric_domain_errors_with_the_reason() {
+        assert_eq!(
+            error_of("print gcd(-5, 10)").message,
+            "`gcd` expects non-negative integers"
+        );
+        assert_eq!(
+            error_of("print lcm(4, -6)").message,
+            "`lcm` expects non-negative integers"
+        );
+        assert_eq!(
+            error_of("print gcd(1.5, 2)").message,
+            "`gcd` expects non-negative integers"
+        );
+        assert_eq!(
+            error_of("print clamp(5, 3, 1)").message,
+            "`clamp` minimum is greater than maximum"
+        );
+        assert_eq!(
+            error_of("print sqrt(-1)").message,
+            "`sqrt` expects a non-negative number"
+        );
+        assert_eq!(
+            error_of("print pow(0, -1)").message,
+            "`pow` cannot raise zero to a negative exponent"
+        );
+    }
+
+    #[test]
+    fn prints_negative_zero_as_zero() {
+        let mut output = Vec::new();
+        run(
+            "print -0\nprint 0 * -1\nprint str(-0)\nprint min(-0, 0)",
+            &mut output,
+        )
+        .unwrap();
+        assert_eq!(String::from_utf8(output).unwrap(), "0\n0\n0\n0\n");
+    }
+
+    #[test]
+    fn keeps_whole_numbers_exact_up_to_two_to_the_fifty_third() {
+        let mut output = Vec::new();
+        run(
+            "print 9007199254740992 + 0\nprint 0 - 9007199254740992\nprint 4503599627370496 * 2\nprint 9007199254740992 / 2\nprint 9007199254740992 % 3",
+            &mut output,
+        )
+        .unwrap();
+        assert_eq!(
+            String::from_utf8(output).unwrap(),
+            "9007199254740992\n-9007199254740992\n9007199254740992\n4503599627370496\n2\n"
+        );
+    }
+
+    #[test]
+    fn reports_number_overflow_at_the_extremes() {
+        let large = "9".repeat(308);
+        let mut output = Vec::new();
+        run(&format!("print {large} * 0"), &mut output).unwrap();
+        assert_eq!(String::from_utf8(output).unwrap(), "0\n");
+
+        for source in [
+            format!("print {large} * 10"),
+            format!("print -{large} * 10"),
+        ] {
+            assert_eq!(
+                error_of(&source).message,
+                "numeric result is outside the supported range"
+            );
+        }
+    }
+
+    #[test]
+    fn rejects_arithmetic_between_wrong_types() {
+        for source in [
+            "print \"a\" - 1",
+            "print [1] - [2]",
+            "print \"a\" * 2",
+            "print \"a\" / 2",
+            "print 1 % \"2\"",
+            "print -\"a\"",
+        ] {
+            assert_eq!(error_of(source).message, "expected a number", "{source}");
+        }
+        assert_eq!(error_of("print !1").message, "expected a boolean value");
+        assert_eq!(
+            error_of("print true < false").message,
+            "comparison expects two numbers or two strings"
+        );
+    }
+
+    #[test]
+    fn reports_index_and_argument_errors() {
+        assert_eq!(
+            error_of("print arg(0)").message,
+            "argument index 0 is out of range"
+        );
+        for source in [
+            "print arg(-1)",
+            "print arg(1.5)",
+            "print \"ab\"[-1]",
+            "print \"ab\"[1.5]",
+            "print [1][100000000000000000000]",
+        ] {
+            assert_eq!(
+                error_of(source).message,
+                "index must be a non-negative integer",
+                "{source}"
+            );
+        }
+        assert_eq!(
+            error_of("print \"ab\"[2]").message,
+            "string index 2 is out of range"
+        );
+        assert_eq!(
+            error_of("print [1][5]").message,
+            "list index 5 is out of range"
+        );
+        assert_eq!(error_of("print 1[0]").message, "expected a list or string");
+    }
+
+    #[test]
+    fn reports_function_arity_errors_at_the_call_line() {
+        let error = error_of("fn f(a) { return a }\nprint f()");
+        assert_eq!(error.line, 2);
+        assert_eq!(error.message, "function `f` expects 1 argument");
+
+        let error = error_of("fn f(a) { return a }\nprint f(1, 2)");
+        assert_eq!(error.line, 2);
+        assert_eq!(error.message, "function `f` expects 1 argument");
+    }
+
+    #[test]
+    fn rejects_bad_builtin_arguments_with_clear_messages() {
+        assert_eq!(
+            error_of("print append(1, 2)").message,
+            "`append` expects a list as its first argument"
+        );
+        assert_eq!(
+            error_of("print repeat(\"x\", -1)").message,
+            "`repeat` count must be a non-negative integer"
+        );
+        assert_eq!(
+            error_of("print sub(\"abc\", 1, 1.5)").message,
+            "`sub` start and length must be non-negative integers"
+        );
+        assert_eq!(
+            error_of("print num(\"inf\")").message,
+            "`num` cannot read `inf` as a number"
+        );
+        assert_eq!(
+            error_of("print upper(1)").message,
+            "`upper` expects a string argument"
+        );
+        assert_eq!(
+            error_of("print abs(\"1\")").message,
+            "`abs` expects a number argument"
+        );
+    }
+
+    #[test]
+    fn reports_division_and_remainder_by_zero() {
+        for source in ["print 1 / 0", "print 1 % 0", "print 1 / -0", "print 0 / 0"] {
+            assert_eq!(error_of(source).message, "division by zero", "{source}");
+        }
+    }
+
+    #[test]
+    fn compares_strings_and_mixed_values() {
+        let mut output = Vec::new();
+        run(
+            "print \"a\" < \"b\"\nprint \"b\" >= \"b\"\nprint \"10\" < \"9\"\nprint 1 == \"1\"\nprint [1, [2]] == [1, [2]]\nprint [1] == \"1\"",
+            &mut output,
+        )
+        .unwrap();
+        assert_eq!(
+            String::from_utf8(output).unwrap(),
+            "true\ntrue\ntrue\nfalse\ntrue\nfalse\n"
+        );
+    }
+
+    #[test]
+    fn reports_lexer_errors_through_check() {
+        assert_eq!(
+            check("print 1 @ 2").unwrap_err().message,
+            "unexpected character `@`"
+        );
+        assert_eq!(
+            check("print \"a\\q\"").unwrap_err().message,
+            "unsupported string escape"
+        );
+        assert_eq!(
+            check("print \"a\n\"").unwrap_err().message,
+            "string cannot contain a raw newline"
+        );
+    }
+
+    fn error_of(source: &str) -> Error {
+        let mut output = Vec::new();
+        run(source, &mut output).unwrap_err()
+    }
 }

@@ -12,6 +12,10 @@ use crate::{Error, Program};
 
 pub const DEFAULT_EXECUTION_LIMIT: usize = 1_000_000;
 
+/// Nested calls allowed before the runtime stops with an error. The limit keeps
+/// the native stack small enough for a 1 MB stack, the default on Windows.
+const MAX_CALL_DEPTH: usize = 64;
+
 /// Largest text `repeat` may build, so a bad count cannot exhaust memory.
 const MAX_REPEAT_LENGTH: usize = 10_000_000;
 
@@ -27,7 +31,13 @@ impl fmt::Display for Value {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::String(value) => f.write_str(value),
-            Self::Number(value) => write!(f, "{value}"),
+            Self::Number(value) => {
+                if *value == 0.0 {
+                    f.write_str("0")
+                } else {
+                    write!(f, "{value}")
+                }
+            }
             Self::Boolean(value) => write!(f, "{value}"),
             Self::List(values) => {
                 write!(f, "[")?;
@@ -505,28 +515,40 @@ impl<W: Write> Engine<'_, '_, W> {
             "pow" => {
                 let base = self.number_argument(&arguments[0], line, name)?;
                 let exponent = self.number_argument(&arguments[1], line, name)?;
+                if base == 0.0 && exponent < 0.0 {
+                    return Err(Error::new(
+                        line,
+                        "`pow` cannot raise zero to a negative exponent",
+                    ));
+                }
                 logic_value(logic::power(base, exponent), line)
             }
             "gcd" => {
-                let left = self.number_argument(&arguments[0], line, name)?;
-                let right = self.number_argument(&arguments[1], line, name)?;
+                let left = self.integer_argument(&arguments[0], line, name)?;
+                let right = self.integer_argument(&arguments[1], line, name)?;
                 logic_value(logic::gcd(left, right), line)
             }
             "lcm" => {
-                let left = self.number_argument(&arguments[0], line, name)?;
-                let right = self.number_argument(&arguments[1], line, name)?;
+                let left = self.integer_argument(&arguments[0], line, name)?;
+                let right = self.integer_argument(&arguments[1], line, name)?;
                 logic_value(logic::lcm(left, right), line)
             }
             "clamp" => {
                 let value = self.number_argument(&arguments[0], line, name)?;
                 let minimum = self.number_argument(&arguments[1], line, name)?;
                 let maximum = self.number_argument(&arguments[2], line, name)?;
+                if minimum > maximum {
+                    return Err(Error::new(line, "`clamp` minimum is greater than maximum"));
+                }
                 logic_value(logic::clamp(value, minimum, maximum), line)
             }
-            "sqrt" => logic_value(
-                logic::square_root(self.number_argument(&arguments[0], line, name)?),
-                line,
-            ),
+            "sqrt" => {
+                let value = self.number_argument(&arguments[0], line, name)?;
+                if value < 0.0 {
+                    return Err(Error::new(line, "`sqrt` expects a non-negative number"));
+                }
+                logic_value(logic::square_root(value), line)
+            }
             "input" => {
                 let prompt = if arguments.is_empty() {
                     String::new()
@@ -557,7 +579,7 @@ impl<W: Write> Engine<'_, '_, W> {
         arguments: &[Expression],
         line: usize,
     ) -> Result<Value, Error> {
-        if self.call_depth >= 256 {
+        if self.call_depth >= MAX_CALL_DEPTH {
             return Err(Error::new(line, "function call depth limit exceeded"));
         }
         let function = self
@@ -612,6 +634,22 @@ impl<W: Write> Engine<'_, '_, W> {
         self.evaluate(expression)?
             .as_number(line)
             .map_err(|_| Error::new(line, format!("`{function}` expects a number argument")))
+    }
+
+    fn integer_argument(
+        &mut self,
+        expression: &Expression,
+        line: usize,
+        function: &str,
+    ) -> Result<f64, Error> {
+        let value = self.number_argument(expression, line, function)?;
+        if value < 0.0 || value.fract() != 0.0 {
+            return Err(Error::new(
+                line,
+                format!("`{function}` expects non-negative integers"),
+            ));
+        }
+        Ok(value)
     }
 
     /// Write the prompt, then read one line from the runtime input.

@@ -169,6 +169,8 @@ Lists use `[a, b]` and indexing `list[index]` (strings support indexing too).
 Inside a loop, `break` leaves it and `continue` starts the next round.
 Strings support `\"`, `\\`, `\n`, `\r`, and `\t`. Statements are separated
 by a newline or `;`; `#` starts a comment.
+Numbers are double precision: whole numbers above 9007199254740992 (2^53)
+lose precision. `%` keeps the sign of the left number, like C.
 
 Built-in functions:
 
@@ -208,7 +210,8 @@ prints the error and the source line it comes from.
 errors include the source line. The default runtime also enforces a one-million
 statement execution limit; Rust hosts can configure this limit. Blocks and
 expression nesting are limited to 128 levels to keep parsing and execution
-bounded.
+bounded. Nested function calls stop with an error after 64 calls, so a deep
+recursion cannot overflow the native stack.
 
 ## Embed the framework
 
