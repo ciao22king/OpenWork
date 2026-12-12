@@ -215,20 +215,13 @@ impl<W: Write> Engine<'_, '_, W> {
                             let end = self.evaluate(end)?.as_index(*line)?;
                             (start..end).map(|v| Value::Number(v as f64)).collect()
                         }
-                        ForSource::Iterable(expr) => {
-                            match self.evaluate(expr)? {
-                                Value::List(items) => items,
-                                Value::String(text) => {
-                                    text.chars().map(|c| Value::String(c.to_string())).collect()
-                                }
-                                _ => {
-                                    return Err(Error::new(
-                                        *line,
-                                        "`for ... in ...` expects a list",
-                                    ))
-                                }
+                        ForSource::Iterable(expr) => match self.evaluate(expr)? {
+                            Value::List(items) => items,
+                            Value::String(text) => {
+                                text.chars().map(|c| Value::String(c.to_string())).collect()
                             }
-                        }
+                            _ => return Err(Error::new(*line, "`for ... in ...` expects a list")),
+                        },
                     };
                     for value in values {
                         self.tick(*line)?;
@@ -614,14 +607,20 @@ impl<W: Write> Engine<'_, '_, W> {
             "split" => {
                 let text = self.text_argument(&arguments[0], line, name)?;
                 if arguments.len() == 1 {
-                    let parts: Vec<Value> = text.split_whitespace().map(|s| Value::String(s.to_owned())).collect();
+                    let parts: Vec<Value> = text
+                        .split_whitespace()
+                        .map(|s| Value::String(s.to_owned()))
+                        .collect();
                     Ok(Value::List(parts))
                 } else {
                     let sep = self.text_argument(&arguments[1], line, name)?;
                     if sep.is_empty() {
                         return Err(Error::new(line, "`split` separator must not be empty"));
                     }
-                    let parts: Vec<Value> = text.split(&sep).map(|s| Value::String(s.to_owned())).collect();
+                    let parts: Vec<Value> = text
+                        .split(&sep)
+                        .map(|s| Value::String(s.to_owned()))
+                        .collect();
                     Ok(Value::List(parts))
                 }
             }
@@ -633,7 +632,10 @@ impl<W: Write> Engine<'_, '_, W> {
                         let parts: Vec<String> = items.iter().map(|v| format!("{v}")).collect();
                         Ok(Value::String(parts.join(&sep)))
                     }
-                    _ => Err(type_error(line, "`join` expects a list as its first argument")),
+                    _ => Err(type_error(
+                        line,
+                        "`join` expects a list as its first argument",
+                    )),
                 }
             }
             _ => Err(Error::new(line, format!("unknown function `{name}`"))),
