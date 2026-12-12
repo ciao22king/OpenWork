@@ -184,7 +184,7 @@ print replace("a-b-c", "-", "+")
 
         assert_eq!(
             String::from_utf8(output).unwrap(),
-            "Name: Hello, Ada!\nsecond\n"
+            "Hello, Ada!\nsecond\n"
         );
     }
 
@@ -765,17 +765,6 @@ if n == 1 {
     }
 
     #[test]
-    fn reports_a_prompt_that_cannot_be_written() {
-        let program = super::compile("print input(\"Name: \")").unwrap();
-        let mut runtime = Runtime::new(10).with_input(Box::new(std::io::Cursor::new(b"Ada\n")));
-        let error = runtime
-            .execute(&program, &[], &mut BrokenWriter)
-            .unwrap_err();
-        assert_eq!(error.line, 1);
-        assert_eq!(error.message, "could not write output: output closed");
-    }
-
-    #[test]
     fn reports_a_print_that_cannot_be_written() {
         let program = super::compile("print 1").unwrap();
         let mut runtime = Runtime::new(10);
@@ -1080,6 +1069,16 @@ if n == 1 {
         let mut output = Vec::new();
         run(source, &mut output).unwrap();
         String::from_utf8(output).unwrap()
+    }
+
+    #[test]
+    fn input_prompt_does_not_pollute_stdout() {
+        let program = super::compile("let x = input(\"prompt: \")\n").unwrap();
+        let mut output = Vec::new();
+        let mut runtime =
+            super::Runtime::default().with_input(Box::new(std::io::Cursor::new(b"Ada\n")));
+        runtime.execute(&program, &[], &mut output).unwrap();
+        assert_eq!(String::from_utf8(output).unwrap(), "");
     }
 
     #[test]

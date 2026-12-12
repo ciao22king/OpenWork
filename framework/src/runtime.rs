@@ -440,9 +440,27 @@ impl<W: Write> Engine<'_, '_, W> {
                     .to_owned(),
             )),
             "contains" => {
-                let text = self.text_argument(&arguments[0], line, name)?;
-                let part = self.text_argument(&arguments[1], line, name)?;
-                Ok(Value::Boolean(text.contains(&part)))
+                let left = self.evaluate(&arguments[0])?;
+                let right = self.evaluate(&arguments[1])?;
+                match left {
+                    Value::String(text) => {
+                        let part = match right {
+                            Value::String(value) => value,
+                            _ => {
+                                return Err(type_error(
+                                    line,
+                                    "`contains` expects a string as its second argument",
+                                ))
+                            }
+                        };
+                        Ok(Value::Boolean(text.contains(&part)))
+                    }
+                    Value::List(items) => Ok(Value::Boolean(items.iter().any(|item| item == &right))),
+                    _ => Err(type_error(
+                        line,
+                        "`contains` expects a string or list as its first argument",
+                    )),
+                }
             }
             "starts" => {
                 let text = self.text_argument(&arguments[0], line, name)?;
@@ -479,16 +497,37 @@ impl<W: Write> Engine<'_, '_, W> {
                 line,
             ),
             "index" => {
-                let text = self.text_argument(&arguments[0], line, name)?;
-                let part = self.text_argument(&arguments[1], line, name)?;
-                let value = if part.is_empty() {
-                    0.0
-                } else if let Some(byte_index) = text.find(&part) {
-                    text[..byte_index].chars().count() as f64
-                } else {
-                    -1.0
-                };
-                Ok(Value::Number(value))
+                let left = self.evaluate(&arguments[0])?;
+                let right = self.evaluate(&arguments[1])?;
+                match left {
+                    Value::String(text) => {
+                        let part = match right {
+                            Value::String(value) => value,
+                            _ => {
+                                return Err(type_error(
+                                    line,
+                                    "`index` expects a string as its second argument",
+                                ))
+                            }
+                        };
+                        let value = if part.is_empty() {
+                            0.0
+                        } else if let Some(byte_index) = text.find(&part) {
+                            text[..byte_index].chars().count() as f64
+                        } else {
+                            -1.0
+                        };
+                        Ok(Value::Number(value))
+                    }
+                    Value::List(items) => {
+                        let position = items.iter().position(|item| item == &right);
+                        Ok(Value::Number(position.map(|p| p as f64).unwrap_or(-1.0)))
+                    }
+                    _ => Err(type_error(
+                        line,
+                        "`index` expects a string or list as its first argument",
+                    )),
+                }
             }
             "repeat" => {
                 let text = self.text_argument(&arguments[0], line, name)?;
@@ -724,8 +763,10 @@ impl<W: Write> Engine<'_, '_, W> {
     /// Write the prompt, then read one line from the runtime input.
     fn read_line(&mut self, prompt: &str, line: usize) -> Result<String, Error> {
         if !prompt.is_empty() {
-            write!(self.output, "{prompt}")
-                .and_then(|_| self.output.flush())
+            use std::io::Write as _;
+            let mut stderr = std::io::stderr();
+            write!(stderr, "{prompt}")
+                .and_then(|_| stderr.flush())
                 .map_err(|error| Error::new(line, format!("could not write output: {error}")))?;
         }
         let mut buffer = String::new();
