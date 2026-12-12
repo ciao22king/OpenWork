@@ -38,6 +38,26 @@ CI workflow runs it on Linux, macOS, and Windows.
 Go is needed only for the build. `runner/build.rs` builds the translator and
 links it into the `ow` binary, so `ow compile` works with no extra file.
 
+## Install
+
+`setup.sh` (Linux, macOS) and `setup.ps1` (Windows) check Rust, Go, and a C
+compiler, build the release runner, run a smoke test, and install `ow` for the
+current user.
+
+```sh
+./setup.sh
+curl -fsSL https://raw.githubusercontent.com/ciao22king/OpenWork/main/setup.sh | sh
+```
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\setup.ps1
+irm https://raw.githubusercontent.com/ciao22king/OpenWork/main/setup.ps1 | iex
+```
+
+By default `ow` goes in `~/.local/bin` on Linux and macOS, and in
+`%LOCALAPPDATA%\Programs\OpenWork` on Windows. Set `OW_PREFIX` to change the
+folder, and `OW_REF` to pick a branch when the script downloads the source.
+
 ## Use the runner
 
 ```sh
@@ -46,7 +66,10 @@ ow check hello.ow
 ow check hello.ow arguments.ow
 cat app.ow | ow run - -- first-argument
 ow run hello.ow
+ow run --time hello.ow
 ow run app.ow -- first-argument second-argument
+ow fmt app.ow
+ow fmt -w app.ow
 printf 'Ada\n' | ow run examples/input.ow
 ow compile ./my-project
 ow compile ./my-project -o my-app.ow
@@ -58,7 +81,10 @@ ow info my-app.ow
 `ow new` refuses to overwrite an existing file. Application arguments are
 available to the program by zero-based index: `arg(0)` returns the first value.
 `ow run -` reads the app from standard input. `ow check` accepts one or more
-files and reports every failure.
+files and reports every failure. `ow run --time app.ow` prints the run time in
+milliseconds on standard error. `ow fmt app.ow` prints the app with two-space
+indentation; `ow fmt -w app.ow` writes the file in place and keeps its line
+endings.
 
 `ow compile` creates one small `.ow` wrapper for a project. It finds `.py`,
 `.rs`, `.go`, `.c`, `.cc`, `.cpp`, and `.cxx` files recursively, then writes
@@ -69,9 +95,10 @@ project name and the file list; it does not execute the sources. The default
 output is a sibling named after the project directory; use `-o` to choose
 another `.ow` path. It never overwrites an existing output unless `--force` is given. Hidden files,
 hidden directories, and `target`, `build`, `dist`, `vendor`, and
-`node_modules` are skipped. Run `ow compile` again after you add or rename
-source files. The runner validates the wrapper before it creates the output
-file.
+`node_modules` are skipped. Symbolic links inside a project are not followed,
+so a link cannot pull a source from outside the project. Run `ow compile` again
+after you add or rename source files. The runner validates the wrapper before
+it creates the output file.
 
 ### Certificate
 
@@ -85,21 +112,24 @@ layout is at format version 2.
 reports `OK` when both still match. It accepts more than one file, like
 `ow check`. It fails with a clear message when a byte of the `.ow` file
 changed, when the certificate itself was edited, when the format is not
-supported, or when a certificate field is missing. A renamed `.ow` file no
+supported, or when a certificate field is missing or invalid. A renamed `.ow` file no
 longer matches its certificate: run `ow compile` again.
 
 `ow info app.ow` prints the fields of the certificate, then says if the app
 still matches. Use it to read the digest and the build time of an app, even
 when the app changed.
 
-`ow run app.ow` prints a warning on standard error when a `certificate.json`
-sits next to the app and the app no longer matches it. It still runs the app;
-use `ow verify` when you want a failure.
+`ow run app.ow` prints a warning on standard error when its `certificate.json`
+no longer matches the app. It still runs the app; use `ow verify` when you want
+a failure.
 
 The key of the signature is in the runner, so it is not a secret. The check
 shows an accidental or casual change. It does not prove who built the file.
 Put the `.ow` file and its `certificate.json` in the same directory, because
-`ow verify` finds the certificate by the app file name.
+`ow verify` finds the certificate by the app file name. A folder has room for
+one certificate, so keep each app in its own folder. `ow compile --force` will
+not replace a certificate that names another app: use `-o` to write the new app
+in another folder.
 
 Try the included examples:
 
