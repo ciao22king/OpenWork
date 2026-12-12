@@ -42,4 +42,10 @@ mod tests {
         let error = create_wrapper(Path::new("/definitely-missing-openwork-project")).unwrap_err();
         assert!(!error.is_empty());
     }
+
+    #[test]
+    fn reports_a_path_with_a_nul_byte() {
+        let error = create_wrapper(Path::new("foo\0bar")).unwrap_err();
+        assert!(error.contains("NUL"));
+    }
 }
