@@ -14,26 +14,63 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
+        include:
+          - os: ubuntu-latest
+            target: ""
+          - os: macos-latest
+            target: ""
+          - os: windows-latest
+            target: "x86_64-pc-windows-gnu"
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
       - uses: actions/setup-go@v5
         with:
           go-version: "1.21"
-      - name: Build Rust runner
-        run: cargo build --release -p openwork-runner
-      - name: Build Go translator
+      - name: Install MinGW (Windows only)
+        if: matrix.os == 'windows-latest'
+        uses: msys2/setup-msys2@v2
+        with:
+          msystem: MINGW64
+          install: mingw-w64-x86_64-gcc
+      - name: Add MinGW to PATH (Windows only)
+        if: matrix.os == 'windows-latest'
+        shell: bash
+        run: echo "C:/msys64/mingw64/bin" >> $GITHUB_PATH
+      - name: Build Rust runner (fuses the Go translator)
+        shell: bash
+        run: |
+          if [ -n "${{ matrix.target }}" ]; then
+            cargo build --release --target ${{ matrix.target }} -p openwork-runner
+          else
+            cargo build --release -p openwork-runner
+          fi
+      - name: Build Go translator binary (optional, for separate use)
+        if: matrix.os != 'windows-latest'
         working-directory: go
         run: go build -o ../target/release/ ./cmd/ow-translate
+      - name: Stage binaries
+        shell: bash
+        run: |
+          mkdir -p stage
+          if [ -n "${{ matrix.target }}" ]; then
+            cp target/${{ matrix.target }}/release/ow.exe stage/ 2>/dev/null || true
+            cp target/${{ matrix.target }}/release/ow-translate.exe stage/ 2>/dev/null || true
+          else
+            cp target/release/ow stage/ 2>/dev/null || true
+            cp target/release/ow.exe stage/ 2>/dev/null || true
+            cp target/release/ow-translate stage/ 2>/dev/null || true
+            cp target/release/ow-translate.exe stage/ 2>/dev/null || true
+          fi
+          ls stage
       - name: Upload binaries
         uses: actions/upload-artifact@v4
         with:
           name: binaries-${{ matrix.os }}
-          path: |
-            target/release/ow*
-            target/release/ow-translate*
+          path: stage/*
           if-no-files-found: error
 
   compile:
@@ -47,12 +84,11 @@ jobs:
           name: binaries-ubuntu-latest
           path: bin
       - name: Make binaries executable
-        run: chmod +x bin/ow bin/ow-translate
+        run: chmod +x bin/ow bin/ow-translate 2>/dev/null || true
       - name: Compile sample project into .ow
         run: |
           mkdir -p dist
-          PATH="$PWD/bin:$PATH" OW_TRANSLATOR="$PWD/bin/ow-translate" \
-            ./bin/ow compile ./sample -o dist/sample.ow
+          ./bin/ow compile ./sample -o dist/sample.ow
       - name: Upload compiled .ow
         uses: actions/upload-artifact@v4
         with:
@@ -66,7 +102,13 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
+        include:
+          - os: ubuntu-latest
+            target: ""
+          - os: macos-latest
+            target: ""
+          - os: windows-latest
+            target: "x86_64-pc-windows-gnu"
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -74,17 +116,12 @@ jobs:
         uses: actions/download-artifact@v4
         with:
           name: binaries-${{ matrix.os }}
-          path: pkg/bin
+          path: pkg
       - name: Download compiled .ow
         uses: actions/download-artifact@v4
         with:
           name: compiled-ow
           path: pkg
-      - name: Flatten binaries
-        shell: bash
-        run: |
-          mv pkg/bin/* pkg/
-          rmdir pkg/bin
       - name: Add launchers
         shell: bash
         run: |

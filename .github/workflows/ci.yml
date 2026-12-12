@@ -9,42 +9,74 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
+        include:
+          - os: ubuntu-latest
+            target: ""
+          - os: macos-latest
+            target: ""
+          - os: windows-latest
+            target: "x86_64-pc-windows-gnu"
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt
+          targets: ${{ matrix.target }}
       - uses: actions/setup-go@v5
         with:
           go-version: "1.21"
+      - name: Install MinGW (Windows only)
+        if: matrix.os == 'windows-latest'
+        uses: msys2/setup-msys2@v2
+        with:
+          msystem: MINGW64
+          install: mingw-w64-x86_64-gcc
+      - name: Add MinGW to PATH (Windows only)
+        if: matrix.os == 'windows-latest'
+        shell: bash
+        run: echo "C:/msys64/mingw64/bin" >> $GITHUB_PATH
       - name: Check Rust formatting
         run: cargo fmt --all -- --check
-      - name: Test and build Rust (links the C logic core)
+      - name: Test and build Rust (links the C logic core and the Go translator)
+        shell: bash
         run: |
-          cargo test --workspace
-          cargo build --workspace --release
+          if [ -n "${{ matrix.target }}" ]; then
+            cargo test --workspace --target ${{ matrix.target }}
+            cargo build --workspace --release --target ${{ matrix.target }}
+          else
+            cargo test --workspace
+            cargo build --workspace --release
+          fi
       - name: Vet and test the Go translator
         working-directory: go
         run: |
           go vet ./...
           go test -race ./...
       - name: Build the Go translator next to the runner
+        if: matrix.os != 'windows-latest'
         working-directory: go
         run: go build -o ../target/release/ ./cmd/ow-translate
       - name: Compile the sample project into a .ow file
         shell: bash
         run: |
-          OW=target/release/ow
-          [ -f target/release/ow.exe ] && OW=target/release/ow.exe
-          TRANS=target/release/ow-translate
-          [ -f target/release/ow-translate.exe ] && TRANS=target/release/ow-translate.exe
-          PATH="$PWD/target/release:$PATH" OW_TRANSLATOR="$PWD/$TRANS" \
-            "$OW" compile ./sample -o "${RUNNER_TEMP}/sample.ow"
+          if [ -n "${{ matrix.target }}" ]; then
+            OW="target/${{ matrix.target }}/release/ow.exe"
+          else
+            OW="target/release/ow"
+            [ -f target/release/ow.exe ] && OW="target/release/ow.exe"
+          fi
+          TRANS="target/release/ow-translate"
+          [ -f target/release/ow-translate.exe ] && TRANS="target/release/ow-translate.exe"
+          [ -f "target/${{ matrix.target }}/release/ow-translate.exe" ] && TRANS="target/${{ matrix.target }}/release/ow-translate.exe"
+          "$OW" compile ./sample -o "${RUNNER_TEMP}/sample.ow"
       - name: Run the compiled .ow file
         shell: bash
         run: |
-          OW=target/release/ow
-          [ -f target/release/ow.exe ] && OW=target/release/ow.exe
-          "$OW" run "${RUNNER_TEMP}/sample.ow"
+          if [ -n "${{ matrix.target }}" ]; then
+            "target/${{ matrix.target }}/release/ow.exe" run "${RUNNER_TEMP}/sample.ow"
+          else
+            OW="target/release/ow"
+            [ -f target/release/ow.exe ] && OW="target/release/ow.exe"
+            "$OW" run "${RUNNER_TEMP}/sample.ow"
+          fi
