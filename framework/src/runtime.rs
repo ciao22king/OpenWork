@@ -455,7 +455,9 @@ impl<W: Write> Engine<'_, '_, W> {
                         };
                         Ok(Value::Boolean(text.contains(&part)))
                     }
-                    Value::List(items) => Ok(Value::Boolean(items.iter().any(|item| item == &right))),
+                    Value::List(items) => {
+                        Ok(Value::Boolean(items.iter().any(|item| item == &right)))
+                    }
                     _ => Err(type_error(
                         line,
                         "`contains` expects a string or list as its first argument",

@@ -182,10 +182,7 @@ print replace("a-b-c", "-", "+")
 
         runtime.execute(&program, &[], &mut output).unwrap();
 
-        assert_eq!(
-            String::from_utf8(output).unwrap(),
-            "Hello, Ada!\nsecond\n"
-        );
+        assert_eq!(String::from_utf8(output).unwrap(), "Hello, Ada!\nsecond\n");
     }
 
     #[test]
@@ -1076,7 +1073,10 @@ if n == 1 {
 
     #[test]
     fn contains_and_index_compare_nested_lists_by_value() {
-        assert_eq!(run_output("print contains([[1, 2], [3]], [1, 2])\n"), "true\n");
+        assert_eq!(
+            run_output("print contains([[1, 2], [3]], [1, 2])\n"),
+            "true\n"
+        );
         assert_eq!(run_output("print index([[1, 2], [3]], [3])\n"), "1\n");
     }
 
