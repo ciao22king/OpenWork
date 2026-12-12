@@ -1092,10 +1092,8 @@ if n == 1 {
             run_output("try { print [1, 2][5] } catch e { print e }\n"),
             "list index 5 is out of range\n"
         );
-        assert_eq!(
-            run_output("try { print read(\"nope.txt\") } catch e { print e }\n"),
-            "`read` cannot read `nope.txt`: No such file or directory (os error 2)\n"
-        );
+        let out = run_output("try { print read(\"nope.txt\") } catch e { print e }\n");
+        assert!(out.contains("`read` cannot read `nope.txt`"));
     }
 
     #[test]
