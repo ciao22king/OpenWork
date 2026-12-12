@@ -103,11 +103,6 @@ fn execute(args: &[String]) -> Result<(), String> {
         {
             run_standard_input(program_args, false)
         }
-        [command, path, separator, flag, program_args @ ..]
-            if command == "run" && path == "-" && separator == "--" && flag == "--time" =>
-        {
-            run_standard_input(program_args, true)
-        }
         [command, path, flag, separator, program_args @ ..]
             if command == "run" && path == "-" && flag == "--time" && separator == "--" =>
         {
@@ -126,11 +121,6 @@ fn execute(args: &[String]) -> Result<(), String> {
         }
         [command, path, flag, separator, program_args @ ..]
             if command == "run" && flag == "--time" && separator == "--" =>
-        {
-            run_file(path, program_args, true)
-        }
-        [command, path, separator, flag, program_args @ ..]
-            if command == "run" && separator == "--" && flag == "--time" =>
         {
             run_file(path, program_args, true)
         }
