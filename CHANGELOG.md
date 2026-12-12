@@ -4,10 +4,15 @@
 
 ### Aggiunte
 
+- `contains(list, value)` e `index(list, value)`: ricerca in una lista (confronto per uguaglianza di valore, anche liste annidate). I nomi esistevano già per le stringhe; ora funzionano anche sulle liste.
 - `read(path)`: legge il contenuto di un file come stringa; errore con percorso e ragione se il file non esiste o non è leggibile.
 - `for x in lista { ... }`: il `for` accetta anche una lista; `x` è il valore di ogni elemento, in ordine; su lista vuota il corpo non gira.
 - `split(testo, separatore)`: restituisce una lista di stringhe; senza separatore divide sulle spaziature; separatore vuoto è errore.
 - `join(lista, separatore)`: unisce una lista in una stringa; gli elementi non stringa usano `str()`.
+
+### Modifiche di comportamento
+
+- `input(prompt)`: il prompt viene scritto su stderr invece che su stdout.
 
 ### Bug corretti
 

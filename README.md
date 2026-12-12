@@ -182,12 +182,12 @@ Built-in functions:
 | `num(text)` | text as a number; fails when the text is not a number |
 | `upper(text)`, `lower(text)` | text in upper or lower case |
 | `trim(text)` | text without spaces at both ends |
-| `contains(text, part)` | `true` when `text` contains `part` |
+| `contains(text, part)` / `contains(list, value)` | `true` when `text` contains `part`, or `list` contains `value` |
 | `starts(text, prefix)`, `ends(text, suffix)` | `true` when the text starts or ends with the value |
 | `replace(text, from, to)` | the text with every `from` changed to `to` |
 | `split(text, separator)` | list of parts; with no separator, splits on whitespace |
 | `join(list, separator)` | text made by joining the elements with `separator` |
-| `index(text, part)` | position of `part` in `text` (0-based), or `-1` |
+| `index(text, part)` / `index(list, value)` | position of `part` in `text`, or of `value` in `list`; `-1` if not found |
 | `append(list, value)` | a new list with `value` added at the end |
 | `repeat(text, count)` | `text` repeated `count` times; stops with an error above 10 MB |
 | `sub(text, start, length)` | `length` characters of `text` from `start` |
