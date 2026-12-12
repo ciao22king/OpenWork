@@ -77,7 +77,7 @@ BINARY=target/release/ow
 echo "Testing the new binary..."
 "$BINARY" --version || fail "the new binary does not run."
 "$BINARY" check examples/hello.ow || fail "the new binary cannot check examples/hello.ow."
-"$BINARY" run examples/hello.ow
+"$BINARY" run examples/hello.ow | grep -q 'Hello from OpenWork!' || fail "the new binary cannot run examples/hello.ow."
 
 SAMPLE=$(mktemp -d "${TMPDIR:-/tmp}/openwork-sample.XXXXXX")
 "$BINARY" compile ./sample -o "$SAMPLE/sample.ow" >/dev/null || fail "ow compile failed."

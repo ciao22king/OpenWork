@@ -99,6 +99,9 @@ if ($LASTEXITCODE -ne 0) {
     Fail "the new binary cannot check examples\hello.ow."
 }
 & $Binary run (Join-Path $Root "examples\hello.ow")
+if ($LASTEXITCODE -ne 0) {
+    Fail "the new binary cannot run examples\hello.ow."
+}
 
 $Sample = Join-Path ([System.IO.Path]::GetTempPath()) ("openwork-sample-" + [guid]::NewGuid().ToString("N"))
 New-Item -ItemType Directory -Path $Sample | Out-Null

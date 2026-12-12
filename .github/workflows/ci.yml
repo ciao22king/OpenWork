@@ -180,8 +180,9 @@ jobs:
         run: |
           export OW_PREFIX="$RUNNER_TEMP/ow-prefix"
           ./setup.sh
-          "$OW_PREFIX/bin/ow" --version
-          "$OW_PREFIX/bin/ow" run examples/hello.ow
+          "$OW_PREFIX/bin/ow" --version | grep -q '^ow ' || exit 1
+          "$OW_PREFIX/bin/ow" check examples/hello.ow || exit 1
+          "$OW_PREFIX/bin/ow" run examples/hello.ow >/dev/null || exit 1
       - name: Test setup.ps1
         if: matrix.os == 'windows-latest'
         shell: pwsh
