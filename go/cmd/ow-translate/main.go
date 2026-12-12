@@ -8,6 +8,8 @@ import "C"
 import (
 	"fmt"
 	"os"
+	"runtime/debug"
+	"strings"
 	"unsafe"
 
 	"openwork.dev/openwork/translator"
@@ -42,12 +44,51 @@ func FreeString(value *C.char) {
 	}
 }
 
+func usage(w *os.File) {
+	fmt.Fprintln(w, "usage: ow-translate <directory>")
+	fmt.Fprintln(w)
+	fmt.Fprintln(w, "Translate a project directory into an OpenWork (.ow) wrapper.")
+	fmt.Fprintln(w, "Scans the directory for supported source files")
+	fmt.Fprintln(w, "(.py, .rs, .go, .c, .cc, .cpp, .cxx) and prints the wrapper to stdout.")
+	fmt.Fprintln(w)
+	fmt.Fprintln(w, "Options:")
+	fmt.Fprintln(w, "  -h, --help     show this help and exit")
+	fmt.Fprintln(w, "  --version      print the version and exit")
+}
+
+func versionString() string {
+	if info, ok := debug.ReadBuildInfo(); ok && info.Main.Version != "" && info.Main.Version != "(devel)" {
+		return info.Main.Version
+	}
+	return "dev"
+}
+
 func main() {
-	if len(os.Args) != 2 {
-		fmt.Fprintln(os.Stderr, "usage: ow-translate <directory>")
+	args := os.Args[1:]
+	if len(args) == 0 {
+		usage(os.Stderr)
 		os.Exit(2)
 	}
-	wrapper, err := translator.Generate(os.Args[1])
+	if len(args) == 1 {
+		switch args[0] {
+		case "--help", "-h":
+			usage(os.Stdout)
+			os.Exit(0)
+		case "--version":
+			fmt.Printf("ow-translate %s\n", versionString())
+			os.Exit(0)
+		}
+		if strings.HasPrefix(args[0], "-") {
+			fmt.Fprintf(os.Stderr, "ow-translate: invalid option %s\n", args[0])
+			usage(os.Stderr)
+			os.Exit(1)
+		}
+	}
+	if len(args) != 1 {
+		usage(os.Stderr)
+		os.Exit(2)
+	}
+	wrapper, err := translator.Generate(args[0])
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "ow-translate: %v\n", err)
 		os.Exit(1)

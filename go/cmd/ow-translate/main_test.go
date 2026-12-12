@@ -61,16 +61,55 @@ func TestNoArgumentsPrintsUsageAndExitsTwo(t *testing.T) {
 	}
 }
 
-func TestHelpIsTreatedAsAMissingDirectory(t *testing.T) {
-	stdout, stderr, code := runBinary(t, "--help")
-	if code != 1 {
-		t.Fatalf("exit code = %d, want 1", code)
+func TestHelpFlagPrintsUsageAndExitsZero(t *testing.T) {
+	for _, flag := range []string{"--help", "-h"} {
+		stdout, stderr, code := runBinary(t, flag)
+		if code != 0 {
+			t.Fatalf("%s: exit code = %d, want 0", flag, code)
+		}
+		if !strings.Contains(stdout, "usage: ow-translate <directory>") {
+			t.Fatalf("%s: stdout = %q", flag, stdout)
+		}
+		if !strings.Contains(stdout, "-h, --help") {
+			t.Fatalf("%s: stdout misses the help option: %q", flag, stdout)
+		}
+		if stderr != "" {
+			t.Fatalf("%s: stderr = %q, want empty", flag, stderr)
+		}
 	}
-	if !strings.Contains(stderr, "ow-translate:") {
-		t.Fatalf("stderr = %q", stderr)
+}
+
+func TestVersionFlagPrintsVersionAndExitsZero(t *testing.T) {
+	stdout, stderr, code := runBinary(t, "--version")
+	if code != 0 {
+		t.Fatalf("exit code = %d, want 0", code)
 	}
-	if stdout != "" {
-		t.Fatalf("stdout = %q, want empty", stdout)
+	if !strings.HasPrefix(stdout, "ow-translate ") {
+		t.Fatalf("stdout = %q", stdout)
+	}
+	if stderr != "" {
+		t.Fatalf("stderr = %q, want empty", stderr)
+	}
+}
+
+func TestUnknownOptionIsRejected(t *testing.T) {
+	for _, flag := range []string{"--foo", "-x"} {
+		stdout, stderr, code := runBinary(t, flag)
+		if code != 1 {
+			t.Fatalf("%s: exit code = %d, want 1", flag, code)
+		}
+		if !strings.Contains(stderr, "invalid option") {
+			t.Fatalf("%s: stderr = %q", flag, stderr)
+		}
+		if !strings.Contains(stderr, "usage: ow-translate <directory>") {
+			t.Fatalf("%s: stderr misses usage: %q", flag, stderr)
+		}
+		if !strings.Contains(stderr, flag) {
+			t.Fatalf("%s: stderr misses the option name: %q", flag, stderr)
+		}
+		if stdout != "" {
+			t.Fatalf("%s: stdout = %q, want empty", flag, stdout)
+		}
 	}
 }
 

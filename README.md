@@ -255,3 +255,17 @@ any `.ow` file opens it with `ow run`.
 The Go translator is now linked into the `ow` binary as a static C library
 (built automatically by `runner/build.rs` via `go build -buildmode=c-archive`).
 `ow compile` no longer needs a separate `ow-translate` executable.
+
+## Translator command line
+
+`ow-translate <directory>` scans a project directory for supported source files
+(`.py`, `.rs`, `.go`, `.c`, `.cc`, `.cpp`, `.cxx`) and prints the generated
+OpenWork wrapper to stdout.
+
+```
+ow-translate --help      show usage and exit 0
+ow-translate --version   print the version and exit 0
+```
+
+An unknown option (anything starting with `-` that is not listed above) is
+rejected with an `invalid option` message and exit code 1.
