@@ -9,7 +9,7 @@ UTF-8 `.ow` source runs on each platform.
 - [`framework/`](framework): the `.ow` lexer, parser, validator, and runtime.
   The runtime gets its numeric logic from the C core.
 - [`runner/`](runner): the `ow` command-line application. It owns process
-  handling and starts the Go translator for `ow compile`.
+  handling and links the Go translator into the `ow` binary.
 - [`c/`](c): the logic core, written in C and linked into the framework.
   It does arithmetic, remainder, negation, comparison, power, clamp, and
   square root.
@@ -31,6 +31,9 @@ cargo build --release
 The runner is `target/release/ow` (Windows: `target/release/ow.exe`). To
 cross-compile, install the desired Rust target and its platform linker, then
 build the runner package for that target with Cargo.
+
+`sh scripts/test-cli.sh target/debug/ow` tests every command end to end. The
+CI workflow runs it on Linux, macOS, and Windows.
 
 Go is needed only for the build. `runner/build.rs` builds the translator and
 links it into the `ow` binary, so `ow compile` works with no extra file.

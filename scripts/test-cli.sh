@@ -92,13 +92,22 @@ printf 'notes\n' >project/notes.txt
 [ -f out/certificate.json ] || fail "compile does not write certificate.json"
 "$OW" verify out/app.ow >/dev/null || fail "verify rejects a fresh app"
 "$OW" info out/app.ow | grep -q 'status:    OK,' || fail "info does not report OK"
-[ "$("$OW" run out/app.ow | head -n 1)" = "Project: project" ] ||
+"$OW" run out/app.ow >wrapper.txt
+[ "$(head -n 1 wrapper.txt)" = "Project: project" ] ||
   fail "the wrapper does not print the project name"
 if "$OW" compile project -o out/app.ow >/dev/null 2>&1; then
   fail "compile overwrites without --force"
 fi
 "$OW" compile project -o out/app.ow --force >/dev/null ||
   fail "compile --force fails"
+
+# An edited certificate is refused.
+cp out/certificate.json cert.bak
+sed 's/"project": "project"/"project": "other"/' cert.bak >out/certificate.json
+if "$OW" verify out/app.ow >/dev/null 2>&1; then
+  fail "verify accepts an edited certificate"
+fi
+mv cert.bak out/certificate.json
 
 # Several files in one command.
 "$OW" check hello.ow loop.ow >/dev/null || fail "check fails with two files"
