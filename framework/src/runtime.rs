@@ -242,6 +242,42 @@ impl<W: Write> Engine<'_, '_, W> {
                         }
                     }
                 }
+                Statement::Try {
+                    try_block,
+                    catch_name,
+                    catch_block,
+                    line,
+                } => {
+                    self.tick(*line)?;
+                    let result = self.execute_block(try_block);
+                    match result {
+                        Ok(flow) => {
+                            if flow != Flow::None {
+                                return Ok(flow);
+                            }
+                        }
+                        Err(error) => {
+                            // execute catch block with catch_name bound to error message
+                            let mut scope = self.scope_pool.pop().unwrap_or_default();
+                            scope.clear();
+                            scope.insert(catch_name.clone(), Value::String(error.message.clone()));
+                            self.scopes.push(scope);
+                            let catch_flow = self.execute_statements(catch_block);
+                            if let Some(mut scope) = self.scopes.pop() {
+                                scope.clear();
+                                self.scope_pool.push(scope);
+                            }
+                            match catch_flow {
+                                Ok(flow) => {
+                                    if flow != Flow::None {
+                                        return Ok(flow);
+                                    }
+                                }
+                                Err(e) => return Err(e),
+                            }
+                        }
+                    }
+                }
                 Statement::Function { .. } => {}
                 Statement::Return { value, line: _ } => {
                     let value = match value {
@@ -992,7 +1028,8 @@ fn statement_line(statement: &Statement) -> usize {
         | Statement::Function { line, .. }
         | Statement::Return { line, .. }
         | Statement::Break { line }
-        | Statement::Continue { line } => *line,
+        | Statement::Continue { line }
+        | Statement::Try { line, .. } => *line,
     }
 }
 
@@ -1026,6 +1063,14 @@ fn collect_functions(statements: &[Statement], functions: &mut HashMap<String, R
             }
             Statement::While { body, .. } => collect_functions(body, functions),
             Statement::For { body, .. } => collect_functions(body, functions),
+            Statement::Try {
+                try_block,
+                catch_block,
+                ..
+            } => {
+                collect_functions(try_block, functions);
+                collect_functions(catch_block, functions);
+            }
             _ => {}
         }
     }

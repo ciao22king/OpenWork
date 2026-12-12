@@ -115,6 +115,12 @@ pub(crate) enum Statement {
         value: Option<Expression>,
         line: usize,
     },
+    Try {
+        try_block: Vec<Statement>,
+        catch_name: String,
+        catch_block: Vec<Statement>,
+        line: usize,
+    },
     Break {
         line: usize,
     },
@@ -184,6 +190,10 @@ fn collect_functions(
             }
             Statement::While { body, .. } => collect_functions(body, functions)?,
             Statement::For { body, .. } => collect_functions(body, functions)?,
+            Statement::Try { try_block, catch_block, .. } => {
+                collect_functions(try_block, functions)?;
+                collect_functions(catch_block, functions)?;
+            }
             _ => {}
         }
     }
@@ -270,6 +280,27 @@ fn validate_statements(
                 let body_result = validate_statements(body, scopes, functions);
                 scopes.pop();
                 body_result?;
+            }
+            Statement::Try {
+                try_block,
+                catch_name,
+                catch_block,
+                line,
+            } => {
+                scopes.push(HashSet::new());
+                let try_result = validate_statements(try_block, scopes, functions);
+                scopes.pop();
+                try_result?;
+
+                scopes.push(HashSet::new());
+                let current = scopes.last_mut().expect("root scope always exists");
+                if !current.insert(catch_name.clone()) {
+                    scopes.pop();
+                    return Err(Error::new(*line, format!("variable `{catch_name}` is already defined in this block")));
+                }
+                let catch_result = validate_statements(catch_block, scopes, functions);
+                scopes.pop();
+                catch_result?;
             }
             Statement::Function {
                 params,
@@ -472,6 +503,7 @@ impl Parser {
             "while" => self.parse_while(token.line),
             "for" => self.parse_for(token.line),
             "fn" => self.parse_function(token.line),
+            "try" => self.parse_try(token.line),
             "return" => {
                 if self.function_depth == 0 {
                     return Err(Error::new(
@@ -669,6 +701,37 @@ impl Parser {
             params,
             defaults,
             body,
+            line,
+        })
+    }
+
+    fn parse_try(&mut self, line: usize) -> Result<Statement, Error> {
+        let try_block = self.parse_block()?;
+        // expect catch keyword
+        let catch_token = self.peek().clone();
+        let catch_kw = match &catch_token.kind {
+            TokenKind::Identifier(k) if k == "catch" => k.clone(),
+            _ => {
+                return Err(Error::new(
+                    catch_token.line,
+                    "expected `catch` after `try` block",
+                ))
+            }
+        };
+        let _ = catch_kw;
+        self.advance();
+        let name_token = self.advance().clone();
+        let catch_name = match name_token.kind {
+            TokenKind::Identifier(name) if !is_keyword(&name) => name,
+            _ => {
+                return Err(Error::new(name_token.line, "expected a variable name after `catch`"))
+            }
+        };
+        let catch_block = self.parse_block()?;
+        Ok(Statement::Try {
+            try_block,
+            catch_name,
+            catch_block,
             line,
         })
     }
