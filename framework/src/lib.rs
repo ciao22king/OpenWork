@@ -1119,6 +1119,18 @@ if n == 1 {
     }
 
     #[test]
+    fn catch_without_try_message() {
+        let error = check("catch e { print e }").unwrap_err();
+        assert!(error.message.contains("must follow a `try"));
+    }
+
+    #[test]
+    fn try_without_catch_message() {
+        let error = check("try { print 1 }").unwrap_err();
+        assert!(error.message.contains("missing `catch` block"));
+    }
+
+    #[test]
     fn reports_runtime_and_syntax_errors_with_correct_lines() {
         assert_eq!(error_of("print 1\nprint 1 / 0").line, 2);
         assert_eq!(error_of("print 1\nprint num(\"abc\")").line, 2);

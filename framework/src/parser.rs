@@ -511,6 +511,12 @@ impl Parser {
             "for" => self.parse_for(token.line),
             "fn" => self.parse_function(token.line),
             "try" => self.parse_try(token.line),
+            "catch" => {
+                Err(Error::new(
+                    token.line,
+                    "`catch` must follow a `try { ... }` block: try { ... } catch name { ... }",
+                ))
+            }
             "return" => {
                 if self.function_depth == 0 {
                     return Err(Error::new(
@@ -721,7 +727,7 @@ impl Parser {
             _ => {
                 return Err(Error::new(
                     catch_token.line,
-                    "expected `catch` after `try` block",
+                    "missing `catch` block after `try`: try { ... } catch name { ... }",
                 ))
             }
         };
