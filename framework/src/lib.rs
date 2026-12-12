@@ -1083,6 +1083,63 @@ if n == 1 {
     }
 
     #[test]
+    fn for_over_number_list() {
+        let source = r#"
+let total = 0
+for x in [1, 2, 3, 4] {
+  set total = total + x
+}
+print total
+"#;
+        assert_eq!(run_output(source), "10\n");
+    }
+
+    #[test]
+    fn for_over_string_list() {
+        let source = r#"
+for x in ["a", "b", "c"] {
+  print x
+}
+"#;
+        assert_eq!(run_output(source), "a\nb\nc\n");
+    }
+
+    #[test]
+    fn for_over_empty_list_does_not_run() {
+        let source = r#"
+let count = 0
+for x in [] {
+  set count = count + 1
+}
+print count
+"#;
+        assert_eq!(run_output(source), "0\n");
+    }
+
+    #[test]
+    fn for_over_nested_list() {
+        let source = r#"
+for row in [[1, 2], [3, 4]] {
+  print row[0] + row[1]
+}
+"#;
+        assert_eq!(run_output(source), "3\n7\n");
+    }
+
+    #[test]
+    fn for_loop_variable_can_be_reassigned() {
+        let source = r#"
+let sum = 0
+for x in [1, 2, 3] {
+  set x = x * 2
+  set sum = sum + x
+}
+print sum
+"#;
+        assert_eq!(run_output(source), "12\n");
+    }
+
+    #[test]
     fn read_returns_file_contents() {
         let path = std::env::temp_dir().join("openwork-read-normal.txt");
         std::fs::write(&path, "hello\nworld").unwrap();
