@@ -272,7 +272,11 @@ fn validate_statements(
                 body_result?;
             }
             Statement::Function {
-                params, defaults: _, body, line, ..
+                params,
+                defaults: _,
+                body,
+                line,
+                ..
             } => {
                 scopes.push(HashSet::new());
                 let current = scopes.last_mut().expect("root scope always exists");

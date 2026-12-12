@@ -1051,7 +1051,10 @@ if n == 1 {
         assert_eq!(error_of("print 1\nprint x").line, 2);
         assert_eq!(error_of("print 1\nprint (1 + 2").line, 2);
         assert_eq!(error_of("print 1\nfor i in 1..3 print i").line, 2);
-        assert_eq!(error_of("fn f(a) { return a }\nprint 1\nprint f(1, 2)").line, 3);
+        assert_eq!(
+            error_of("fn f(a) { return a }\nprint 1\nprint f(1, 2)").line,
+            3
+        );
     }
 
     #[test]

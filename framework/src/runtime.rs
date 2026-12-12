@@ -698,11 +698,7 @@ impl<W: Write> Engine<'_, '_, W> {
             .get(name)
             .cloned()
             .ok_or_else(|| Error::new(line, format!("unknown function `{name}`")))?;
-        let required = function
-            .defaults
-            .iter()
-            .filter(|d| d.is_none())
-            .count();
+        let required = function.defaults.iter().filter(|d| d.is_none()).count();
         let has_defaults = required < function.params.len();
         if !has_defaults {
             // no default parameters: keep the original strict arity message
@@ -729,7 +725,11 @@ impl<W: Write> Engine<'_, '_, W> {
             }
             if arguments.len() < required {
                 let missing_index = arguments.len();
-                let param_name = function.params.get(missing_index).cloned().unwrap_or_default();
+                let param_name = function
+                    .params
+                    .get(missing_index)
+                    .cloned()
+                    .unwrap_or_default();
                 return Err(Error::new(
                     line,
                     format!("function `{name}` is missing argument `{param_name}`"),
@@ -1000,7 +1000,11 @@ fn collect_functions(statements: &[Statement], functions: &mut HashMap<String, R
     for statement in statements {
         match statement {
             Statement::Function {
-                name, params, defaults, body, ..
+                name,
+                params,
+                defaults,
+                body,
+                ..
             } => {
                 functions.insert(
                     name.clone(),
