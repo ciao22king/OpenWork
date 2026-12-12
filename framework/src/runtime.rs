@@ -625,6 +625,17 @@ impl<W: Write> Engine<'_, '_, W> {
                     Ok(Value::List(parts))
                 }
             }
+            "join" => {
+                let value = self.evaluate(&arguments[0])?;
+                let sep = self.text_argument(&arguments[1], line, name)?;
+                match value {
+                    Value::List(items) => {
+                        let parts: Vec<String> = items.iter().map(|v| format!("{v}")).collect();
+                        Ok(Value::String(parts.join(&sep)))
+                    }
+                    _ => Err(type_error(line, "`join` expects a list as its first argument")),
+                }
+            }
             _ => Err(Error::new(line, format!("unknown function `{name}`"))),
         }
     }

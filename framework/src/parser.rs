@@ -350,6 +350,7 @@ fn validate_expression(
                     | "open"
                     | "read"
                     | "split"
+                    | "join"
             );
             if let Some(arity) = functions.get(name) {
                 if arguments.len() != *arity {
@@ -368,7 +369,7 @@ fn validate_expression(
                         Some("1 argument")
                     }
                     "contains" | "starts" | "ends" | "min" | "max" | "index" | "repeat" | "pow"
-                    | "append" | "gcd" | "lcm" => Some("2 arguments"),
+                    | "append" | "gcd" | "lcm" | "join" => Some("2 arguments"),
                     "replace" | "sub" | "clamp" => Some("3 arguments"),
                     "input" => Some("0 or 1 argument"),
                     "os" | "home" | "sep" | "cwd" => Some("0 arguments"),
@@ -379,7 +380,7 @@ fn validate_expression(
                 let expected = expected.expect("builtin has an arity");
                 let allowed = match name.as_str() {
                     "contains" | "starts" | "ends" | "min" | "max" | "index" | "repeat" | "pow"
-                    | "append" | "gcd" | "lcm" => arguments.len() == 2,
+                    | "append" | "gcd" | "lcm" | "join" => arguments.len() == 2,
                     "replace" | "sub" | "clamp" => arguments.len() == 3,
                     "input" => arguments.len() <= 1,
                     "os" | "home" | "sep" | "cwd" => arguments.is_empty(),
