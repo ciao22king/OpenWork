@@ -78,7 +78,10 @@ fn execute(args: &[String]) -> Result<(), String> {
             Ok(())
         }
         [command, ..] if command == "--version" || command == "-V" => {
-            out_line(format_args!("ow {}", include_str!("../../go/cmd/ow-translate/VERSION").trim()));
+            out_line(format_args!(
+                "ow {}",
+                include_str!("../../go/cmd/ow-translate/VERSION").trim()
+            ));
             Ok(())
         }
         [command, flag, ..]
