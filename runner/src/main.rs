@@ -1066,32 +1066,14 @@ mod tests {
 
     #[test]
     fn reports_a_create_write_failure() {
-        // A path whose parent exists but whose file cannot be written.
-        let dir = std::env::temp_dir().join("readonly-parent");
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        // make parent read-only so file creation fails at open (create branch)
-        let mut perms = std::fs::metadata(&dir).unwrap().permissions();
-        perms.set_readonly(true);
-        std::fs::set_permissions(&dir, perms).unwrap();
-        let blocked = dir.join("out.ow");
+        // A path whose parent is a file, so creation fails on every platform.
+        let blocker = std::env::temp_dir().join("not-a-dir-parent");
+        let _ = std::fs::remove_file(&blocker);
+        std::fs::write(&blocker, b"x").unwrap();
+        let blocked = blocker.join("out.ow");
         let error =
             execute(&["new".to_owned(), blocked.to_string_lossy().into_owned()]).unwrap_err();
-        // restore
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            let mut perms = std::fs::metadata(&dir).unwrap().permissions();
-            perms.set_mode(0o755);
-            std::fs::set_permissions(&dir, perms).unwrap();
-        }
-        #[cfg(not(unix))]
-        {
-            let mut perms = std::fs::metadata(&dir).unwrap().permissions();
-            perms.set_readonly(false);
-            std::fs::set_permissions(&dir, perms).unwrap();
-        }
-        let _ = std::fs::remove_dir_all(&dir);
+        let _ = std::fs::remove_file(&blocker);
         assert!(error.contains("could not create") || error.contains("could not write"));
     }
 
