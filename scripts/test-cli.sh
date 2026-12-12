@@ -1,0 +1,158 @@
+#!/bin/sh
+# Test every `ow` command end to end.
+# Usage: scripts/test-cli.sh <path-to-ow>
+set -eu
+
+OW=${1:-}
+if [ -z "$OW" ]; then
+  echo "usage: scripts/test-cli.sh <path-to-ow>" >&2
+  exit 1
+fi
+if [ ! -x "$OW" ]; then
+  echo "not executable: $OW" >&2
+  exit 1
+fi
+case $OW in
+  /* | [A-Za-z]:*) ;;
+  *) OW=$(cd "$(dirname "$OW")" && pwd)/$(basename "$OW") ;;
+esac
+ROOT=$(cd "$(dirname "$0")/.." && pwd)
+
+WORK=$(mktemp -d "${TMPDIR:-/tmp}/openwork-cli.XXXXXX")
+trap 'rm -rf "$WORK"' EXIT HUP INT TERM
+cd "$WORK"
+
+fail() {
+  echo "FAIL: $*" >&2
+  exit 1
+}
+
+same() {
+  # same <expected> <actual> <description>
+  if [ "$1" != "$2" ]; then
+    fail "$3: expected [$1], got [$2]"
+  fi
+}
+
+echo "Testing $OW"
+
+# Version, help, and unknown commands.
+case $("$OW" --version) in
+  "ow "*) ;;
+  *) fail "--version does not print the version" ;;
+esac
+"$OW" --help | grep -q 'USAGE:' || fail "--help does not print the usage"
+if "$OW" install app.ow >/dev/null 2>&1; then
+  fail "an unknown command succeeds"
+fi
+
+# New apps: the starter and each template.
+"$OW" new hello.ow >/dev/null
+"$OW" check hello.ow >/dev/null || fail "check rejects a new app"
+same "Hello from OpenWork!" "$("$OW" run hello.ow)" "hello template"
+if "$OW" new hello.ow >/dev/null 2>&1; then
+  fail "new overwrites an existing file"
+fi
+if "$OW" new nope.ow --template nope >/dev/null 2>&1; then
+  fail "new accepts an unknown template"
+fi
+
+"$OW" new loop.ow --template loop >/dev/null
+same "15" "$("$OW" run loop.ow)" "loop template"
+"$OW" new function.ow --template function >/dev/null
+same "42" "$("$OW" run function.ow)" "function template"
+"$OW" new interview.ow --template input >/dev/null
+same "What is your name? Hello, Ada" \
+  "$(printf 'Ada\n' | "$OW" run interview.ow)" "input template"
+
+# Standard input and app arguments.
+same "from stdin" "$(printf 'print "from stdin"\n' | "$OW" run -)" "run -"
+same "first second" \
+  "$(printf 'print arg(0) + " " + arg(1)\n' | "$OW" run - -- first second)" \
+  "run - with arguments"
+printf 'print arg(0) + " " + arg(1)\n' >args.ow
+same "first second" "$("$OW" run args.ow -- first second)" "run -- with arguments"
+"$OW" run --time hello.ow 2>/dev/null | grep -q 'Hello from OpenWork!' ||
+  fail "run --time does not run the app"
+
+# Formatting.
+printf 'let x = 2\nif x > 1 {\nprint x\n}\n' > messy.ow
+"$OW" fmt messy.ow >formatted.ow
+grep -q '^  print x$' formatted.ow || fail "fmt does not indent nested lines"
+"$OW" check formatted.ow >/dev/null || fail "fmt output is not valid .ow"
+"$OW" fmt -w messy.ow >/dev/null
+cmp formatted.ow messy.ow || fail "fmt -w does not write the formatted text"
+
+# Compile a project, then check, verify, and inspect its certificate.
+mkdir project out
+printf 'print("from python")\n' >project/main.py
+printf 'notes\n' >project/notes.txt
+"$OW" compile project -o out/app.ow >/dev/null
+[ -f out/app.ow ] || fail "compile does not write the app"
+[ -f out/certificate.json ] || fail "compile does not write certificate.json"
+"$OW" verify out/app.ow >/dev/null || fail "verify rejects a fresh app"
+"$OW" info out/app.ow | grep -q 'status:    OK,' || fail "info does not report OK"
+[ "$("$OW" run out/app.ow | head -n 1)" = "Project: project" ] ||
+  fail "the wrapper does not print the project name"
+if "$OW" compile project -o out/app.ow >/dev/null 2>&1; then
+  fail "compile overwrites without --force"
+fi
+"$OW" compile project -o out/app.ow --force >/dev/null ||
+  fail "compile --force fails"
+
+# Several files in one command.
+"$OW" check hello.ow loop.ow >/dev/null || fail "check fails with two files"
+"$OW" verify out/app.ow >/dev/null || fail "verify fails after a second compile"
+"$OW" info out/app.ow >/dev/null || fail "info fails with one file"
+"$OW" info out/app.ow out/app.ow >/dev/null || fail "info fails with two files"
+
+# A changed app: verify fails, info says NOT OK, run warns and still runs.
+printf '\n' >>out/app.ow
+if "$OW" verify out/app.ow >/dev/null 2>&1; then
+  fail "verify accepts a changed app"
+fi
+"$OW" info out/app.ow | grep -q 'status:.*NOT OK' || fail "info misses a changed app"
+"$OW" run out/app.ow >/dev/null 2>warning.txt || fail "run stops on a changed app"
+grep -q 'warning' warning.txt || fail "run does not warn about a changed app"
+
+# A renamed app and a missing certificate.
+cp out/app.ow out/renamed.ow
+if "$OW" verify out/renamed.ow >/dev/null 2>&1; then
+  fail "verify accepts a renamed app"
+fi
+cp hello.ow alone.ow
+if "$OW" verify alone.ow >/dev/null 2>&1; then
+  fail "verify accepts a missing certificate"
+fi
+printf 'print "no certificate here"\n' >plain.ow
+if ! "$OW" run plain.ow >/dev/null 2>plain.txt; then
+  fail "run fails without a certificate"
+fi
+if [ -s plain.txt ]; then
+  fail "run warns without a certificate"
+fi
+
+# Errors from check.
+printf 'print unknownName\n' >broken.ow
+if "$OW" check broken.ow >/dev/null 2>&1; then
+  fail "check accepts an unknown name"
+fi
+if "$OW" check hello.ow broken.ow >/dev/null 2>&1; then
+  fail "check hides a failure with two files"
+fi
+if "$OW" check not-here.ow >/dev/null 2>&1; then
+  fail "check accepts a missing file"
+fi
+if "$OW" check hello.txt >/dev/null 2>&1; then
+  fail "check accepts a file without the .ow extension"
+fi
+
+# Every example parses. The examples that need no input also run.
+for example in "$ROOT"/examples/*.ow; do
+  "$OW" check "$example" >/dev/null || fail "check $(basename "$example")"
+done
+for name in hello loops for strings functions lists; do
+  "$OW" run "$ROOT/examples/$name.ow" >/dev/null || fail "run examples/$name.ow"
+done
+
+echo "All CLI checks passed."

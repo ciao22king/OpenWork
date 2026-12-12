@@ -5,6 +5,7 @@ use std::path::Path;
 use std::process::ExitCode;
 use std::time::Instant;
 
+mod certificate;
 mod translator;
 
 const STARTER: &str = "# My OpenWork app\n\
@@ -106,6 +107,8 @@ fn execute(args: &[String]) -> Result<(), String> {
         [command, flag, path] if command == "fmt" && (flag == "-w" || flag == "--write") => {
             format_file(path, true)
         }
+        [command, files @ ..] if command == "verify" && !files.is_empty() => verify_files(files),
+        [command, files @ ..] if command == "info" && !files.is_empty() => info_files(files),
         [command, directory] if command == "compile" => compile_directory(directory, None, false),
         [command, directory, flag]
             if command == "compile" && (flag == "--force" || flag == "-f") =>
@@ -125,11 +128,15 @@ fn execute(args: &[String]) -> Result<(), String> {
         {
             compile_directory(directory, Some(output), true)
         }
-        _ => Err("usage: ow <run|check|new> <file.ow> [-- <app arguments>]\n\
+        _ => Err(
+            "usage: ow <run|check|verify> <file.ow> [-- <app arguments>]\n\
              \u{20}      ow run - [-- <app arguments>]\n\
              \u{20}      ow check <file.ow>...\n\
+             \u{20}      ow verify <file.ow>...\n\
+             \u{20}      ow info <file.ow>...\n\
              \u{20}      ow compile <directory> [-o <output.ow>]"
-            .to_owned()),
+                .to_owned(),
+        ),
     }
 }
 
@@ -160,6 +167,7 @@ fn run_writing(source: &str, path: &Path, args: &[String]) -> Result<(), String>
 fn run_file(path: &str, args: &[String], timed: bool) -> Result<(), String> {
     let path = Path::new(path);
     let source = read_source(path)?;
+    warn_when_changed(path);
     if timed {
         let start = Instant::now();
         let result = run_writing(&source, path, args);
@@ -185,14 +193,19 @@ fn run_standard_input(args: &[String], timed: bool) -> Result<(), String> {
     }
 }
 
-fn check_files(paths: &[String]) -> Result<(), String> {
-    let mut errors = Vec::new();
-    for path in paths {
-        match check_one(path) {
-            Ok(()) => println!("OK {path}"),
-            Err(message) => errors.push(message),
+/// Print a warning on standard error when the app has a certificate that no
+/// longer matches. The app still runs: the certificate only gives advice.
+fn warn_when_changed(path: &Path) {
+    if certificate::path_for(path).exists() {
+        if let Err(message) = certificate::verify(path) {
+            eprintln!("ow: warning: {message}");
         }
     }
+}
+
+/// Turn the collected messages into the result of a command that handles many
+/// files.
+fn finish(mut errors: Vec<String>, total: usize) -> Result<(), String> {
     if errors.is_empty() {
         return Ok(());
     }
@@ -202,7 +215,18 @@ fn check_files(paths: &[String]) -> Result<(), String> {
     for message in &errors {
         eprintln!("ow: {message}");
     }
-    Err(format!("{} of {} files failed", errors.len(), paths.len()))
+    Err(format!("{} of {total} files failed", errors.len()))
+}
+
+fn check_files(paths: &[String]) -> Result<(), String> {
+    let mut errors = Vec::new();
+    for path in paths {
+        match check_one(path) {
+            Ok(()) => println!("OK {path}"),
+            Err(message) => errors.push(message),
+        }
+    }
+    finish(errors, paths.len())
 }
 
 fn check_one(path: &str) -> Result<(), String> {
@@ -353,14 +377,27 @@ fn compile_directory(directory: &str, output: Option<&str>, force: bool) -> Resu
     openwork_framework::check(&generated)
         .map_err(|error| format!("generated wrapper is not valid .ow: {error}"))?;
 
+    let project = project_name(directory)?.to_string_lossy().into_owned();
     let output_path = match output {
         Some(path) => Path::new(path).to_owned(),
-        None => {
-            let name = project_name(directory)?;
-            directory.with_file_name(format!("{}.ow", name.to_string_lossy()))
-        }
+        None => directory.with_file_name(format!("{project}.ow")),
     };
     validate_extension(&output_path)?;
+    let certificate_path = certificate::path_for(&output_path);
+    if !force {
+        if output_path.exists() {
+            return Err(format!(
+                "{} already exists (use --force to overwrite it)",
+                output_path.display()
+            ));
+        }
+        if certificate_path.exists() {
+            return Err(format!(
+                "{} already exists (use --force to overwrite it)",
+                certificate_path.display()
+            ));
+        }
+    }
     if force {
         let _ = fs::remove_file(&output_path);
     }
@@ -371,11 +408,70 @@ fn compile_directory(directory: &str, output: Option<&str>, force: bool) -> Resu
         .map_err(|error| format!("could not create {}: {error}", output_path.display()))?;
     file.write_all(generated.as_bytes())
         .map_err(|error| format!("could not write {}: {error}", output_path.display()))?;
+    drop(file);
+
+    let app = output_path
+        .file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let signed = certificate::Certificate::new(&app, &project, generated.as_bytes());
+    fs::write(&certificate_path, signed.to_json())
+        .map_err(|error| format!("could not write {}: {error}", certificate_path.display()))?;
+
     println!(
         "Created {} for {}",
         output_path.display(),
         directory.display()
     );
+    println!(
+        "Created {} (sha256 {})",
+        certificate_path.display(),
+        signed.sha256
+    );
+    Ok(())
+}
+
+fn verify_files(paths: &[String]) -> Result<(), String> {
+    let mut errors = Vec::new();
+    for path in paths {
+        let path = Path::new(path);
+        match validate_extension(path).and_then(|()| certificate::verify(path)) {
+            Ok(message) => println!("OK {message}"),
+            Err(message) => errors.push(message),
+        }
+    }
+    finish(errors, paths.len())
+}
+
+/// Print the certificate of each app, and whether the app still matches it.
+fn info_files(paths: &[String]) -> Result<(), String> {
+    let mut errors = Vec::new();
+    for (index, path) in paths.iter().enumerate() {
+        if index > 0 {
+            println!();
+        }
+        if let Err(message) = info_one(path) {
+            errors.push(message);
+        }
+    }
+    finish(errors, paths.len())
+}
+
+fn info_one(path: &str) -> Result<(), String> {
+    let path = Path::new(path);
+    validate_extension(path)?;
+    let certificate = certificate::Certificate::read(&certificate::path_for(path))?;
+    println!("app:       {}", certificate.app);
+    println!("project:   {}", certificate.project);
+    println!("size:      {} bytes", certificate.size);
+    println!("sha256:    {}", certificate.sha256);
+    println!("created:   {}", certificate.created);
+    println!("built by:  ow {}", certificate.built_by);
+    println!("signature: {}", certificate.signature);
+    match certificate::check(path) {
+        Ok(_) => println!("status:    OK, the app matches its certificate"),
+        Err(message) => println!("status:    NOT OK ({message})"),
+    }
     Ok(())
 }
 
@@ -387,8 +483,10 @@ USAGE:\n\
   ow run <file.ow> [-- <app arguments>]  Run an app\n\
   ow run - [-- <app arguments>]         Run an app from standard input\n\
   ow check <file.ow>...                 Validate one or more apps\n\
+  ow verify <file.ow>...                 Check apps against their certificate.json\n\
+  ow info <file.ow>...                   Show the certificate of one or more apps\n\
   ow new <file.ow> [--template <name>]   Create a starter app (hello, loop, function, input)\n\
-  ow compile <directory> [-o <file.ow>] [--force] Create the .ow wrapper for a project\n\
+  ow compile <directory> [-o <file.ow>] [--force] Create the .ow wrapper and its certificate\n\
   ow fmt <file.ow> [-w]                      Format an app (write in place with -w)\n\
   ow --version                          Show version\n\
   ow --help                             Show this help",
@@ -422,6 +520,49 @@ mod tests {
             project_name(Path::new(".")).unwrap(),
             current.file_name().unwrap()
         );
+    }
+
+    #[test]
+    fn verifies_a_compiled_certificate() {
+        let directory = std::env::temp_dir().join("openwork-certificate-test");
+        let _ = std::fs::remove_dir_all(&directory);
+        std::fs::create_dir_all(&directory).unwrap();
+        std::fs::write(directory.join("hello.py"), "print('hello')\n").unwrap();
+        let app = directory.join("demo.ow");
+        let certificate_path = directory.join("certificate.json");
+        let output = app.to_string_lossy().into_owned();
+
+        assert!(execute(&[
+            "compile".to_owned(),
+            directory.to_string_lossy().into_owned(),
+            "-o".to_owned(),
+            output.clone(),
+        ])
+        .is_ok());
+        assert!(certificate_path.exists());
+        assert!(execute(&["verify".to_owned(), output.clone()]).is_ok());
+        assert!(execute(&["info".to_owned(), output.clone()]).is_ok());
+
+        // A certificate with an unknown format is refused.
+        let original = std::fs::read_to_string(&certificate_path).unwrap();
+        std::fs::write(
+            &certificate_path,
+            original.replace("\"format_version\": 2", "\"format_version\": 99"),
+        )
+        .unwrap();
+        assert!(execute(&["verify".to_owned(), output.clone()]).is_err());
+        std::fs::write(&certificate_path, &original).unwrap();
+
+        // A changed app no longer matches. `info` still shows the fields.
+        std::fs::write(&app, "print \"changed\"\n").unwrap();
+        assert!(execute(&["verify".to_owned(), output.clone()]).is_err());
+        assert!(execute(&["info".to_owned(), output.clone()]).is_ok());
+
+        // A missing certificate is an error.
+        std::fs::remove_file(&certificate_path).unwrap();
+        assert!(execute(&["verify".to_owned(), output]).is_err());
+
+        let _ = std::fs::remove_dir_all(&directory);
     }
 
     #[test]

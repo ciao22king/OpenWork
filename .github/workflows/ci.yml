@@ -55,6 +55,16 @@ jobs:
             cargo test --workspace
             cargo build --workspace --release
           fi
+      - name: Test every command (end to end)
+        shell: bash
+        run: |
+          if [ -n "${{ matrix.target }}" ]; then
+            OW="target/${{ matrix.target }}/release/ow.exe"
+          else
+            OW="target/release/ow"
+            [ -f target/release/ow.exe ] && OW="target/release/ow.exe"
+          fi
+          bash scripts/test-cli.sh "$OW"
       - name: Vet and test the Go translator
         working-directory: go
         run: |
@@ -77,6 +87,26 @@ jobs:
           [ -f target/release/ow-translate.exe ] && TRANS="target/release/ow-translate.exe"
           [ -f "target/${{ matrix.target }}/release/ow-translate.exe" ] && TRANS="target/${{ matrix.target }}/release/ow-translate.exe"
           "$OW" compile ./sample -o "${RUNNER_TEMP}/sample.ow"
+      - name: Verify the .ow certificate
+        shell: bash
+        run: |
+          if [ -n "${{ matrix.target }}" ]; then
+            "target/${{ matrix.target }}/release/ow.exe" verify "${RUNNER_TEMP}/sample.ow"
+          else
+            OW="target/release/ow"
+            [ -f target/release/ow.exe ] && OW="target/release/ow.exe"
+            "$OW" verify "${RUNNER_TEMP}/sample.ow"
+          fi
+      - name: Show the .ow certificate
+        shell: bash
+        run: |
+          if [ -n "${{ matrix.target }}" ]; then
+            "target/${{ matrix.target }}/release/ow.exe" info "${RUNNER_TEMP}/sample.ow"
+          else
+            OW="target/release/ow"
+            [ -f target/release/ow.exe ] && OW="target/release/ow.exe"
+            "$OW" info "${RUNNER_TEMP}/sample.ow"
+          fi
       - name: Run the compiled .ow file
         shell: bash
         run: |

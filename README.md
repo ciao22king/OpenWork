@@ -26,15 +26,14 @@ available.
 ```sh
 cargo test
 cargo build --release
-cd go && go build -o ../target/release/ ./cmd/ow-translate
 ```
 
 The runner is `target/release/ow` (Windows: `target/release/ow.exe`). To
 cross-compile, install the desired Rust target and its platform linker, then
 build the runner package for that target with Cargo.
 
-`ow compile` needs the Go translator. The runner looks for `ow-translate` in
-`OW_TRANSLATOR`, then next to the `ow` binary, then on `PATH`.
+Go is needed only for the build. `runner/build.rs` builds the translator and
+links it into the `ow` binary, so `ow compile` works with no extra file.
 
 ## Use the runner
 
@@ -49,6 +48,8 @@ printf 'Ada\n' | ow run examples/input.ow
 ow compile ./my-project
 ow compile ./my-project -o my-app.ow
 ow compile ./my-project --force
+ow verify my-app.ow
+ow info my-app.ow
 ```
 
 `ow new` refuses to overwrite an existing file. Application arguments are
@@ -68,6 +69,34 @@ hidden directories, and `target`, `build`, `dist`, `vendor`, and
 `node_modules` are skipped. Run `ow compile` again after you add or rename
 source files. The runner validates the wrapper before it creates the output
 file.
+
+### Certificate
+
+`ow compile` also writes `certificate.json` next to the `.ow` file. Like the
+`Info.plist` of a macOS application, it describes the app: the file name, the
+project name, the size in bytes, the SHA-256 digest, the creation time in UTC,
+and the version of `ow` that built it. A signature covers those fields. The
+layout is at format version 2.
+
+`ow verify app.ow` reads the `.ow` file and its `certificate.json`, then
+reports `OK` when both still match. It accepts more than one file, like
+`ow check`. It fails with a clear message when a byte of the `.ow` file
+changed, when the certificate itself was edited, when the format is not
+supported, or when a certificate field is missing. A renamed `.ow` file no
+longer matches its certificate: run `ow compile` again.
+
+`ow info app.ow` prints the fields of the certificate, then says if the app
+still matches. Use it to read the digest and the build time of an app, even
+when the app changed.
+
+`ow run app.ow` prints a warning on standard error when a `certificate.json`
+sits next to the app and the app no longer matches it. It still runs the app;
+use `ow verify` when you want a failure.
+
+The key of the signature is in the runner, so it is not a secret. The check
+shows an accidental or casual change. It does not prove who built the file.
+Put the `.ow` file and its `certificate.json` in the same directory, because
+`ow verify` finds the certificate by the app file name.
 
 Try the included examples:
 

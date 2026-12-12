@@ -99,12 +99,15 @@ jobs:
         run: |
           mkdir -p dist
           ./bin/ow compile ./sample -o dist/sample.ow
+          ./bin/ow verify dist/sample.ow
+          ./bin/ow info dist/sample.ow
       - name: Upload compiled .ow
         uses: actions/upload-artifact@v4
         with:
           name: compiled-ow
           path: |
             dist/sample.ow
+            dist/certificate.json
             sample/
 
   package:
