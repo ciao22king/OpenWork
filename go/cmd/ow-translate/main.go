@@ -6,14 +6,17 @@ package main
 import "C"
 
 import (
+	_ "embed"
 	"fmt"
 	"os"
-	"runtime/debug"
 	"strings"
 	"unsafe"
 
 	"openwork.dev/openwork/translator"
 )
+
+//go:embed VERSION
+var versionBytes []byte
 
 // lastError stores the most recent translator error for FFI callers.
 var lastError string
@@ -57,10 +60,7 @@ func usage(w *os.File) {
 }
 
 func versionString() string {
-	if info, ok := debug.ReadBuildInfo(); ok && info.Main.Version != "" && info.Main.Version != "(devel)" {
-		return info.Main.Version
-	}
-	return "dev"
+	return strings.TrimSpace(string(versionBytes))
 }
 
 func main() {

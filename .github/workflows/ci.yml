@@ -77,6 +77,19 @@ jobs:
         if: matrix.os != 'windows-latest'
         working-directory: go
         run: go build -o ../target/release/ ./cmd/ow-translate
+      - name: Compare ow and ow-translate versions
+        if: matrix.os != 'windows-latest'
+        shell: bash
+        run: |
+          OW="target/release/ow"
+          [ -f target/release/ow.exe ] && OW="target/release/ow.exe"
+          TRANS="target/release/ow-translate"
+          [ -f target/release/ow-translate.exe ] && TRANS="target/release/ow-translate.exe"
+          OWV=$("$OW" --version | awk '{print $2}')
+          TRV=$("$TRANS" --version | awk '{print $2}')
+          echo "ow version: $OWV"
+          echo "ow-translate version: $TRV"
+          [ "$OWV" = "$TRV" ] || { echo "version mismatch"; exit 1; }
       - name: Compile the sample project into a .ow file
         shell: bash
         run: |

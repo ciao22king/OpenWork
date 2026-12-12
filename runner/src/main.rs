@@ -78,7 +78,7 @@ fn execute(args: &[String]) -> Result<(), String> {
             Ok(())
         }
         [command, ..] if command == "--version" || command == "-V" => {
-            out_line(format_args!("ow {}", env!("CARGO_PKG_VERSION")));
+            out_line(format_args!("ow {}", include_str!("../../go/cmd/ow-translate/VERSION").trim()));
             Ok(())
         }
         [command, flag, ..]
@@ -590,12 +590,19 @@ USAGE:\n\
   ow fmt <file.ow> [-w]                      Format an app (write in place with -w)\n\
   ow --version                          Show version\n\
   ow --help                             Show this help",
-        env!("CARGO_PKG_VERSION")
+        include_str!("../../go/cmd/ow-translate/VERSION").trim()
     ));
 }
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn version_matches_single_source() {
+        assert_eq!(
+            env!("CARGO_PKG_VERSION").trim(),
+            include_str!("../../go/cmd/ow-translate/VERSION").trim()
+        );
+    }
     use super::{execute, format_source, project_name, report, validate_extension};
     use std::path::Path;
 

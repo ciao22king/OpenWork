@@ -80,12 +80,17 @@ func TestHelpFlagPrintsUsageAndExitsZero(t *testing.T) {
 }
 
 func TestVersionFlagPrintsVersionAndExitsZero(t *testing.T) {
+	versionBytes, err := os.ReadFile("VERSION")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := "ow-translate " + strings.TrimSpace(string(versionBytes)) + "\n"
 	stdout, stderr, code := runBinary(t, "--version")
 	if code != 0 {
 		t.Fatalf("exit code = %d, want 0", code)
 	}
-	if !strings.HasPrefix(stdout, "ow-translate ") {
-		t.Fatalf("stdout = %q", stdout)
+	if stdout != want {
+		t.Fatalf("stdout = %q, want %q", stdout, want)
 	}
 	if stderr != "" {
 		t.Fatalf("stderr = %q, want empty", stderr)
