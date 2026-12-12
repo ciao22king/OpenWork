@@ -102,8 +102,8 @@ fn a_missing_file_fails_with_its_path() {
     let output = ow(&["run", "missing.ow"]);
 
     assert_eq!(output.status.code(), Some(1));
+    // The system text after this prefix differs between Unix and Windows.
     assert!(stderr(&output).contains("could not read missing.ow"));
-    assert!(stderr(&output).contains("No such file"));
 }
 
 #[test]
