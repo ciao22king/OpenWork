@@ -82,7 +82,7 @@ func TestMissingDirectoryFails(t *testing.T) {
 	if !strings.Contains(stderr, "ow-translate:") {
 		t.Fatalf("stderr = %q", stderr)
 	}
-	if !strings.Contains(stderr, "no such file") {
+	if !strings.Contains(stderr, "no such file") && !strings.Contains(stderr, "cannot find") {
 		t.Fatalf("stderr = %q, want a not-found message", stderr)
 	}
 	if stdout != "" {
