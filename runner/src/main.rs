@@ -30,13 +30,39 @@ let name = input(\"What is your name? \")\n\
 print \"Hello, \" + name\n";
 
 fn main() -> ExitCode {
-    match execute(&env::args().skip(1).collect::<Vec<_>>()) {
+    let args = match collect_args() {
+        Ok(args) => args,
+        Err(message) => {
+            eprintln!("ow: {message}");
+            return ExitCode::FAILURE;
+        }
+    };
+    match execute(&args) {
         Ok(()) => ExitCode::SUCCESS,
         Err(message) => {
             eprintln!("ow: {message}");
             ExitCode::FAILURE
         }
     }
+}
+
+/// Read the arguments as text. `std::env::args` panics on a byte that is not
+/// valid UTF-8, so a strange file name could stop the program at once.
+fn collect_args() -> Result<Vec<String>, String> {
+    let mut args = Vec::new();
+    for (index, argument) in env::args_os().skip(1).enumerate() {
+        match argument.into_string() {
+            Ok(text) => args.push(text),
+            Err(raw) => {
+                return Err(format!(
+                    "argument {} is not valid UTF-8: {} (use a path with valid UTF-8)",
+                    index + 1,
+                    raw.to_string_lossy()
+                ));
+            }
+        }
+    }
+    Ok(args)
 }
 
 fn execute(args: &[String]) -> Result<(), String> {
