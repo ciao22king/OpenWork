@@ -4,6 +4,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -16,7 +17,11 @@ func TestMain(m *testing.M) {
 		panic(err)
 	}
 	defer os.RemoveAll(dir)
-	binaryPath = filepath.Join(dir, "ow-translate")
+	name := "ow-translate"
+	if runtime.GOOS == "windows" {
+		name += ".exe"
+	}
+	binaryPath = filepath.Join(dir, name)
 	cmd := exec.Command("go", "build", "-o", binaryPath, ".")
 	cmd.Dir = "."
 	if out, err := cmd.CombinedOutput(); err != nil {
