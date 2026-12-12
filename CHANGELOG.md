@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+### Aggiunte
+
+- `read(path)`: legge il contenuto di un file come stringa; errore con percorso e ragione se il file non esiste o non è leggibile.
+- `for x in lista { ... }`: il `for` accetta anche una lista; `x` è il valore di ogni elemento, in ordine; su lista vuota il corpo non gira.
+- `split(testo, separatore)`: restituisce una lista di stringhe; senza separatore divide sulle spaziature; separatore vuoto è errore.
+- `join(lista, separatore)`: unisce una lista in una stringa; gli elementi non stringa usano `str()`.
+
 ### Bug corretti
 
 - Crash per ricorsione: le chiamate di funzione nidificate si fermano con errore dopo 384 chiamate, per non traboccare lo stack nativo.

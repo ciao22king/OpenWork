@@ -1,0 +1,14 @@
+# Split a line into words and join them back with a separator.
+let line = "the quick brown fox"
+let words = split(line, " ")
+print "words: " + str(len(words))
+
+let joined = join(words, "-")
+print joined
+
+# Iterate over a list directly.
+let total = 0
+for n in [1, 2, 3, 4, 5] {
+  set total = total + n
+}
+print "sum: " + str(total)

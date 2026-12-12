@@ -164,7 +164,7 @@ if count == limit and not false {
 The runtime supports strings, numbers, booleans, variables, `print`,
 arithmetic (`+`, `-`, `*`, `/`, `%`), comparisons, equality, boolean operators
 (`and`, `or`, `not` or `!`), `if`/`else` (including `else if` chains), `while`, `for name in
-start..end { ... }`, and `fn name(params) { ... }` with `return`.
+start..end { ... }` or `for name in list { ... }`, and `fn name(params) { ... }` with `return`.
 Lists use `[a, b]` and indexing `list[index]` (strings support indexing too).
 Inside a loop, `break` leaves it and `continue` starts the next round.
 Strings support `\"`, `\\`, `\n`, `\r`, and `\t`. Statements are separated
@@ -185,6 +185,8 @@ Built-in functions:
 | `contains(text, part)` | `true` when `text` contains `part` |
 | `starts(text, prefix)`, `ends(text, suffix)` | `true` when the text starts or ends with the value |
 | `replace(text, from, to)` | the text with every `from` changed to `to` |
+| `split(text, separator)` | list of parts; with no separator, splits on whitespace |
+| `join(list, separator)` | text made by joining the elements with `separator` |
 | `index(text, part)` | position of `part` in `text` (0-based), or `-1` |
 | `append(list, value)` | a new list with `value` added at the end |
 | `repeat(text, count)` | `text` repeated `count` times; stops with an error above 10 MB |
@@ -202,6 +204,7 @@ Built-in functions:
 | `cwd()` | the current working directory |
 | `env(name)` | the value of an environment variable, or empty text |
 | `open(path)` | open a file or folder with the system default handler; `true` on success |
+| `read(path)` | contents of a file as text; error when the file cannot be read |
 
 `abs`, `min`, and `max` run in the C logic core. When a program fails, `ow`
 prints the error and the source line it comes from.
