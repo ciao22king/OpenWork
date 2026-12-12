@@ -129,6 +129,7 @@ struct Engine<'a, 'input, W> {
 /// A function body, shared between calls instead of cloned for each one.
 struct Function {
     params: Vec<String>,
+    defaults: Vec<Option<Expression>>,
     body: Rc<Vec<Statement>>,
 }
 
@@ -697,16 +698,66 @@ impl<W: Write> Engine<'_, '_, W> {
             .get(name)
             .cloned()
             .ok_or_else(|| Error::new(line, format!("unknown function `{name}`")))?;
+        let required = function
+            .defaults
+            .iter()
+            .filter(|d| d.is_none())
+            .count();
+        let has_defaults = required < function.params.len();
+        if !has_defaults {
+            // no default parameters: keep the original strict arity message
+            if arguments.len() != function.params.len() {
+                return Err(Error::new(
+                    line,
+                    format!(
+                        "function `{name}` expects {} argument{}",
+                        function.params.len(),
+                        if function.params.len() == 1 { "" } else { "s" }
+                    ),
+                ));
+            }
+        } else {
+            if arguments.len() > function.params.len() {
+                return Err(Error::new(
+                    line,
+                    format!(
+                        "function `{name}` expects at most {} argument{}",
+                        function.params.len(),
+                        if function.params.len() == 1 { "" } else { "s" }
+                    ),
+                ));
+            }
+            if arguments.len() < required {
+                let missing_index = arguments.len();
+                let param_name = function.params.get(missing_index).cloned().unwrap_or_default();
+                return Err(Error::new(
+                    line,
+                    format!("function `{name}` is missing argument `{param_name}`"),
+                ));
+            }
+        }
         let mut arg_values = Vec::with_capacity(arguments.len());
         for argument in arguments {
             arg_values.push(self.evaluate(argument)?);
         }
         let mut scope = self.scope_pool.pop().unwrap_or_default();
         scope.clear();
-        for (param, value) in function.params.iter().zip(arg_values) {
-            scope.insert(param.clone(), value);
+        // bind provided args first
+        for (i, param) in function.params.iter().enumerate() {
+            if i < arg_values.len() {
+                scope.insert(param.clone(), arg_values[i].clone());
+            }
         }
         self.scopes.push(scope);
+        // evaluate defaults for missing params (earlier params are now in scope)
+        for i in arg_values.len()..function.params.len() {
+            if let Some(Some(default_expr)) = function.defaults.get(i) {
+                let value = self.evaluate(default_expr)?;
+                if let Some(scope) = self.scopes.last_mut() {
+                    scope.insert(function.params[i].clone(), value);
+                }
+            }
+        }
         self.call_depth += 1;
         let flow = self.execute_statements(&function.body);
         self.call_depth -= 1;
@@ -949,12 +1000,13 @@ fn collect_functions(statements: &[Statement], functions: &mut HashMap<String, R
     for statement in statements {
         match statement {
             Statement::Function {
-                name, params, body, ..
+                name, params, defaults, body, ..
             } => {
                 functions.insert(
                     name.clone(),
                     Rc::new(Function {
                         params: params.clone(),
+                        defaults: defaults.clone(),
                         body: Rc::new(body.clone()),
                     }),
                 );

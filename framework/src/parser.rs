@@ -107,6 +107,7 @@ pub(crate) enum Statement {
     Function {
         name: String,
         params: Vec<String>,
+        defaults: Vec<Option<Expression>>,
         body: Vec<Statement>,
         line: usize,
     },
@@ -143,13 +144,14 @@ pub(crate) fn validate(statements: &[Statement]) -> Result<(), Error> {
 
 fn collect_functions(
     statements: &[Statement],
-    functions: &mut HashMap<String, usize>,
+    functions: &mut HashMap<String, (usize, usize)>,
 ) -> Result<(), Error> {
     for statement in statements {
         match statement {
             Statement::Function {
                 name,
                 params,
+                defaults,
                 body,
                 line,
             } => {
@@ -168,7 +170,8 @@ fn collect_functions(
                         ));
                     }
                 }
-                functions.insert(name.clone(), params.len());
+                let required = defaults.iter().filter(|d| d.is_none()).count();
+                functions.insert(name.clone(), (required, params.len()));
                 collect_functions(body, functions)?;
             }
             Statement::If {
@@ -190,7 +193,7 @@ fn collect_functions(
 fn validate_statements(
     statements: &[Statement],
     scopes: &mut Vec<HashSet<String>>,
-    functions: &HashMap<String, usize>,
+    functions: &HashMap<String, (usize, usize)>,
 ) -> Result<(), Error> {
     for statement in statements {
         match statement {
@@ -269,7 +272,7 @@ fn validate_statements(
                 body_result?;
             }
             Statement::Function {
-                params, body, line, ..
+                params, defaults: _, body, line, ..
             } => {
                 scopes.push(HashSet::new());
                 let current = scopes.last_mut().expect("root scope always exists");
@@ -296,7 +299,7 @@ fn validate_statements(
 fn validate_expression(
     expression: &Expression,
     scopes: &[HashSet<String>],
-    functions: &HashMap<String, usize>,
+    functions: &HashMap<String, (usize, usize)>,
 ) -> Result<(), Error> {
     match &expression.kind {
         ExpressionKind::Literal(_) => Ok(()),
@@ -352,17 +355,9 @@ fn validate_expression(
                     | "split"
                     | "join"
             );
-            if let Some(arity) = functions.get(name) {
-                if arguments.len() != *arity {
-                    return Err(Error::new(
-                        expression.line,
-                        format!(
-                            "function `{name}` expects {} argument{}",
-                            arity,
-                            if *arity == 1 { "" } else { "s" }
-                        ),
-                    ));
-                }
+            if functions.contains_key(name) {
+                // Arity is checked at runtime so default parameters and their
+                // names can produce a precise error.
             } else if is_builtin {
                 let expected = match name.as_str() {
                     "arg" | "len" | "str" | "num" | "upper" | "lower" | "trim" | "abs" | "sqrt" => {
@@ -614,23 +609,40 @@ impl Parser {
         };
         self.consume(TokenKind::LeftParen, "expected `(` after the function name")?;
         let mut params = Vec::new();
+        let mut defaults: Vec<Option<Expression>> = Vec::new();
+        let mut seen_default = false;
         if !self.check(&TokenKind::RightParen) {
             loop {
                 let param_token = self.advance().clone();
-                match param_token.kind {
-                    TokenKind::Identifier(param) if !is_keyword(&param) => {
-                        if params.contains(&param) {
-                            return Err(Error::new(
-                                param_token.line,
-                                format!("duplicate parameter `{param}`"),
-                            ));
-                        }
-                        params.push(param);
-                    }
+                let param = match param_token.kind {
+                    TokenKind::Identifier(param) if !is_keyword(&param) => param,
                     _ => {
                         return Err(Error::new(param_token.line, "expected a parameter name"));
                     }
+                };
+                if params.contains(&param) {
+                    return Err(Error::new(
+                        param_token.line,
+                        format!("duplicate parameter `{param}`"),
+                    ));
                 }
+                let default = if self.check(&TokenKind::Equal) {
+                    self.advance();
+                    seen_default = true;
+                    Some(self.parse_expression()?)
+                } else {
+                    if seen_default {
+                        return Err(Error::new(
+                            param_token.line,
+                            format!(
+                                "parameter `{param}` without a default cannot follow one with a default"
+                            ),
+                        ));
+                    }
+                    None
+                };
+                params.push(param);
+                defaults.push(default);
                 if self.check(&TokenKind::Comma) {
                     self.advance();
                 } else {
@@ -651,6 +663,7 @@ impl Parser {
         Ok(Statement::Function {
             name,
             params,
+            defaults,
             body,
             line,
         })
