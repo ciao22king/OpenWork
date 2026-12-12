@@ -1061,7 +1061,9 @@ if n == 1 {
     #[test]
     fn try_catches_error_from_called_function() {
         assert_eq!(
-            run_output("fn f() { return 1 / 0 }\ntry { print f() } catch e { print \"caught: \" + e }\n"),
+            run_output(
+                "fn f() { return 1 / 0 }\ntry { print f() } catch e { print \"caught: \" + e }\n"
+            ),
             "caught: division by zero\n"
         );
     }

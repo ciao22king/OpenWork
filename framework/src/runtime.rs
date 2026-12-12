@@ -267,13 +267,9 @@ impl<W: Write> Engine<'_, '_, W> {
                                 scope.clear();
                                 self.scope_pool.push(scope);
                             }
-                            match catch_flow {
-                                Ok(flow) => {
-                                    if flow != Flow::None {
-                                        return Ok(flow);
-                                    }
-                                }
-                                Err(e) => return Err(e),
+                            let flow = catch_flow?;
+                            if flow != Flow::None {
+                                return Ok(flow);
                             }
                         }
                     }

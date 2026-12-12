@@ -190,7 +190,11 @@ fn collect_functions(
             }
             Statement::While { body, .. } => collect_functions(body, functions)?,
             Statement::For { body, .. } => collect_functions(body, functions)?,
-            Statement::Try { try_block, catch_block, .. } => {
+            Statement::Try {
+                try_block,
+                catch_block,
+                ..
+            } => {
                 collect_functions(try_block, functions)?;
                 collect_functions(catch_block, functions)?;
             }
@@ -296,7 +300,10 @@ fn validate_statements(
                 let current = scopes.last_mut().expect("root scope always exists");
                 if !current.insert(catch_name.clone()) {
                     scopes.pop();
-                    return Err(Error::new(*line, format!("variable `{catch_name}` is already defined in this block")));
+                    return Err(Error::new(
+                        *line,
+                        format!("variable `{catch_name}` is already defined in this block"),
+                    ));
                 }
                 let catch_result = validate_statements(catch_block, scopes, functions);
                 scopes.pop();
@@ -724,7 +731,10 @@ impl Parser {
         let catch_name = match name_token.kind {
             TokenKind::Identifier(name) if !is_keyword(&name) => name,
             _ => {
-                return Err(Error::new(name_token.line, "expected a variable name after `catch`"))
+                return Err(Error::new(
+                    name_token.line,
+                    "expected a variable name after `catch`",
+                ))
             }
         };
         let catch_block = self.parse_block()?;
