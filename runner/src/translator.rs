@@ -48,4 +48,16 @@ mod tests {
         let error = create_wrapper(Path::new("foo\0bar")).unwrap_err();
         assert!(error.contains("NUL"));
     }
+
+    #[test]
+    fn translates_a_small_project() {
+        let directory = std::env::temp_dir().join("openwork-ffi-translate-test");
+        let _ = std::fs::remove_dir_all(&directory);
+        std::fs::create_dir_all(&directory).unwrap();
+        std::fs::write(directory.join("a.py"), "print('hi')\n").unwrap();
+        let wrapper = create_wrapper(&directory).unwrap();
+        assert!(wrapper.contains("let project = "));
+        assert!(wrapper.contains("print \"  a.py\""));
+        let _ = std::fs::remove_dir_all(&directory);
+    }
 }
