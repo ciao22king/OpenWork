@@ -474,6 +474,25 @@ if n == 1 {
     }
 
     #[test]
+    fn rejects_out_of_range_text_helpers_without_panicking() {
+        let mut output = Vec::new();
+
+        let error = run(
+            "print sub(\"hi\", 10000000000000000000, 10000000000000000000)",
+            &mut output,
+        )
+        .unwrap_err();
+        assert!(error.message.contains("outside the text"));
+
+        let error = run("print repeat(\"x\", 1000000000000000000)", &mut output).unwrap_err();
+        assert!(error.message.contains("too large"));
+
+        let error = run("print [1, 2][-1]", &mut output).unwrap_err();
+        assert!(error.message.contains("non-negative integer"));
+        assert!(!error.message.contains("`arg`"));
+    }
+
+    #[test]
     fn rejects_excessive_expression_nesting_without_panicking() {
         let unary = format!("print {}true", "!".repeat(129));
         let error = check(&unary).unwrap_err();

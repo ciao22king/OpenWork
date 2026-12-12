@@ -11,6 +11,9 @@ use crate::{Error, Program};
 
 pub const DEFAULT_EXECUTION_LIMIT: usize = 1_000_000;
 
+/// Largest text `repeat` may build, so a bad count cannot exhaust memory.
+const MAX_REPEAT_LENGTH: usize = 10_000_000;
+
 #[derive(Debug, Clone, PartialEq)]
 pub enum Value {
     String(String),
@@ -454,7 +457,11 @@ impl<W: Write> Engine<'_, '_, W> {
                         format!("`{name}` count must be a non-negative integer"),
                     ));
                 }
-                Ok(Value::String(text.repeat(count as usize)))
+                let count = count as usize;
+                if text.len().saturating_mul(count) > MAX_REPEAT_LENGTH {
+                    return Err(Error::new(line, format!("`{name}` result is too large")));
+                }
+                Ok(Value::String(text.repeat(count)))
             }
             "sub" => {
                 let text = self.text_argument(&arguments[0], line, name)?;
@@ -469,13 +476,14 @@ impl<W: Write> Engine<'_, '_, W> {
                 let start = start as usize;
                 let length = length as usize;
                 let chars: Vec<char> = text.chars().collect();
-                if start + length > chars.len() {
+                let end = start.checked_add(length).filter(|end| *end <= chars.len());
+                let Some(end) = end else {
                     return Err(Error::new(
                         line,
                         format!("`{name}` range is outside the text"),
                     ));
-                }
-                Ok(Value::String(chars[start..start + length].iter().collect()))
+                };
+                Ok(Value::String(chars[start..end].iter().collect()))
             }
             "min" => {
                 let left = self.number_argument(&arguments[0], line, name)?;
@@ -648,10 +656,7 @@ impl Value {
     fn as_index(&self, line: usize) -> Result<usize, Error> {
         let number = self.as_number(line)?;
         if number < 0.0 || number.fract() != 0.0 || number > usize::MAX as f64 {
-            return Err(type_error(
-                line,
-                "`arg` index must be a non-negative integer",
-            ));
+            return Err(type_error(line, "index must be a non-negative integer"));
         }
         Ok(number as usize)
     }

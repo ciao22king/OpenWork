@@ -356,7 +356,7 @@ fn validate_expression(
                     | "append" | "gcd" | "lcm" => arguments.len() == 2,
                     "replace" | "sub" | "clamp" => arguments.len() == 3,
                     "input" => arguments.len() <= 1,
-                    "os" | "home" | "sep" | "cwd" => arguments.len() == 0,
+                    "os" | "home" | "sep" | "cwd" => arguments.is_empty(),
                     "env" | "open" => arguments.len() == 1,
                     _ => arguments.len() == 1,
                 };
