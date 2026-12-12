@@ -47,6 +47,9 @@ jobs:
         run: cargo fmt --all -- --check
       - name: Test and build Rust (links the C logic core and the Go translator)
         shell: bash
+        env:
+          # On Linux a Rust warning fails the build.
+          RUSTFLAGS: ${{ matrix.os == 'ubuntu-latest' && '-D warnings' || '' }}
         run: |
           if [ -n "${{ matrix.target }}" ]; then
             cargo test --workspace --target ${{ matrix.target }}
@@ -117,6 +120,29 @@ jobs:
             [ -f target/release/ow.exe ] && OW="target/release/ow.exe"
             "$OW" run "${RUNNER_TEMP}/sample.ow"
           fi
+
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        shell: bash
+        run: |
+          git clone --depth 1 "https://github.com/${GITHUB_REPOSITORY}.git" .
+          git fetch --depth 1 origin "${GITHUB_REF}"
+          git checkout --force FETCH_HEAD
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy, rustfmt
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.21"
+      - name: Check Rust formatting
+        run: cargo fmt --all -- --check
+      - name: Run clippy with warnings as errors
+        run: cargo clippy --workspace --all-targets -- -D warnings
+      - name: Build the Go translator
+        working-directory: go
+        run: go build ./cmd/ow-translate
 
   setup:
     strategy:
