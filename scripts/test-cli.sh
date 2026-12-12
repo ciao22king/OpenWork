@@ -186,15 +186,27 @@ printf 'print("hi")\n' >"space dir/project y/main.py"
 "$OW" verify "space dir/out app.ow" >/dev/null || fail "verify with spaces fails"
 
 # Paths outside the folder, links, and hostile input.
+WINDOWS=0
+case $(uname -s) in
+  MINGW* | MSYS* | CYGWIN*) WINDOWS=1 ;;
+esac
+HERE=$(pwd)
+if [ "$WINDOWS" = 1 ]; then
+  HERE=$(pwd -W 2>/dev/null || pwd)
+fi
 mkdir -p away/deep
 printf 'print "away"\n' >away/deep/app.ow
 same "away" "$("$OW" run away/deep/../deep/app.ow)" "path with .."
-same "away" "$("$OW" run "$(pwd)/away/deep/app.ow")" "absolute path"
-ln -s away/deep/app.ow linked-app.ow
-same "away" "$("$OW" run linked-app.ow)" "symbolic link"
-ln -s missing.ow broken-app.ow
-if "$OW" check broken-app.ow >/dev/null 2>&1; then
-  fail "check accepts a broken link"
+same "away" "$("$OW" run "$HERE/away/deep/app.ow")" "absolute path"
+# A Windows account often cannot create a symbolic link. Test the link only
+# where the system makes one.
+ln -s away/deep/app.ow linked-app.ow 2>/dev/null || true
+if [ -L linked-app.ow ]; then
+  same "away" "$("$OW" run linked-app.ow)" "symbolic link"
+  ln -s missing.ow broken-app.ow 2>/dev/null || true
+  if "$OW" check broken-app.ow >/dev/null 2>&1; then
+    fail "check accepts a broken link"
+  fi
 fi
 "$OW" check away/deep/app.ow >/dev/null || fail "check outside the folder"
 "$OW" fmt away/deep/app.ow >/dev/null || fail "fmt outside the folder"
@@ -209,19 +221,24 @@ printf 'print("t")\n' >target/a.py
 mkdir linkedproject linked-out
 printf 'print("inside")\n' >linkedproject/inside.py
 printf 'print("outside")\n' >away/outside.py
-ln -s ../away/outside.py linkedproject/outside.py
+ln -s ../away/outside.py linkedproject/outside.py 2>/dev/null || true
 "$OW" compile linkedproject -o linked-out/linkedproject.ow >/dev/null ||
   fail "compile with a linked source fails"
-if "$OW" run linked-out/linkedproject.ow | grep -q 'outside.py'; then
-  fail "compile follows a linked source"
+if [ -L linkedproject/outside.py ]; then
+  if "$OW" run linked-out/linkedproject.ow | grep -q 'outside.py'; then
+    fail "compile follows a linked source"
+  fi
 fi
 
-# A strange file name and binary input.
-odd=$(printf 'odd\nname "q" %s.ow' 'é')
-"$OW" new "$odd" >/dev/null || fail "new with a strange name fails"
-"$OW" check "$odd" >/dev/null || fail "check with a strange name fails"
-"$OW" run "$odd" >/dev/null || fail "run with a strange name fails"
-"$OW" fmt -w "$odd" >/dev/null || fail "fmt with a strange name fails"
+# A strange file name and binary input. Windows file names cannot hold a
+# newline or a double quote, so this check runs on the other systems.
+if [ "$WINDOWS" = 0 ]; then
+  odd=$(printf 'odd\nname "q" %s.ow' 'é')
+  "$OW" new "$odd" >/dev/null || fail "new with a strange name fails"
+  "$OW" check "$odd" >/dev/null || fail "check with a strange name fails"
+  "$OW" run "$odd" >/dev/null || fail "run with a strange name fails"
+  "$OW" fmt -w "$odd" >/dev/null || fail "fmt with a strange name fails"
+fi
 printf '\377\376\000\001' >binary.ow
 if "$OW" check binary.ow >/dev/null 2>&1; then
   fail "check accepts binary input"
