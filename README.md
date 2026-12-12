@@ -155,7 +155,7 @@ Built-in functions:
 | `replace(text, from, to)` | the text with every `from` changed to `to` |
 | `index(text, part)` | position of `part` in `text` (0-based), or `-1` |
 | `append(list, value)` | a new list with `value` added at the end |
-| `repeat(text, count)` | `text` repeated `count` times |
+| `repeat(text, count)` | `text` repeated `count` times; stops with an error above 10 MB |
 | `sub(text, start, length)` | `length` characters of `text` from `start` |
 | `abs(number)` | absolute value |
 | `sqrt(number)` | square root |
