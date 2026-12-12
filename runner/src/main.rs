@@ -490,33 +490,39 @@ fn verify_files(paths: &[String]) -> Result<(), String> {
 /// Print the certificate of each app, and whether the app still matches it.
 fn info_files(paths: &[String]) -> Result<(), String> {
     let mut errors = Vec::new();
-    for (index, path) in paths.iter().enumerate() {
-        if index > 0 {
-            out_line("");
-        }
-        if let Err(message) = info_one(path) {
-            errors.push(message);
+    let mut printed = false;
+    for path in paths {
+        match info_one(path) {
+            Ok(text) => {
+                if printed {
+                    out_line("");
+                }
+                out_text(&text);
+                printed = true;
+            }
+            Err(message) => errors.push(message),
         }
     }
     finish(errors, paths.len())
 }
 
-fn info_one(path: &str) -> Result<(), String> {
+fn info_one(path: &str) -> Result<String, String> {
     let path = Path::new(path);
     validate_extension(path)?;
     let certificate = certificate::Certificate::read(&certificate::path_for(path))?;
-    out_line(format_args!("app:       {}", certificate.app));
-    out_line(format_args!("project:   {}", certificate.project));
-    out_line(format_args!("size:      {} bytes", certificate.size));
-    out_line(format_args!("sha256:    {}", certificate.sha256));
-    out_line(format_args!("created:   {}", certificate.created));
-    out_line(format_args!("built by:  ow {}", certificate.built_by));
-    out_line(format_args!("signature: {}", certificate.signature));
+    let mut text = String::new();
+    text.push_str(&format!("app:       {}\n", certificate.app));
+    text.push_str(&format!("project:   {}\n", certificate.project));
+    text.push_str(&format!("size:      {} bytes\n", certificate.size));
+    text.push_str(&format!("sha256:    {}\n", certificate.sha256));
+    text.push_str(&format!("created:   {}\n", certificate.created));
+    text.push_str(&format!("built by:  ow {}\n", certificate.built_by));
+    text.push_str(&format!("signature: {}\n", certificate.signature));
     match certificate::check(path) {
-        Ok(_) => out_line("status:    OK, the app matches its certificate"),
-        Err(message) => out_line(format_args!("status:    NOT OK ({message})")),
+        Ok(_) => text.push_str("status:    OK, the app matches its certificate\n"),
+        Err(message) => text.push_str(&format!("status:    NOT OK ({message})\n")),
     }
-    Ok(())
+    Ok(text)
 }
 
 fn print_help() {

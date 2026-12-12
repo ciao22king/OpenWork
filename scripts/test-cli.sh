@@ -167,6 +167,14 @@ if [ -f certfail/app.ow ]; then
   fail "compile leaves an app without its certificate"
 fi
 
+# info prints nothing when every file fails.
+if "$OW" info nothere.ow othernothere.ow >info.txt 2>/dev/null; then
+  fail "info accepts missing files"
+fi
+if [ -s info.txt ]; then
+  fail "info prints output for failed files"
+fi
+
 # Errors from check.
 printf 'print unknownName\n' >broken.ow
 if "$OW" check broken.ow >/dev/null 2>&1; then
