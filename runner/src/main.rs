@@ -45,11 +45,13 @@ fn execute(args: &[String]) -> Result<(), String> {
             print_help();
             Ok(())
         }
-        [command] if command == "--help" || command == "-h" => {
+        // `ow --help sunset` and `ow --version now` still show help and
+        // version: a flag after them must not turn the command into an error.
+        [command, ..] if command == "--help" || command == "-h" => {
             print_help();
             Ok(())
         }
-        [command] if command == "--version" || command == "-V" => {
+        [command, ..] if command == "--version" || command == "-V" => {
             out_line(format_args!("ow {}", env!("CARGO_PKG_VERSION")));
             Ok(())
         }
@@ -67,6 +69,11 @@ fn execute(args: &[String]) -> Result<(), String> {
         }
         [command, path, separator, flag, program_args @ ..]
             if command == "run" && path == "-" && separator == "--" && flag == "--time" =>
+        {
+            run_standard_input(program_args, true)
+        }
+        [command, path, flag, separator, program_args @ ..]
+            if command == "run" && path == "-" && flag == "--time" && separator == "--" =>
         {
             run_standard_input(program_args, true)
         }
@@ -141,6 +148,9 @@ fn execute(args: &[String]) -> Result<(), String> {
 }
 
 fn validate_extension(path: &Path) -> Result<(), String> {
+    if path.as_os_str().is_empty() {
+        return Err("no file path given".to_owned());
+    }
     if path.extension().and_then(|extension| extension.to_str()) != Some("ow") {
         return Err(format!(
             "expected a file with the `.ow` extension: {}",
@@ -519,6 +529,19 @@ mod tests {
     fn help_and_version_are_available() {
         assert!(execute(&["--help".to_owned()]).is_ok());
         assert!(execute(&["--version".to_owned()]).is_ok());
+    }
+
+    #[test]
+    fn accepts_help_and_version_with_extra_arguments() {
+        assert!(execute(&["--help".to_owned(), "run".to_owned()]).is_ok());
+        assert!(execute(&["--version".to_owned(), "extra".to_owned()]).is_ok());
+    }
+
+    #[test]
+    fn rejects_an_empty_path() {
+        let error = validate_extension(Path::new("")).unwrap_err();
+
+        assert!(error.contains("no file path"));
     }
 
     #[test]

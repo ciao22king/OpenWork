@@ -42,6 +42,9 @@ case $("$OW" --version) in
   *) fail "--version does not print the version" ;;
 esac
 "$OW" --help | grep -q 'USAGE:' || fail "--help does not print the usage"
+"$OW" --help run | grep -q 'USAGE:' ||
+  fail "--help with arguments does not print the usage"
+"$OW" --version extra | grep -q 'ow ' || fail "--version with arguments fails"
 if "$OW" install app.ow >/dev/null 2>&1; then
   fail "an unknown command succeeds"
 fi
@@ -72,6 +75,8 @@ same "first second" \
   "run - with arguments"
 printf 'print arg(0) + " " + arg(1)\n' >args.ow
 same "first second" "$("$OW" run args.ow -- first second)" "run -- with arguments"
+same "first" "$(printf 'print arg(0)\n' | "$OW" run - --time -- first 2>/dev/null)" \
+  "run - --time -- with arguments"
 "$OW" run --time hello.ow 2>/dev/null | grep -q 'Hello from OpenWork!' ||
   fail "run --time does not run the app"
 
