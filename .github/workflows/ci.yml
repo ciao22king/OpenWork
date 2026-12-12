@@ -18,7 +18,14 @@ jobs:
             target: "x86_64-pc-windows-gnu"
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v4
+      # This repository uses SHA-256 objects. Fetch by ref name, not by
+      # commit SHA, so checkout works on every runner.
+      - name: Checkout
+        shell: bash
+        run: |
+          git clone --depth 1 "https://github.com/${GITHUB_REPOSITORY}.git" .
+          git fetch --depth 1 origin "${GITHUB_REF}"
+          git checkout --force FETCH_HEAD
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt
