@@ -410,7 +410,8 @@ fn brace_delta(text: &str) -> i32 {
 
 fn compile_directory(directory: &str, output: Option<&str>, force: bool) -> Result<(), String> {
     let directory = Path::new(directory);
-    let generated = translator::create_wrapper(directory)?;
+    let generated = translator::create_wrapper(directory)
+        .map_err(|error| format!("could not compile {}: {error}", directory.display()))?;
     openwork_framework::check(&generated)
         .map_err(|error| format!("generated wrapper is not valid .ow: {error}"))?;
 
@@ -452,8 +453,14 @@ fn compile_directory(directory: &str, output: Option<&str>, force: bool) -> Resu
         .map(|name| name.to_string_lossy().into_owned())
         .unwrap_or_default();
     let signed = certificate::Certificate::new(&app, &project, generated.as_bytes());
-    fs::write(&certificate_path, signed.to_json())
-        .map_err(|error| format!("could not write {}: {error}", certificate_path.display()))?;
+    if let Err(error) = fs::write(&certificate_path, signed.to_json()) {
+        // Do not leave a `.ow` file that no certificate describes.
+        let _ = fs::remove_file(&output_path);
+        return Err(format!(
+            "could not write {}: {error}",
+            certificate_path.display()
+        ));
+    }
 
     out_line(format_args!(
         "Created {} for {}",
@@ -562,6 +569,46 @@ mod tests {
             "if true {\r\n  print 1\r\n}\r\n"
         );
         assert_eq!(format_source("print 1"), "print 1");
+    }
+
+    #[test]
+    fn removes_the_app_when_the_certificate_cannot_be_written() {
+        let directory = std::env::temp_dir().join("openwork-cert-write-failure-test");
+        let _ = std::fs::remove_dir_all(&directory);
+        std::fs::create_dir_all(&directory).unwrap();
+        std::fs::write(directory.join("hello.py"), "print('hi')\n").unwrap();
+        std::fs::create_dir(directory.join("certificate.json")).unwrap();
+        let app = directory.join("demo.ow");
+
+        let result = execute(&[
+            "compile".to_owned(),
+            directory.to_string_lossy().into_owned(),
+            "--force".to_owned(),
+            "-o".to_owned(),
+            app.to_string_lossy().into_owned(),
+        ]);
+
+        assert!(result.is_err());
+        assert!(!app.exists());
+        let _ = std::fs::remove_dir_all(&directory);
+    }
+
+    #[test]
+    fn reports_a_missing_project_with_its_path() {
+        let directory = std::env::temp_dir().join("openwork-missing-project-test");
+        let app = std::env::temp_dir().join("openwork-missing-project-test.ow");
+        let _ = std::fs::remove_dir_all(&directory);
+        let _ = std::fs::remove_file(&app);
+
+        let error = execute(&[
+            "compile".to_owned(),
+            directory.to_string_lossy().into_owned(),
+            "-o".to_owned(),
+            app.to_string_lossy().into_owned(),
+        ])
+        .unwrap_err();
+
+        assert!(error.contains("could not compile"));
     }
 
     #[test]

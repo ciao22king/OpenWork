@@ -152,6 +152,21 @@ if [ -s plain.txt ]; then
   fail "run warns without a certificate"
 fi
 
+# A failed compile names the project and leaves no half-built app.
+if "$OW" compile does-not-exist >/dev/null 2>missing.txt; then
+  fail "compile accepts a missing directory"
+fi
+grep -q 'could not compile' missing.txt || fail "compile does not name the project"
+mkdir certfail
+mkdir certfail/certificate.json
+printf 'print("x")\n' >certfail/main.py
+if "$OW" compile certfail -o certfail/app.ow --force >/dev/null 2>&1; then
+  fail "compile succeeds without its certificate"
+fi
+if [ -f certfail/app.ow ]; then
+  fail "compile leaves an app without its certificate"
+fi
+
 # Errors from check.
 printf 'print unknownName\n' >broken.ow
 if "$OW" check broken.ow >/dev/null 2>&1; then
