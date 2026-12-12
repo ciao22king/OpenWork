@@ -611,6 +611,20 @@ impl<W: Write> Engine<'_, '_, W> {
                     )),
                 }
             }
+            "split" => {
+                let text = self.text_argument(&arguments[0], line, name)?;
+                if arguments.len() == 1 {
+                    let parts: Vec<Value> = text.split_whitespace().map(|s| Value::String(s.to_owned())).collect();
+                    Ok(Value::List(parts))
+                } else {
+                    let sep = self.text_argument(&arguments[1], line, name)?;
+                    if sep.is_empty() {
+                        return Err(Error::new(line, "`split` separator must not be empty"));
+                    }
+                    let parts: Vec<Value> = text.split(&sep).map(|s| Value::String(s.to_owned())).collect();
+                    Ok(Value::List(parts))
+                }
+            }
             _ => Err(Error::new(line, format!("unknown function `{name}`"))),
         }
     }
