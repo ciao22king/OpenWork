@@ -165,6 +165,8 @@ The runtime supports strings, numbers, booleans, variables, `print`,
 arithmetic (`+`, `-`, `*`, `/`, `%`), comparisons, equality, boolean operators
 (`and`, `or`, `not` or `!`), `if`/`else` (including `else if` chains), `while`, `for name in
 start..end { ... }` or `for name in list { ... }`, and `fn name(params) { ... }` with `return`.
+
+Function parameters may have default values: `fn greet(name, greeting = "hi") { ... }`. A parameter with a default cannot come before one without. The default is evaluated on every call and may use earlier parameters and outer variables.
 Lists use `[a, b]` and indexing `list[index]` (strings support indexing too).
 Inside a loop, `break` leaves it and `continue` starts the next round.
 Strings support `\"`, `\\`, `\n`, `\r`, and `\t`. Statements are separated

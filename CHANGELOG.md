@@ -4,6 +4,7 @@
 
 ### Aggiunte
 
+- Valori predefiniti per i parametri di funzione: `fn nome(a, b = 10) { ... }`. Un parametro con predefinito non può precedere uno senza; il predefinito si valuta a ogni chiamata e può usare parametri precedenti e variabili esterne.
 - `contains(list, value)` e `index(list, value)`: ricerca in una lista (confronto per uguaglianza di valore, anche liste annidate). I nomi esistevano già per le stringhe; ora funzionano anche sulle liste.
 - `read(path)`: legge il contenuto di un file come stringa; errore con percorso e ragione se il file non esiste o non è leggibile.
 - `for x in lista { ... }`: il `for` accetta anche una lista; `x` è il valore di ogni elemento, in ordine; su lista vuota il corpo non gira.
