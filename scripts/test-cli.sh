@@ -87,6 +87,12 @@ grep -q '^  print x$' formatted.ow || fail "fmt does not indent nested lines"
 "$OW" check formatted.ow >/dev/null || fail "fmt output is not valid .ow"
 "$OW" fmt -w messy.ow >/dev/null
 cmp formatted.ow messy.ow || fail "fmt -w does not write the formatted text"
+printf 'if true {\r\nprint 1\r\n}\r\n' >crlf.ow
+"$OW" fmt -w crlf.ow >/dev/null
+tr -d '\r' <crlf.ow >crlf.nocr
+if cmp -s crlf.ow crlf.nocr; then
+  fail "fmt -w drops Windows line endings"
+fi
 
 # Compile a project, then check, verify, and inspect its certificate.
 mkdir project out

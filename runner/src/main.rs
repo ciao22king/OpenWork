@@ -327,12 +327,19 @@ fn format_file(path: &str, write: bool) -> Result<(), String> {
 }
 
 fn format_source(source: &str) -> String {
-    let mut output = String::new();
+    // Keep the line endings the file already uses, so `fmt -w` on Windows
+    // does not rewrite every line of the file.
+    let newline = if source.contains("\r\n") {
+        "\r\n"
+    } else {
+        "\n"
+    };
+    let mut output = String::with_capacity(source.len());
     let mut depth: i32 = 0;
     for raw_line in source.lines() {
         let trimmed = raw_line.trim();
         if trimmed.is_empty() {
-            output.push('\n');
+            output.push_str(newline);
             continue;
         }
         let leading_closes = leading_closing_braces(trimmed);
@@ -341,14 +348,18 @@ fn format_source(source: &str) -> String {
             output.push_str("  ");
         }
         output.push_str(trimmed);
-        output.push('\n');
+        output.push_str(newline);
         depth += brace_delta(trimmed);
         if depth < 0 {
             depth = 0;
         }
     }
-    if !source.ends_with('\n') && output.ends_with('\n') {
-        output.pop();
+    if !source.ends_with('\n') {
+        if output.ends_with("\r\n") {
+            output.truncate(output.len() - 2);
+        } else if output.ends_with('\n') {
+            output.pop();
+        }
     }
     output
 }
@@ -522,7 +533,7 @@ USAGE:\n\
 
 #[cfg(test)]
 mod tests {
-    use super::{execute, project_name, report, validate_extension};
+    use super::{execute, format_source, project_name, report, validate_extension};
     use std::path::Path;
 
     #[test]
@@ -542,6 +553,15 @@ mod tests {
         let error = validate_extension(Path::new("")).unwrap_err();
 
         assert!(error.contains("no file path"));
+    }
+
+    #[test]
+    fn formatting_keeps_windows_line_endings() {
+        assert_eq!(
+            format_source("if true {\r\nprint 1\r\n}\r\n"),
+            "if true {\r\n  print 1\r\n}\r\n"
+        );
+        assert_eq!(format_source("print 1"), "print 1");
     }
 
     #[test]
