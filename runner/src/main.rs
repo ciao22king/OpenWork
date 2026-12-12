@@ -175,11 +175,11 @@ fn execute(args: &[String]) -> Result<(), String> {
 
 fn validate_extension(path: &Path) -> Result<(), String> {
     if path.as_os_str().is_empty() {
-        return Err("no file path given".to_owned());
+        return Err("no file path given: pass a file that ends with `.ow`".to_owned());
     }
     if path.extension().and_then(|extension| extension.to_str()) != Some("ow") {
         return Err(format!(
-            "expected a file with the `.ow` extension: {}",
+            "expected a file that ends with `.ow`: {}",
             path.display()
         ));
     }
@@ -248,7 +248,9 @@ fn run_standard_input(args: &[String], timed: bool) -> Result<(), String> {
 /// Print a warning on standard error when the app has a certificate that no
 /// longer matches. The app still runs: the certificate only gives advice.
 fn warn_when_changed(path: &Path) {
-    if certificate::path_for(path).exists() {
+    // A `certificate.json` for another app in the same folder is not a
+    // problem for this app: only the certificate that names it can warn.
+    if certificate::belongs_to(path) {
         if let Err(message) = certificate::verify(path) {
             eprintln!("ow: warning: {message}");
         }
@@ -447,22 +449,36 @@ fn compile_directory(directory: &str, output: Option<&str>, force: bool) -> Resu
         None => directory.with_file_name(format!("{project}.ow")),
     };
     validate_extension(&output_path)?;
+    let app = output_path
+        .file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_default();
     let certificate_path = certificate::path_for(&output_path);
     if !force {
         if output_path.exists() {
             return Err(format!(
-                "{} already exists (use --force to overwrite it)",
+                "{} already exists: use `--force` to overwrite it",
                 output_path.display()
             ));
         }
         if certificate_path.exists() {
             return Err(format!(
-                "{} already exists (use --force to overwrite it)",
+                "{} already exists: use `--force` to overwrite it",
                 certificate_path.display()
             ));
         }
     }
     if force {
+        // Do not quietly break another app in the same folder.
+        if let Ok(existing) = certificate::Certificate::read(&certificate_path) {
+            if existing.app != app {
+                return Err(format!(
+                    "{} is the certificate of `{}`: use `-o` to write the new app in another folder",
+                    certificate_path.display(),
+                    existing.app
+                ));
+            }
+        }
         let _ = fs::remove_file(&output_path);
     }
     let mut file = OpenOptions::new()
@@ -474,10 +490,6 @@ fn compile_directory(directory: &str, output: Option<&str>, force: bool) -> Resu
         .map_err(|error| format!("could not write {}: {error}", output_path.display()))?;
     drop(file);
 
-    let app = output_path
-        .file_name()
-        .map(|name| name.to_string_lossy().into_owned())
-        .unwrap_or_default();
     let signed = certificate::Certificate::new(&app, &project, generated.as_bytes());
     if let Err(error) = fs::write(&certificate_path, signed.to_json()) {
         // Do not leave a `.ow` file that no certificate describes.
@@ -622,6 +634,40 @@ mod tests {
 
         assert!(result.is_err());
         assert!(!app.exists());
+        let _ = std::fs::remove_dir_all(&directory);
+    }
+
+    #[test]
+    fn keeps_the_certificate_of_another_app() {
+        let directory = std::env::temp_dir().join("openwork-certificate-owner-cli-test");
+        let _ = std::fs::remove_dir_all(&directory);
+        std::fs::create_dir_all(directory.join("first")).unwrap();
+        std::fs::create_dir_all(directory.join("second")).unwrap();
+        std::fs::write(directory.join("first/a.py"), "print('a')\n").unwrap();
+        std::fs::write(directory.join("second/b.py"), "print('b')\n").unwrap();
+        let first = directory.join("first.ow");
+        let second = directory.join("second.ow");
+
+        execute(&[
+            "compile".to_owned(),
+            directory.join("first").to_string_lossy().into_owned(),
+            "-o".to_owned(),
+            first.to_string_lossy().into_owned(),
+        ])
+        .unwrap();
+        let error = execute(&[
+            "compile".to_owned(),
+            directory.join("second").to_string_lossy().into_owned(),
+            "-o".to_owned(),
+            second.to_string_lossy().into_owned(),
+            "--force".to_owned(),
+        ])
+        .unwrap_err();
+
+        assert!(error.contains("certificate of `first.ow`"), "{error}");
+        assert!(first.exists());
+        assert!(!second.exists());
+        assert!(execute(&["verify".to_owned(), first.to_string_lossy().into_owned()]).is_ok());
         let _ = std::fs::remove_dir_all(&directory);
     }
 

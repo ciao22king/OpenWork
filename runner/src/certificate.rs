@@ -91,7 +91,10 @@ impl Certificate {
         let name =
             string_field(&json, "certificate").ok_or_else(|| missing(path, "certificate"))?;
         if name != NAME {
-            return Err(format!("{} is not an OpenWork certificate", path.display()));
+            return Err(format!(
+                "{} is not an OpenWork certificate: expected the file written by `ow compile`",
+                path.display()
+            ));
         }
         let version =
             number_field(&json, "format_version").ok_or_else(|| missing(path, "format_version"))?;
@@ -142,6 +145,20 @@ pub(super) fn path_for(output: &Path) -> PathBuf {
     output.with_file_name(FILE_NAME)
 }
 
+/// True when the certificate next to `app_path` names this app. A folder can
+/// hold the certificate of only one app, so another app in the same folder
+/// must not treat it as its own.
+pub(super) fn belongs_to(app_path: &Path) -> bool {
+    let Ok(certificate) = Certificate::read(&path_for(app_path)) else {
+        return false;
+    };
+    let app_name = app_path
+        .file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    certificate.app == app_name
+}
+
 /// Check that the `.ow` file still matches its certificate, and return the
 /// certificate when it does.
 pub(super) fn check(app_path: &Path) -> Result<Certificate, String> {
@@ -157,7 +174,7 @@ pub(super) fn check(app_path: &Path) -> Result<Certificate, String> {
 
     if certificate.app != app_name {
         return Err(format!(
-            "{} was renamed: the certificate is for `{}`. Run `ow compile` again.",
+            "{} was renamed: the certificate is for `{}`; run `ow compile` again",
             app_path.display(),
             certificate.app
         ));
@@ -177,14 +194,14 @@ pub(super) fn check(app_path: &Path) -> Result<Certificate, String> {
     ));
     if !certificate.signature.eq_ignore_ascii_case(&expected) {
         return Err(format!(
-            "{} was changed: its signature does not match",
+            "{} was changed: its signature does not match; run `ow compile` again",
             certificate_path.display()
         ));
     }
 
     if certificate.size != bytes.len() as u64 {
         return Err(format!(
-            "{} was changed: it has {} bytes, the certificate says {}",
+            "{} was changed: it has {} bytes, the certificate says {}; run `ow compile` again",
             app_path.display(),
             bytes.len(),
             certificate.size
@@ -194,7 +211,7 @@ pub(super) fn check(app_path: &Path) -> Result<Certificate, String> {
     let actual = hex(&digest(&bytes));
     if !certificate.sha256.eq_ignore_ascii_case(&actual) {
         return Err(format!(
-            "{} was changed: its SHA-256 is {actual}, the certificate says {}",
+            "{} was changed: its SHA-256 is {actual}, the certificate says {}; run `ow compile` again",
             app_path.display(),
             certificate.sha256
         ));
@@ -231,7 +248,10 @@ fn canonical(
 
 /// Error text for a certificate field that is missing or cannot be read.
 fn missing(path: &Path, key: &str) -> String {
-    format!("{}: missing or invalid `{key}`", path.display())
+    format!(
+        "{}: missing or invalid `{key}`; run `ow compile` again",
+        path.display()
+    )
 }
 
 /// Escape a string for JSON.
@@ -530,6 +550,24 @@ mod tests {
     }
 
     #[test]
+    fn knows_which_app_it_describes() {
+        let directory = std::env::temp_dir().join("openwork-certificate-owner-test");
+        let _ = std::fs::remove_dir_all(&directory);
+        std::fs::create_dir_all(&directory).unwrap();
+        let app = directory.join("app.ow");
+        let other = directory.join("other.ow");
+        std::fs::write(&app, b"print 1\n").unwrap();
+        std::fs::write(&other, b"print 2\n").unwrap();
+        let certificate = Certificate::new("app.ow", "demo", b"print 1\n");
+        std::fs::write(path_for(&app), certificate.to_json()).unwrap();
+
+        assert!(super::belongs_to(&app));
+        assert!(!super::belongs_to(&other));
+        assert!(!super::belongs_to(&directory.join("missing.ow")));
+        let _ = std::fs::remove_dir_all(&directory);
+    }
+
+    #[test]
     fn names_a_field_that_is_missing_or_invalid() {
         let directory = std::env::temp_dir().join("openwork-certificate-invalid-test");
         let _ = std::fs::remove_dir_all(&directory);
@@ -546,6 +584,7 @@ mod tests {
         let error = super::verify(&app).unwrap_err();
 
         assert!(error.contains("`size`"));
+        assert!(error.contains("run `ow compile` again"));
         let _ = std::fs::remove_dir_all(&directory);
     }
 
