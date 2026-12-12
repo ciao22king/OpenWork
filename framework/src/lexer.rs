@@ -1,10 +1,17 @@
 use crate::Error;
 
 #[derive(Debug, Clone, PartialEq)]
+pub(crate) enum StringSegment {
+    Text(String),
+    Expr(Vec<Token>),
+}
+
+#[derive(Debug, Clone, PartialEq)]
 pub(crate) enum TokenKind {
     Identifier(String),
     Number(f64),
     String(String),
+    Interpolated(Vec<StringSegment>),
     Plus,
     Minus,
     Star,
@@ -31,7 +38,7 @@ pub(crate) enum TokenKind {
     Eof,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Token {
     pub(crate) kind: TokenKind,
     pub(crate) line: usize,
@@ -63,11 +70,8 @@ pub(crate) fn lex(source: &str) -> Result<Vec<Token>, Error> {
                 }
             }
             b'"' => {
-                let (value, next_index) = lex_string(source, index, line)?;
-                tokens.push(Token {
-                    kind: TokenKind::String(value),
-                    line,
-                });
+                let (kind, next_index) = lex_string(source, index, line)?;
+                tokens.push(Token { kind, line });
                 index = next_index;
             }
             b'0'..=b'9' => {
@@ -198,34 +202,153 @@ fn push(tokens: &mut Vec<Token>, kind: TokenKind, line: usize, index: &mut usize
     *index += 1;
 }
 
-fn lex_string(source: &str, start: usize, line: usize) -> Result<(String, usize), Error> {
-    let mut result = String::new();
-    let mut characters = source[start + 1..].char_indices().peekable();
-
-    while let Some((offset, character)) = characters.next() {
-        let index = start + 1 + offset;
-        match character {
-            '"' => return Ok((result, index + 1)),
-            '\n' | '\r' => return Err(Error::new(line, "string cannot contain a raw newline")),
-            '\\' => {
-                let Some((_, escaped)) = characters.next() else {
-                    return Err(Error::new(line, "unterminated string escape"));
-                };
-                match escaped {
-                    '"' => result.push('"'),
-                    '\\' => result.push('\\'),
-                    'n' => result.push('\n'),
-                    'r' => result.push('\r'),
-                    't' => result.push('\t'),
-                    _ => return Err(Error::new(line, "unsupported string escape")),
+fn lex_string(source: &str, start: usize, line: usize) -> Result<(TokenKind, usize), Error> {
+    let mut segments: Vec<StringSegment> = Vec::new();
+    let mut current = String::new();
+    let mut interpolated = false;
+    let base = start + 1;
+    let n = source.len();
+    let mut i = base;
+    while i < n {
+        let ch = source[i..].chars().next().unwrap();
+        if ch == '"' {
+            if interpolated {
+                if !current.is_empty() {
+                    segments.push(StringSegment::Text(std::mem::take(&mut current)));
                 }
+                if segments.is_empty() {
+                    segments.push(StringSegment::Text(String::new()));
+                }
+                return Ok((TokenKind::Interpolated(segments), i + 1));
             }
-            other => {
-                result.push(other);
+            return Ok((TokenKind::String(current), i + 1));
+        }
+        if ch == '\n' || ch == '\r' {
+            return Err(Error::new(line, "string cannot contain a raw newline"));
+        }
+        if ch == '\\' {
+            // escape
+            let next_start = i + ch.len_utf8();
+            if next_start >= n {
+                return Err(Error::new(line, "unterminated string escape"));
+            }
+            let next = source[next_start..].chars().next().unwrap();
+            match next {
+                '"' => {
+                    current.push('"');
+                    i = next_start + next.len_utf8();
+                }
+                '\\' => {
+                    current.push('\\');
+                    i = next_start + next.len_utf8();
+                }
+                'n' => {
+                    current.push('\n');
+                    i = next_start + next.len_utf8();
+                }
+                'r' => {
+                    current.push('\r');
+                    i = next_start + next.len_utf8();
+                }
+                't' => {
+                    current.push('\t');
+                    i = next_start + next.len_utf8();
+                }
+                '$' => {
+                    let after_dollar = next_start + next.len_utf8();
+                    if after_dollar < n && source[after_dollar..].starts_with('{') {
+                        // literal ${
+                        current.push('$');
+                        current.push('{');
+                        i = after_dollar + 1;
+                    } else {
+                        return Err(Error::new(line, "unsupported string escape"));
+                    }
+                }
+                _ => return Err(Error::new(line, "unsupported string escape")),
+            }
+            continue;
+        }
+        if ch == '$' {
+            let after = i + ch.len_utf8();
+            if after < n && source[after..].starts_with('{') {
+                // interpolation
+                if !current.is_empty() {
+                    segments.push(StringSegment::Text(std::mem::take(&mut current)));
+                }
+                interpolated = true;
+                // consume $ and {
+                i = after + 1; // now at first char after {
+                               // find matching }
+                let mut depth: usize = 0;
+                let mut inner = String::new();
+                while i < n {
+                    let c2 = source[i..].chars().next().unwrap();
+                    if c2 == '"' {
+                        // copy string literal verbatim
+                        inner.push('"');
+                        i += c2.len_utf8();
+                        while i < n {
+                            let c3 = source[i..].chars().next().unwrap();
+                            inner.push(c3);
+                            i += c3.len_utf8();
+                            if c3 == '\\' {
+                                if i < n {
+                                    let c4 = source[i..].chars().next().unwrap();
+                                    inner.push(c4);
+                                    i += c4.len_utf8();
+                                }
+                            } else if c3 == '"' {
+                                break;
+                            } else if c3 == '\n' || c3 == '\r' {
+                                return Err(Error::new(
+                                    line,
+                                    "string cannot contain a raw newline",
+                                ));
+                            }
+                        }
+                    } else if c2 == '{' {
+                        depth += 1;
+                        inner.push(c2);
+                        i += c2.len_utf8();
+                    } else if c2 == '}' {
+                        if depth == 0 {
+                            i += c2.len_utf8();
+                            break;
+                        } else {
+                            depth -= 1;
+                            inner.push(c2);
+                            i += c2.len_utf8();
+                        }
+                    } else if c2 == '\n' || c2 == '\r' {
+                        return Err(Error::new(line, "string cannot contain a raw newline"));
+                    } else {
+                        inner.push(c2);
+                        i += c2.len_utf8();
+                    }
+                }
+                // check we broke due to }
+                // lex inner
+                let inner_tokens = match lex(&inner) {
+                    Ok(t) => t,
+                    Err(e) => return Err(Error::new(line + e.line.saturating_sub(1), e.message)),
+                };
+                let toks = inner_tokens;
+                // ensure there is at least an expression before Eof
+                if toks.iter().all(|t| t.kind == TokenKind::Eof) {
+                    return Err(Error::new(line, "expected an expression"));
+                }
+                segments.push(StringSegment::Expr(toks));
+                continue;
+            } else {
+                current.push('$');
+                i += ch.len_utf8();
+                continue;
             }
         }
+        current.push(ch);
+        i += ch.len_utf8();
     }
-
     Err(Error::new(line, "unterminated string"))
 }
 

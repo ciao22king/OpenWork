@@ -1,6 +1,6 @@
 use std::collections::{HashMap, HashSet};
 
-use crate::lexer::{Token, TokenKind};
+use crate::lexer::{StringSegment, Token, TokenKind};
 use crate::Error;
 
 const MAX_EXPRESSION_NESTING: usize = 128;
@@ -139,6 +139,25 @@ pub(crate) fn parse(tokens: Vec<Token>) -> Result<Vec<Statement>, Error> {
         expression_depth: 0,
     };
     parser.parse_statements(false)
+}
+
+pub(crate) fn parse_expression_from_tokens(
+    tokens: Vec<Token>,
+    line: usize,
+) -> Result<Expression, Error> {
+    let mut parser = Parser {
+        tokens,
+        current: 0,
+        block_depth: 0,
+        loop_depth: 0,
+        function_depth: 0,
+        expression_depth: 0,
+    };
+    let expression = parser.parse_expression()?;
+    if !parser.is_at_end() {
+        return Err(Error::new(line, "expected an expression"));
+    }
+    Ok(expression)
 }
 
 pub(crate) fn validate(statements: &[Statement]) -> Result<(), Error> {
@@ -888,6 +907,44 @@ impl Parser {
                     kind: ExpressionKind::Literal(Literal::String(value)),
                     line: token.line,
                 }
+            }
+            TokenKind::Interpolated(segments) => {
+                self.advance();
+                let line = token.line;
+                let mut result: Option<Expression> = None;
+                for segment in segments {
+                    let part = match segment {
+                        StringSegment::Text(value) => Expression {
+                            kind: ExpressionKind::Literal(Literal::String(value)),
+                            line,
+                        },
+                        StringSegment::Expr(tokens) => {
+                            let inner = parse_expression_from_tokens(tokens, line)?;
+                            Expression {
+                                kind: ExpressionKind::Call {
+                                    name: "str".to_owned(),
+                                    arguments: vec![inner],
+                                },
+                                line,
+                            }
+                        }
+                    };
+                    result = Some(match result {
+                        None => part,
+                        Some(left) => Expression {
+                            kind: ExpressionKind::Binary {
+                                left: Box::new(left),
+                                operator: BinaryOperator::Add,
+                                right: Box::new(part),
+                            },
+                            line,
+                        },
+                    });
+                }
+                result.unwrap_or(Expression {
+                    kind: ExpressionKind::Literal(Literal::String(String::new())),
+                    line,
+                })
             }
             TokenKind::Number(value) => {
                 self.advance();

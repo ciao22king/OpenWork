@@ -4,6 +4,8 @@
 
 ### Aggiunte
 
+- Interpolazione di stringhe: dentro una stringa, `${...}` vale il valore dell'espressione convertito in testo come `str()`. `$` non seguito da `{` resta `$`; `\${` scrive `${` letterale.
+
 - `try { ... } catch nome { ... }`: esegue il primo blocco e, se si verifica un errore di runtime, esegue il secondo con `nome` legato al messaggio dell'errore (stringa). Gli errori di sintassi non si catturano.
 - Valori predefiniti per i parametri di funzione: `fn nome(a, b = 10) { ... }`. Un parametro con predefinito non può precedere uno senza; il predefinito si valuta a ogni chiamata e può usare parametri precedenti e variabili esterne.
 - `contains(list, value)` e `index(list, value)`: ricerca in una lista (confronto per uguaglianza di valore, anche liste annidate). I nomi esistevano già per le stringhe; ora funzionano anche sulle liste.

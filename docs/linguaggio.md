@@ -64,6 +64,17 @@ print -7 % 3
 
 `+` su due testi li concatena. `str(valore)` converte un valore in testo.
 
+## Interpolazione di stringhe
+
+Dentro una stringa, `${...}` vale il valore dell'espressione, convertito in testo come fa `str()`.
+
+```ow
+let nome = "Ciao"
+print "buongiorno ${nome}, hai ${1 + 2} messaggi"
+```
+
+`$` non seguito da `{` resta un `$` normale. Per scrivere `${` letterale si usa `\${`. Una `}` senza `${` prima resta normale. Se l'espressione dentro `${...}` è vuota o non valida, è un errore di sintassi con il numero di riga.
+
 ## Istruzioni
 
 ### if

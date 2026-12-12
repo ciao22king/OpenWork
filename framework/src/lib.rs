@@ -1459,4 +1459,50 @@ print sum
                 .unwrap_or_else(|e| panic!("example {} does not run: {}\n---\n{}", i, e, block));
         }
     }
+
+    #[test]
+    fn interp_variable_and_number() {
+        assert_eq!(
+            run_output(
+                "let nome = \"Ciao\"\nprint \"buongiorno ${nome}, hai ${1 + 2} messaggi\"\n"
+            ),
+            "buongiorno Ciao, hai 3 messaggi\n"
+        );
+    }
+
+    #[test]
+    fn interp_function() {
+        assert_eq!(run_output("print \"x ${upper(\"hi\")} y\"\n"), "x HI y\n");
+    }
+
+    #[test]
+    fn interp_two() {
+        assert_eq!(run_output("print \"${1} and ${2}\"\n"), "1 and 2\n");
+    }
+
+    #[test]
+    fn interp_literal_dollar() {
+        assert_eq!(run_output("print \"cost $5\"\n"), "cost $5\n");
+    }
+
+    #[test]
+    fn interp_escaped_brace() {
+        assert_eq!(run_output("print \"a \\${b} c\"\n"), "a ${b} c\n");
+    }
+
+    #[test]
+    fn interp_empty_is_error() {
+        assert!(run("print \"x ${} y\"\n", &mut Vec::new()).is_err());
+    }
+
+    #[test]
+    fn interp_no_change_without_brace() {
+        assert_eq!(run_output("print \"no interp here\"\n"), "no interp here\n");
+    }
+
+    #[test]
+    fn interp_in_catch() {
+        let source = "try { print num(\"x\") } catch e { print \"err: ${e}\" }\n";
+        assert!(run_output(source).contains("err:"));
+    }
 }
