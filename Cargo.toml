@@ -2,3 +2,6 @@
 members = ["framework", "runner"]
 default-members = ["framework", "runner"]
 resolver = "2"
+
+[profile.release]
+strip = "symbols"
