@@ -229,9 +229,9 @@ fn canonical(
     )
 }
 
-/// Error text for a certificate that lacks a field.
+/// Error text for a certificate field that is missing or cannot be read.
 fn missing(path: &Path, key: &str) -> String {
-    format!("{}: missing `{key}`", path.display())
+    format!("{}: missing or invalid `{key}`", path.display())
 }
 
 /// Escape a string for JSON.
@@ -526,6 +526,26 @@ mod tests {
         std::fs::write(path_for(&app), changed).unwrap();
         assert!(super::verify(&app).is_err());
 
+        let _ = std::fs::remove_dir_all(&directory);
+    }
+
+    #[test]
+    fn names_a_field_that_is_missing_or_invalid() {
+        let directory = std::env::temp_dir().join("openwork-certificate-invalid-test");
+        let _ = std::fs::remove_dir_all(&directory);
+        std::fs::create_dir_all(&directory).unwrap();
+        let app = directory.join("app.ow");
+        std::fs::write(&app, b"print 1\n").unwrap();
+        let certificate = Certificate::new("app.ow", "demo", b"print 1\n");
+        let broken = certificate
+            .to_json()
+            .replace("\"size\": 8", "\"size\": \"big\"");
+        assert!(broken.contains("\"size\": \"big\""));
+        std::fs::write(path_for(&app), broken).unwrap();
+
+        let error = super::verify(&app).unwrap_err();
+
+        assert!(error.contains("`size`"));
         let _ = std::fs::remove_dir_all(&directory);
     }
 
