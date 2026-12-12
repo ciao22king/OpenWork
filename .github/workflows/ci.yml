@@ -117,3 +117,63 @@ jobs:
             [ -f target/release/ow.exe ] && OW="target/release/ow.exe"
             "$OW" run "${RUNNER_TEMP}/sample.ow"
           fi
+
+  setup:
+    strategy:
+      fail-fast: false
+      matrix:
+        os:
+          - ubuntu-latest
+          - macos-latest
+          - windows-latest
+    runs-on: ${{ matrix.os }}
+    steps:
+      - name: Checkout
+        shell: bash
+        run: |
+          git clone --depth 1 "https://github.com/${GITHUB_REPOSITORY}.git" .
+          git fetch --depth 1 origin "${GITHUB_REF}"
+          git checkout --force FETCH_HEAD
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.21"
+      - name: Install MinGW (Windows only)
+        if: matrix.os == 'windows-latest'
+        uses: msys2/setup-msys2@v2
+        with:
+          msystem: MINGW64
+          install: mingw-w64-x86_64-gcc
+      - name: Add MinGW to PATH (Windows only)
+        if: matrix.os == 'windows-latest'
+        shell: bash
+        run: echo "C:/msys64/mingw64/bin" >> $GITHUB_PATH
+      - name: Test setup.sh
+        if: matrix.os != 'windows-latest'
+        shell: bash
+        run: |
+          export OW_PREFIX="$RUNNER_TEMP/ow-prefix"
+          ./setup.sh
+          "$OW_PREFIX/bin/ow" --version
+          "$OW_PREFIX/bin/ow" run examples/hello.ow
+      - name: Test setup.ps1
+        if: matrix.os == 'windows-latest'
+        shell: pwsh
+        run: |
+          $env:OW_PREFIX = Join-Path $env:RUNNER_TEMP "ow-prefix"
+          powershell -ExecutionPolicy Bypass -File .\setup.ps1 -NoPath
+          if ($LASTEXITCODE -ne 0) { throw "setup.ps1 failed" }
+          $Ow = Join-Path $env:OW_PREFIX "bin\ow.exe"
+          & $Ow --version
+          if ($LASTEXITCODE -ne 0) { throw "the installed ow.exe does not run" }
+          & $Ow run examples\hello.ow
+          if ($LASTEXITCODE -ne 0) { throw "the installed ow.exe cannot run examples/hello.ow" }
+      - name: Test the curl install (Linux)
+        if: matrix.os == 'ubuntu-latest' && github.event_name == 'push'
+        shell: bash
+        run: |
+          mkdir -p "$RUNNER_TEMP/curl-test"
+          cd "$RUNNER_TEMP/curl-test"
+          cat "$GITHUB_WORKSPACE/setup.sh" | OW_PREFIX="$RUNNER_TEMP/curl-prefix" OW_REF="$GITHUB_REF_NAME" sh
+          "$RUNNER_TEMP/curl-prefix/bin/ow" --version
+          "$RUNNER_TEMP/curl-prefix/bin/ow" run "$GITHUB_WORKSPACE/examples/hello.ow"
