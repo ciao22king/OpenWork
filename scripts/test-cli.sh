@@ -175,6 +175,16 @@ if [ -s info.txt ]; then
   fail "info prints output for failed files"
 fi
 
+# Paths with spaces.
+mkdir "space dir"
+printf 'print "spaced"\n' >"space dir/app x.ow"
+same "spaced" "$("$OW" run "space dir/app x.ow")" "path with spaces"
+mkdir "space dir/project y"
+printf 'print("hi")\n' >"space dir/project y/main.py"
+"$OW" compile "space dir/project y" -o "space dir/out app.ow" >/dev/null ||
+  fail "compile with spaces fails"
+"$OW" verify "space dir/out app.ow" >/dev/null || fail "verify with spaces fails"
+
 # Errors from check.
 printf 'print unknownName\n' >broken.ow
 if "$OW" check broken.ow >/dev/null 2>&1; then
