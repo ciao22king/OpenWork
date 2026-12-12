@@ -989,6 +989,7 @@ mod tests {
         assert!(error.contains("could not create"));
     }
 
+    #[cfg(unix)]
     #[test]
     fn reports_a_format_write_failure() {
         let directory = std::env::temp_dir().join("openwork-fmt-write-fail-test");
