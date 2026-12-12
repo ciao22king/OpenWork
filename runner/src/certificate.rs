@@ -22,6 +22,7 @@ const NAME: &str = "OpenWork";
 /// an accidental edit of `certificate.json` visible.
 const KEY: &[u8] = b"OpenWork certificate key v1";
 
+#[derive(Debug)]
 pub(super) struct Certificate {
     pub app: String,
     pub project: String,
@@ -488,7 +489,7 @@ fn hmac_sha256(key: &[u8], message: &[u8]) -> [u8; 32] {
 
 #[cfg(test)]
 mod tests {
-    use super::{digest, hex, hmac_sha256, path_for, utc_now, Certificate};
+    use super::{canonical, digest, hex, hmac_sha256, path_for, utc_now, Certificate};
 
     #[test]
     fn hashes_match_the_standard_vectors() {
@@ -594,6 +595,118 @@ mod tests {
         assert_eq!(now.len(), 20);
         assert_eq!(now.as_bytes()[4], b'-');
         assert_eq!(now.as_bytes()[10], b'T');
+    }
+
+    fn new_directory(name: &str) -> std::path::PathBuf {
+        let directory = std::env::temp_dir().join(name);
+        let _ = std::fs::remove_dir_all(&directory);
+        std::fs::create_dir_all(&directory).unwrap();
+        directory
+    }
+
+    #[test]
+    fn rejects_broken_json_and_missing_fields() {
+        let directory = new_directory("openwork-certificate-json-test");
+        let app = directory.join("app.ow");
+        std::fs::write(&app, b"print 1\n").unwrap();
+        let certificate_path = path_for(&app);
+
+        std::fs::write(&certificate_path, "{ this is not json").unwrap();
+        let error = super::Certificate::read(&certificate_path).unwrap_err();
+        assert!(
+            error.contains("missing or invalid `certificate`"),
+            "{error}"
+        );
+
+        let certificate = Certificate::new("app.ow", "demo", b"print 1\n");
+        for (field, expected) in [
+            ("\"app\":", "missing or invalid `app`"),
+            ("\"format_version\":", "missing or invalid `format_version`"),
+        ] {
+            let json = certificate
+                .to_json()
+                .lines()
+                .filter(|line| !line.contains(field))
+                .collect::<Vec<_>>()
+                .join("\n");
+            std::fs::write(&certificate_path, json).unwrap();
+            let error = super::Certificate::read(&certificate_path).unwrap_err();
+            assert!(error.contains(expected), "{error}");
+        }
+        let _ = std::fs::remove_dir_all(&directory);
+    }
+
+    #[test]
+    fn rejects_wrong_types_versions_and_names() {
+        let directory = new_directory("openwork-certificate-type-test");
+        let app = directory.join("app.ow");
+        std::fs::write(&app, b"print 1\n").unwrap();
+        let certificate_path = path_for(&app);
+        let certificate = Certificate::new("app.ow", "demo", b"print 1\n");
+        let json = certificate.to_json();
+
+        for (broken, expected) in [
+            (
+                json.replace("\"app\": \"app.ow\"", "\"app\": 7"),
+                "missing or invalid `app`",
+            ),
+            (
+                json.replace(&certificate.sha256, "not-a-digest"),
+                "`sha256` is not a SHA-256 digest",
+            ),
+            (
+                json.replace(&certificate.signature, "abc"),
+                "`signature` is not a signature",
+            ),
+            (
+                json.replace(
+                    "\"certificate\": \"OpenWork\"",
+                    "\"certificate\": \"Other\"",
+                ),
+                "is not an OpenWork certificate",
+            ),
+            (
+                json.replace("\"format_version\": 2", "\"format_version\": 3"),
+                "has format 3, but this ow supports 2: run `ow compile` again",
+            ),
+        ] {
+            std::fs::write(&certificate_path, broken).unwrap();
+            let error = super::Certificate::read(&certificate_path).unwrap_err();
+            assert!(error.contains(expected), "{error}");
+        }
+        let _ = std::fs::remove_dir_all(&directory);
+    }
+
+    #[test]
+    fn rejects_a_signature_from_another_key() {
+        let directory = new_directory("openwork-certificate-key-test");
+        let app = directory.join("app.ow");
+        std::fs::write(&app, b"print 1\n").unwrap();
+        let certificate = Certificate::new("app.ow", "demo", b"print 1\n");
+        let other = hex(&hmac_sha256(
+            b"another key",
+            canonical(
+                &certificate.app,
+                &certificate.project,
+                certificate.size,
+                &certificate.sha256,
+                &certificate.created,
+                &certificate.built_by,
+            )
+            .as_bytes(),
+        ));
+        let json = certificate
+            .to_json()
+            .replace(&certificate.signature, &other);
+        std::fs::write(path_for(&app), json).unwrap();
+
+        let error = super::verify(&app).unwrap_err();
+
+        assert!(
+            error.contains("was changed: its signature does not match"),
+            "{error}"
+        );
+        let _ = std::fs::remove_dir_all(&directory);
     }
 
     #[test]
