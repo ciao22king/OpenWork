@@ -132,7 +132,7 @@ pub(crate) fn compare(left: f64, right: f64) -> Option<Ordering> {
 
 #[cfg(test)]
 mod tests {
-    use super::{absolute, apply, compare, maximum, minimum, LogicError, Operation};
+    use super::{absolute, apply, compare, gcd, lcm, maximum, minimum, LogicError, Operation};
     use std::cmp::Ordering;
 
     #[test]
@@ -159,6 +159,23 @@ mod tests {
             apply(Operation::Multiply, f64::MAX, 2.0),
             Err(LogicError::OutOfRange)
         );
+    }
+
+    #[test]
+    fn rejects_integer_helpers_out_of_bounds() {
+        // 2^63 is the first value that a `long long` cannot hold.
+        assert_eq!(
+            gcd(9_223_372_036_854_775_808.0, 2.0),
+            Err(LogicError::OutOfRange)
+        );
+        assert_eq!(gcd(f64::NAN, 2.0), Err(LogicError::OutOfRange));
+        assert_eq!(gcd(1.5, 2.0), Err(LogicError::OutOfRange));
+        assert_eq!(
+            lcm(9_007_199_254_740_992.0, 9_007_199_254_740_991.0),
+            Err(LogicError::OutOfRange)
+        );
+        assert_eq!(gcd(12.0, 18.0), Ok(6.0));
+        assert_eq!(lcm(4.0, 6.0), Ok(12.0));
     }
 
     #[test]

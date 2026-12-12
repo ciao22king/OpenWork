@@ -493,6 +493,19 @@ if n == 1 {
     }
 
     #[test]
+    fn rejects_integer_helpers_out_of_range() {
+        let mut output = Vec::new();
+
+        let error = run("print lcm(9007199254740992, 9007199254740991)", &mut output).unwrap_err();
+        assert!(error.message.contains("outside the supported range"));
+
+        let error = run("print gcd(9223372036854775808, 2)", &mut output).unwrap_err();
+        assert!(error.message.contains("outside the supported range"));
+
+        run("print gcd(12, 18)\nprint lcm(4, 6)", &mut output).unwrap();
+    }
+
+    #[test]
     fn rejects_excessive_expression_nesting_without_panicking() {
         let unary = format!("print {}true", "!".repeat(129));
         let error = check(&unary).unwrap_err();

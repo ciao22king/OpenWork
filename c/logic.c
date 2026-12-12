@@ -1,5 +1,6 @@
 #include "logic.h"
 
+#include <limits.h>
 #include <math.h>
 
 static ow_logic_status finish(double value, double *out) {
@@ -74,7 +75,9 @@ ow_logic_status ow_logic_square_root(double value, double *out) {
 }
 
 static long long as_integer(double value) {
-    if (value < 0.0 || value > 9223372036854775807.0 || value != (double)(long long)value) {
+    /* 2^63 is the first double that is too large for a long long. */
+    if (!(value >= 0.0) || value >= 9223372036854775808.0 ||
+        value != (double)(long long)value) {
         return -1;
     }
     return (long long)value;
@@ -109,6 +112,9 @@ ow_logic_status ow_logic_lcm(double left, double right, double *out) {
         long long temp = bb;
         bb = g % bb;
         g = temp;
+    }
+    if (a / g > LLONG_MAX / b) {
+        return OW_LOGIC_OUT_OF_RANGE;
     }
     return finish((double)((a / g) * b), out);
 }
