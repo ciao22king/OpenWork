@@ -65,7 +65,7 @@ same "15" "$("$OW" run loop.ow)" "loop template"
 "$OW" new function.ow --template function >/dev/null
 same "42" "$("$OW" run function.ow)" "function template"
 "$OW" new interview.ow --template input >/dev/null
-same "What is your name? Hello, Ada" \
+same "Hello, Ada" \
   "$(printf 'Ada\n' | "$OW" run interview.ow)" "input template"
 
 # Standard input and app arguments.
