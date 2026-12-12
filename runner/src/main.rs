@@ -784,13 +784,11 @@ mod tests {
         assert!(message.contains("    2 | print 1 / 0"));
     }
 
-    #[cfg(unix)]
     #[test]
     fn runs_an_empty_program_from_standard_input() {
         assert!(execute(&["run".to_owned(), "-".to_owned()]).is_ok());
     }
 
-    #[cfg(unix)]
     #[test]
     fn runs_standard_input_with_various_argument_orders() {
         // --time before path
@@ -832,14 +830,12 @@ mod tests {
         .is_ok());
     }
 
-    #[cfg(unix)]
     #[test]
     fn runs_an_empty_program_from_standard_input_with_time() {
         assert!(execute(&["run".to_owned(), "-".to_owned(), "--time".to_owned()]).is_ok());
         assert!(execute(&["run".to_owned(), "--time".to_owned(), "-".to_owned()]).is_ok());
     }
 
-    #[cfg(unix)]
     #[test]
     fn creates_files_from_all_templates() {
         for template in ["hello", "loop", "function", "input"] {
@@ -859,7 +855,6 @@ mod tests {
         }
     }
 
-    #[cfg(unix)]
     #[test]
     fn formats_a_file_in_place() {
         let directory = std::env::temp_dir().join("openwork-fmt-inplace-test");
@@ -876,7 +871,6 @@ mod tests {
         let _ = std::fs::remove_dir_all(&directory);
     }
 
-    #[cfg(unix)]
     #[test]
     fn runs_a_file_with_arguments_and_timing() {
         let directory = std::env::temp_dir().join("openwork-run-args-test");
@@ -897,7 +891,6 @@ mod tests {
         let _ = std::fs::remove_dir_all(&directory);
     }
 
-    #[cfg(unix)]
     #[test]
     fn compiles_with_force_flag() {
         let directory = std::env::temp_dir().join("openwork-compile-force-flag-test");
@@ -924,7 +917,6 @@ mod tests {
         let _ = std::fs::remove_dir_all(&directory);
     }
 
-    #[cfg(unix)]
     #[test]
     fn warns_when_a_run_app_changed() {
         let directory = std::env::temp_dir().join("openwork-warn-changed-test");
@@ -945,7 +937,6 @@ mod tests {
         let _ = std::fs::remove_dir_all(&directory);
     }
 
-    #[cfg(unix)]
     #[test]
     fn creates_a_file_with_template_flag_first() {
         let directory = std::env::temp_dir().join("openwork-tpl-flagfirst-test");
@@ -963,7 +954,6 @@ mod tests {
         let _ = std::fs::remove_dir_all(&directory);
     }
 
-    #[cfg(unix)]
     #[test]
     fn compiles_with_force_flag_alone() {
         let directory = std::env::temp_dir().join("openwork-compile-force-alone-test");
@@ -992,7 +982,6 @@ mod tests {
         let _ = std::fs::remove_dir_all(&directory);
     }
 
-    #[cfg(unix)]
     #[test]
     fn reports_a_create_failure_in_a_missing_directory() {
         let path = std::env::temp_dir().join("no-such-dir-xyz").join("out.ow");
@@ -1000,7 +989,6 @@ mod tests {
         assert!(error.contains("could not create"));
     }
 
-    #[cfg(unix)]
     #[test]
     fn reports_a_format_write_failure() {
         let directory = std::env::temp_dir().join("openwork-fmt-write-fail-test");
@@ -1035,7 +1023,6 @@ mod tests {
         let _ = std::fs::remove_dir_all(&directory);
     }
 
-    #[cfg(unix)]
     #[test]
     fn reports_a_compile_create_failure() {
         let directory = std::env::temp_dir().join("openwork-compile-create-fail-test");
@@ -1054,7 +1041,6 @@ mod tests {
         let _ = std::fs::remove_dir_all(&directory);
     }
 
-    #[cfg(unix)]
     #[test]
     fn reports_multiple_failed_info_files() {
         let dir = "/tmp/no-such-dir-xyz-info";
@@ -1067,7 +1053,6 @@ mod tests {
         assert!(error.contains("of 2 files failed"));
     }
 
-    #[cfg(unix)]
     #[test]
     fn reports_multiple_failed_files() {
         let error = execute(&[
@@ -1079,7 +1064,6 @@ mod tests {
         assert!(error.contains("of 2 files failed"));
     }
 
-    #[cfg(unix)]
     #[test]
     fn reports_a_create_write_failure() {
         // A path whose parent is a file, so creation fails on every platform.
@@ -1093,7 +1077,6 @@ mod tests {
         assert!(error.contains("could not create") || error.contains("could not write"));
     }
 
-    #[cfg(unix)]
     #[test]
     fn reports_a_stray_certificate_without_force() {
         let directory = std::env::temp_dir().join("openwork-stray-cert-test");
@@ -1121,7 +1104,6 @@ mod tests {
         let _ = std::fs::remove_dir_all(&directory);
     }
 
-    #[cfg(unix)]
     #[test]
     fn rejects_an_unknown_template() {
         let directory = std::env::temp_dir().join("openwork-template-test");
@@ -1140,14 +1122,12 @@ mod tests {
         let _ = std::fs::remove_dir_all(&directory);
     }
 
-    #[cfg(unix)]
     #[test]
     fn reports_a_missing_file_for_format() {
         let error = execute(&["fmt".to_owned(), "/no/such/file.ow".to_owned()]).unwrap_err();
         assert!(error.contains("could not read"));
     }
 
-    #[cfg(unix)]
     #[test]
     fn formats_source_with_strings_and_comments() {
         let source = "# c\nprint \"a{b}\"\nif true {\nprint 1\n}\n";
@@ -1155,7 +1135,6 @@ mod tests {
         assert!(formatted.contains("print \"a{b}\""));
     }
 
-    #[cfg(unix)]
     #[test]
     fn formats_empty_lines_and_negative_depth() {
         let source = "}\n\nprint 1\n";
@@ -1163,7 +1142,6 @@ mod tests {
         assert!(formatted.contains("print 1"));
     }
 
-    #[cfg(unix)]
     #[test]
     fn formats_without_trailing_newline() {
         let crlf = format_source("print 1\r\n");
@@ -1176,7 +1154,6 @@ mod tests {
         let _ = crlf_no_nl;
     }
 
-    #[cfg(unix)]
     #[test]
     fn formats_leading_closing_braces_with_spaces() {
         let source = "} }\nprint 1\n";
@@ -1184,7 +1161,6 @@ mod tests {
         assert!(formatted.contains("print 1"));
     }
 
-    #[cfg(unix)]
     #[test]
     fn formats_escaped_strings_in_brace_delta() {
         let source = "print \"a\\\"{b}\"\n";
@@ -1192,7 +1168,6 @@ mod tests {
         assert!(formatted.contains("print"));
     }
 
-    #[cfg(unix)]
     #[test]
     fn project_name_errors_for_a_root_path() {
         // A path with no file name and no canonical name yields an error.
@@ -1201,7 +1176,6 @@ mod tests {
         let _ = result;
     }
 
-    #[cfg(unix)]
     #[test]
     fn info_prints_multiple_certificates() {
         let directory = std::env::temp_dir().join("openwork-info-multi-test");
@@ -1239,7 +1213,6 @@ mod tests {
         let _ = std::fs::remove_dir_all(&directory2);
     }
 
-    #[cfg(unix)]
     #[test]
     fn compile_refuses_to_overwrite_without_force() {
         let directory = std::env::temp_dir().join("openwork-compile-overwrite-test");
@@ -1265,7 +1238,6 @@ mod tests {
         let _ = std::fs::remove_dir_all(&directory);
     }
 
-    #[cfg(unix)]
     #[test]
     fn compile_refuses_to_overwrite_certificate_without_force() {
         let directory = std::env::temp_dir().join("openwork-compile-cert-overwrite-test");

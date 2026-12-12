@@ -204,6 +204,69 @@ print replace("a-b-c", "-", "+")
     }
 
     #[test]
+    fn rejects_parser_errors() {
+        // duplicate function definition
+        assert!(check("fn f() { }\nfn f() { }").is_err());
+        // duplicate parameter
+        assert!(check("fn f(x, x) { }").is_err());
+        // variable already defined in block
+        assert!(check("let x = 1\nlet x = 2").is_err());
+        // duplicate parameter in validation
+        assert!(check("fn f(x) { let x = 1\nprint x }").is_err());
+        // unexpected closing brace
+        assert!(check("print 1\n}").is_err());
+        // missing separator between statements
+        assert!(check("print 1 print 2").is_err());
+        // expected a statement
+        assert!(check("123").is_err());
+        // unknown statement
+        assert!(check("foo 1").is_err());
+        // expected variable name
+        assert!(check("let 1 = 2").is_err());
+        // expected loop variable
+        assert!(check("for 1 in 1..2 { print 1 }").is_err());
+        // expected in
+        assert!(check("for i 1..2 { print i }").is_err());
+        // expected function name
+        assert!(check("fn 1() { }").is_err());
+        // duplicate parameter at parse time
+        assert!(check("fn f(x, x) { }").is_err());
+        // expected parameter name
+        assert!(check("fn f(1) { }").is_err());
+        // return without value inside a function
+        assert!(check("fn f() { return }\nprint f()").is_ok());
+        // expected an expression
+        assert!(check("print (").is_err());
+        // unclosed paren
+        assert!(check("print (1 + 2").is_err());
+        // empty list
+        assert!(check("print []").is_ok());
+        // expected an expression
+        assert!(check("print @").is_err());
+        // consume failure: missing opening paren
+        assert!(check("fn f { }").is_err());
+        // block nesting limit
+        let mut deep = String::new();
+        for _ in 0..130 {
+            deep.push_str("if true {");
+        }
+        for _ in 0..130 {
+            deep.push('}');
+        }
+        assert!(check(&deep).is_err());
+        // expression nesting limit
+        let mut expr = String::new();
+        for _ in 0..130 {
+            expr.push('(');
+        }
+        expr.push('1');
+        for _ in 0..130 {
+            expr.push(')');
+        }
+        assert!(check(&format!("print {expr}")).is_err());
+    }
+
+    #[test]
     fn rejects_text_that_is_not_a_number() {
         let mut output = Vec::new();
 
@@ -713,6 +776,106 @@ if n == 1 {
     }
 
     #[test]
+    fn reports_a_print_that_cannot_be_written() {
+        let program = super::compile("print 1").unwrap();
+        let mut runtime = Runtime::new(10);
+        let error = runtime
+            .execute(&program, &[], &mut BrokenWriter)
+            .unwrap_err();
+        assert_eq!(error.line, 1);
+        assert_eq!(error.message, "could not write output: output closed");
+    }
+
+    #[test]
+    fn reports_a_set_to_an_undefined_variable() {
+        assert_eq!(error_of("set x = 1").message, "variable `x` is not defined");
+    }
+
+    #[test]
+    fn reports_an_undefined_variable_in_an_expression() {
+        assert_eq!(error_of("print x").message, "variable `x` is not defined");
+    }
+
+    #[test]
+    fn short_circuits_and_without_evaluating_the_right_side() {
+        assert_eq!(run_output("print (false and (1 / 0 == 1))"), "false\n");
+    }
+
+    #[test]
+    fn short_circuits_or_without_evaluating_the_right_side() {
+        assert_eq!(run_output("print (true or (1 / 0 == 1))"), "true\n");
+    }
+
+    #[test]
+    fn returns_zero_from_a_bare_return() {
+        let source = "fn f() {\n  return\n}\nprint f()\n";
+        assert_eq!(run_output(source), "0\n");
+    }
+
+    #[test]
+    fn returns_zero_from_a_function_without_return() {
+        let source = "fn f() {\n  print 1\n}\nprint f()\n";
+        assert_eq!(run_output(source), "1\n0\n");
+    }
+
+    #[test]
+    fn propagates_a_return_from_a_while_loop() {
+        let source = "fn f() {\n  let i = 0\n  while i < 3 {\n    set i = i + 1\n    if i == 2 { return i }\n  }\n  return 0\n}\nprint f()\n";
+        assert_eq!(run_output(source), "2\n");
+    }
+
+    #[test]
+    fn propagates_a_return_from_a_for_loop() {
+        let source = "fn f() {\n  for i in 1..4 {\n    if i == 2 { return i }\n  }\n  return 0\n}\nprint f()\n";
+        assert_eq!(run_output(source), "2\n");
+    }
+
+    #[test]
+    fn reports_type_errors_for_builtins() {
+        assert_eq!(
+            error_of("print len(42)").message,
+            "`len` expects a string or list argument"
+        );
+        assert_eq!(
+            error_of("print (1 + \"a\")").message,
+            "`+` expects two numbers or two strings"
+        );
+        assert_eq!(error_of("print foo()").message, "unknown function `foo`");
+    }
+
+    #[test]
+    fn evaluates_non_short_circuit_boolean_operators() {
+        assert_eq!(run_output("print (true and (1 == 1))"), "true\n");
+        assert_eq!(run_output("print (false or (1 == 1))"), "true\n");
+        assert_eq!(run_output("print (1 != 2)"), "true\n");
+    }
+
+    #[test]
+    fn strips_a_carriage_return_from_input() {
+        let program = super::compile("print input()\n").unwrap();
+        let mut output = Vec::new();
+        let mut runtime =
+            super::Runtime::default().with_input(Box::new(std::io::Cursor::new(b"Ada\r\n")));
+        runtime.execute(&program, &[], &mut output).unwrap();
+        assert_eq!(String::from_utf8(output).unwrap(), "Ada\n");
+    }
+
+    #[test]
+    fn finds_an_empty_part_at_the_start() {
+        assert_eq!(run_output("print index(\"abc\", \"\")"), "0\n");
+    }
+
+    #[test]
+    fn reads_input_from_standard_input_at_eof() {
+        let program = super::compile("print input()\n").unwrap();
+        let mut output = Vec::new();
+        let mut runtime = super::Runtime::default();
+        let result = runtime.execute(&program, &[], &mut output);
+        // stdin may be closed in the test runner; either way no panic.
+        let _ = result;
+    }
+
+    #[test]
     fn reports_numeric_domain_errors_with_the_reason() {
         assert_eq!(
             error_of("print gcd(-5, 10)").message,
@@ -911,5 +1074,11 @@ if n == 1 {
     fn error_of(source: &str) -> Error {
         let mut output = Vec::new();
         run(source, &mut output).unwrap_err()
+    }
+
+    fn run_output(source: &str) -> String {
+        let mut output = Vec::new();
+        run(source, &mut output).unwrap();
+        String::from_utf8(output).unwrap()
     }
 }

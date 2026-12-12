@@ -740,7 +740,7 @@ mod tests {
     #[test]
     fn round_trips_escaped_strings() {
         let directory = new_directory("openwork-certificate-escape-test");
-        let app = directory.join("a\"b.ow");
+        let app = directory.join("app.ow");
         std::fs::write(&app, b"print 1\n").unwrap();
         let certificate = Certificate::new("a\"b.ow", "p\\q\n\r\t", b"print 1\n");
         let json = certificate.to_json();
