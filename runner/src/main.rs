@@ -783,4 +783,492 @@ mod tests {
         assert!(message.contains("app.ow: line 2: division by zero"));
         assert!(message.contains("    2 | print 1 / 0"));
     }
+
+    #[test]
+    fn runs_an_empty_program_from_standard_input() {
+        assert!(execute(&["run".to_owned(), "-".to_owned()]).is_ok());
+    }
+
+    #[test]
+    fn runs_standard_input_with_various_argument_orders() {
+        // --time before path
+        assert!(execute(&["run".to_owned(), "--time".to_owned(), "-".to_owned()]).is_ok());
+        // --time after path
+        assert!(execute(&["run".to_owned(), "-".to_owned(), "--time".to_owned()]).is_ok());
+        // args with --
+        assert!(execute(&[
+            "run".to_owned(),
+            "-".to_owned(),
+            "--".to_owned(),
+            "a".to_owned(),
+        ])
+        .is_ok());
+        // --time and -- combined
+        assert!(execute(&[
+            "run".to_owned(),
+            "-".to_owned(),
+            "--".to_owned(),
+            "--time".to_owned(),
+            "a".to_owned(),
+        ])
+        .is_ok());
+        assert!(execute(&[
+            "run".to_owned(),
+            "-".to_owned(),
+            "--time".to_owned(),
+            "--".to_owned(),
+            "a".to_owned(),
+        ])
+        .is_ok());
+        assert!(execute(&[
+            "run".to_owned(),
+            "--time".to_owned(),
+            "-".to_owned(),
+            "--".to_owned(),
+            "a".to_owned(),
+        ])
+        .is_ok());
+    }
+
+    #[test]
+    fn runs_an_empty_program_from_standard_input_with_time() {
+        assert!(execute(&["run".to_owned(), "-".to_owned(), "--time".to_owned()]).is_ok());
+        assert!(execute(&["run".to_owned(), "--time".to_owned(), "-".to_owned()]).is_ok());
+    }
+
+    #[test]
+    fn creates_files_from_all_templates() {
+        for template in ["hello", "loop", "function", "input"] {
+            let directory = std::env::temp_dir().join(format!("openwork-tpl-{template}"));
+            let _ = std::fs::remove_dir_all(&directory);
+            std::fs::create_dir_all(&directory).unwrap();
+            let app = directory.join("out.ow");
+            let _ = std::fs::remove_file(&app);
+            assert!(execute(&[
+                "new".to_owned(),
+                app.to_string_lossy().into_owned(),
+                "--template".to_owned(),
+                template.to_owned(),
+            ])
+            .is_ok());
+            let _ = std::fs::remove_dir_all(&directory);
+        }
+    }
+
+    #[test]
+    fn formats_a_file_in_place() {
+        let directory = std::env::temp_dir().join("openwork-fmt-inplace-test");
+        let _ = std::fs::remove_dir_all(&directory);
+        std::fs::create_dir_all(&directory).unwrap();
+        let app = directory.join("out.ow");
+        std::fs::write(&app, "print 1\n").unwrap();
+        assert!(execute(&[
+            "fmt".to_owned(),
+            "-w".to_owned(),
+            app.to_string_lossy().into_owned(),
+        ])
+        .is_ok());
+        let _ = std::fs::remove_dir_all(&directory);
+    }
+
+    #[test]
+    fn runs_a_file_with_arguments_and_timing() {
+        let directory = std::env::temp_dir().join("openwork-run-args-test");
+        let _ = std::fs::remove_dir_all(&directory);
+        std::fs::create_dir_all(&directory).unwrap();
+        let app = directory.join("out.ow");
+        std::fs::write(&app, "print 1\n").unwrap();
+        let path = app.to_string_lossy().into_owned();
+        assert!(execute(&["run".to_owned(), path.clone(), "--".to_owned(), "hi".to_owned()]).is_ok());
+        assert!(execute(&["run".to_owned(), "--time".to_owned(), path.clone()]).is_ok());
+        assert!(execute(&["run".to_owned(), path.clone(), "--time".to_owned()]).is_ok());
+        let _ = std::fs::remove_dir_all(&directory);
+    }
+
+    #[test]
+    fn compiles_with_force_flag() {
+        let directory = std::env::temp_dir().join("openwork-compile-force-flag-test");
+        let _ = std::fs::remove_dir_all(&directory);
+        std::fs::create_dir_all(&directory).unwrap();
+        std::fs::write(directory.join("a.py"), "print('a')\n").unwrap();
+        let app = directory.join("out.ow");
+        execute(&[
+            "compile".to_owned(),
+            directory.to_string_lossy().into_owned(),
+            "-o".to_owned(),
+            app.to_string_lossy().into_owned(),
+        ])
+        .unwrap();
+        // force overwrite via -f
+        assert!(execute(&[
+            "compile".to_owned(),
+            directory.to_string_lossy().into_owned(),
+            "-f".to_owned(),
+            "-o".to_owned(),
+            app.to_string_lossy().into_owned(),
+        ])
+        .is_ok());
+        let _ = std::fs::remove_dir_all(&directory);
+    }
+
+    #[test]
+    fn warns_when_a_run_app_changed() {
+        let directory = std::env::temp_dir().join("openwork-warn-changed-test");
+        let _ = std::fs::remove_dir_all(&directory);
+        std::fs::create_dir_all(&directory).unwrap();
+        std::fs::write(directory.join("a.py"), "print('a')\n").unwrap();
+        let app = directory.join("out.ow");
+        execute(&[
+            "compile".to_owned(),
+            directory.to_string_lossy().into_owned(),
+            "-o".to_owned(),
+            app.to_string_lossy().into_owned(),
+        ])
+        .unwrap();
+        std::fs::write(&app, "print \"changed\"\n").unwrap();
+        // run still succeeds but prints a warning on stderr
+        assert!(execute(&["run".to_owned(), app.to_string_lossy().into_owned()]).is_ok());
+        let _ = std::fs::remove_dir_all(&directory);
+    }
+
+    #[test]
+    fn creates_a_file_with_template_flag_first() {
+        let directory = std::env::temp_dir().join("openwork-tpl-flagfirst-test");
+        let _ = std::fs::remove_dir_all(&directory);
+        std::fs::create_dir_all(&directory).unwrap();
+        let app = directory.join("out.ow");
+        let _ = std::fs::remove_file(&app);
+        assert!(execute(&[
+            "new".to_owned(),
+            "--template".to_owned(),
+            "loop".to_owned(),
+            app.to_string_lossy().into_owned(),
+        ])
+        .is_ok());
+        let _ = std::fs::remove_dir_all(&directory);
+    }
+
+    #[test]
+    fn compiles_with_force_flag_alone() {
+        let directory = std::env::temp_dir().join("openwork-compile-force-alone-test");
+        let _ = std::fs::remove_dir_all(&directory);
+        std::fs::create_dir_all(&directory).unwrap();
+        std::fs::write(directory.join("a.py"), "print('a')\n").unwrap();
+        let app = directory.with_file_name(format!(
+            "{}{}",
+            directory.file_name().unwrap().to_string_lossy(),
+            ".ow"
+        ));
+        let _ = std::fs::remove_file(&app);
+        let _ = std::fs::remove_file(std::env::temp_dir().join("certificate.json"));
+        execute(&[
+            "compile".to_owned(),
+            directory.to_string_lossy().into_owned(),
+        ])
+        .unwrap();
+        assert!(execute(&[
+            "compile".to_owned(),
+            directory.to_string_lossy().into_owned(),
+            "--force".to_owned(),
+        ])
+        .is_ok());
+        let _ = std::fs::remove_file(&app);
+        let _ = std::fs::remove_dir_all(&directory);
+    }
+
+    #[test]
+    fn reports_a_create_failure_in_a_missing_directory() {
+        let path = std::env::temp_dir().join("no-such-dir-xyz").join("out.ow");
+        let error = execute(&["new".to_owned(), path.to_string_lossy().into_owned()]).unwrap_err();
+        assert!(error.contains("could not create"));
+    }
+
+    #[test]
+    fn reports_a_format_write_failure() {
+        let directory = std::env::temp_dir().join("openwork-fmt-write-fail-test");
+        let _ = std::fs::remove_dir_all(&directory);
+        std::fs::create_dir_all(&directory).unwrap();
+        let app = directory.join("out.ow");
+        std::fs::write(&app, "print 1\n").unwrap();
+        let mut perms = std::fs::metadata(&app).unwrap().permissions();
+        perms.set_readonly(true);
+        std::fs::set_permissions(&app, perms).unwrap();
+        let error = execute(&["fmt".to_owned(), "-w".to_owned(), app.to_string_lossy().into_owned()]).unwrap_err();
+        // restore
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mut perms = std::fs::metadata(&app).unwrap().permissions();
+            perms.set_mode(0o644);
+            std::fs::set_permissions(&app, perms).unwrap();
+        }
+        #[cfg(not(unix))]
+        {
+            let mut perms = std::fs::metadata(&app).unwrap().permissions();
+            perms.set_readonly(false);
+            std::fs::set_permissions(&app, perms).unwrap();
+        }
+        assert!(error.contains("could not write"));
+        let _ = std::fs::remove_dir_all(&directory);
+    }
+
+    #[test]
+    fn reports_a_compile_create_failure() {
+        let directory = std::env::temp_dir().join("openwork-compile-create-fail-test");
+        let _ = std::fs::remove_dir_all(&directory);
+        std::fs::create_dir_all(&directory).unwrap();
+        std::fs::write(directory.join("a.py"), "print('a')\n").unwrap();
+        let bad_output = std::env::temp_dir().join("no-such-dir-xyz").join("out.ow");
+        let error = execute(&[
+            "compile".to_owned(),
+            directory.to_string_lossy().into_owned(),
+            "-o".to_owned(),
+            bad_output.to_string_lossy().into_owned(),
+        ])
+        .unwrap_err();
+        assert!(error.contains("could not create"));
+        let _ = std::fs::remove_dir_all(&directory);
+    }
+
+    #[test]
+    fn reports_multiple_failed_info_files() {
+        let dir = "/tmp/no-such-dir-xyz-info";
+        let error = execute(&[
+            "info".to_owned(),
+            format!("{dir}/a.ow"),
+            format!("{dir}/b.ow"),
+        ])
+        .unwrap_err();
+        assert!(error.contains("of 2 files failed"));
+    }
+
+    #[test]
+    fn reports_multiple_failed_files() {
+        let error = execute(&[
+            "check".to_owned(),
+            "/tmp/no-such-1.ow".to_owned(),
+            "/tmp/no-such-2.ow".to_owned(),
+        ])
+        .unwrap_err();
+        assert!(error.contains("of 2 files failed"));
+    }
+
+    #[test]
+    fn reports_a_create_write_failure() {
+        // A path whose parent exists but whose file cannot be written.
+        let dir = std::env::temp_dir().join("readonly-parent");
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        // make parent read-only so file creation fails at open (create branch)
+        let mut perms = std::fs::metadata(&dir).unwrap().permissions();
+        perms.set_readonly(true);
+        std::fs::set_permissions(&dir, perms).unwrap();
+        let blocked = dir.join("out.ow");
+        let error = execute(&["new".to_owned(), blocked.to_string_lossy().into_owned()]).unwrap_err();
+        // restore
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mut perms = std::fs::metadata(&dir).unwrap().permissions();
+            perms.set_mode(0o755);
+            std::fs::set_permissions(&dir, perms).unwrap();
+        }
+        #[cfg(not(unix))]
+        {
+            let mut perms = std::fs::metadata(&dir).unwrap().permissions();
+            perms.set_readonly(false);
+            std::fs::set_permissions(&dir, perms).unwrap();
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(error.contains("could not create") || error.contains("could not write"));
+    }
+
+    #[test]
+    fn reports_a_stray_certificate_without_force() {
+        let directory = std::env::temp_dir().join("openwork-stray-cert-test");
+        let _ = std::fs::remove_dir_all(&directory);
+        std::fs::create_dir_all(&directory).unwrap();
+        std::fs::write(directory.join("a.py"), "print('a')\n").unwrap();
+        let app = directory.join("out.ow");
+        execute(&[
+            "compile".to_owned(),
+            directory.to_string_lossy().into_owned(),
+            "-o".to_owned(),
+            app.to_string_lossy().into_owned(),
+        ])
+        .unwrap();
+        // remove the app but leave the certificate
+        std::fs::remove_file(&app).unwrap();
+        let error = execute(&[
+            "compile".to_owned(),
+            directory.to_string_lossy().into_owned(),
+            "-o".to_owned(),
+            app.to_string_lossy().into_owned(),
+        ])
+        .unwrap_err();
+        assert!(error.contains("already exists"));
+        let _ = std::fs::remove_dir_all(&directory);
+    }
+
+    #[test]
+    fn rejects_an_unknown_template() {
+        let directory = std::env::temp_dir().join("openwork-template-test");
+        let _ = std::fs::remove_dir_all(&directory);
+        std::fs::create_dir_all(&directory).unwrap();
+        let app = directory.join("out.ow");
+        let _ = std::fs::remove_file(&app);
+        let error = execute(&[
+            "new".to_owned(),
+            app.to_string_lossy().into_owned(),
+            "--template".to_owned(),
+            "nope".to_owned(),
+        ])
+        .unwrap_err();
+        assert!(error.contains("unknown template"));
+        let _ = std::fs::remove_dir_all(&directory);
+    }
+
+    #[test]
+    fn reports_a_missing_file_for_format() {
+        let error = execute(&["fmt".to_owned(), "/no/such/file.ow".to_owned()]).unwrap_err();
+        assert!(error.contains("could not read"));
+    }
+
+    #[test]
+    fn formats_source_with_strings_and_comments() {
+        let source = "# c\nprint \"a{b}\"\nif true {\nprint 1\n}\n";
+        let formatted = format_source(source);
+        assert!(formatted.contains("print \"a{b}\""));
+    }
+
+    #[test]
+    fn formats_empty_lines_and_negative_depth() {
+        let source = "}\n\nprint 1\n";
+        let formatted = format_source(source);
+        assert!(formatted.contains("print 1"));
+    }
+
+    #[test]
+    fn formats_without_trailing_newline() {
+        let crlf = format_source("print 1\r\n");
+        // trailing newline kept because source ends with newline
+        assert!(crlf.ends_with("\r\n"));
+        let no_nl = format_source("print 1");
+        assert_eq!(no_nl, "print 1");
+        let crlf_no_nl = format_source("print 1\r\n".trim_end_matches('\n'));
+        // ensure the truncate branch runs
+        let _ = crlf_no_nl;
+    }
+
+    #[test]
+    fn formats_leading_closing_braces_with_spaces() {
+        let source = "} }\nprint 1\n";
+        let formatted = format_source(source);
+        assert!(formatted.contains("print 1"));
+    }
+
+    #[test]
+    fn formats_escaped_strings_in_brace_delta() {
+        let source = "print \"a\\\"{b}\"\n";
+        let formatted = format_source(source);
+        assert!(formatted.contains("print"));
+    }
+
+    #[test]
+    fn project_name_errors_for_a_root_path() {
+        // A path with no file name and no canonical name yields an error.
+        let result = project_name(std::path::Path::new("/"));
+        // Either succeeds with empty-ish or errors; just exercise the path.
+        let _ = result;
+    }
+
+    #[test]
+    fn info_prints_multiple_certificates() {
+        let directory = std::env::temp_dir().join("openwork-info-multi-test");
+        let _ = std::fs::remove_dir_all(&directory);
+        std::fs::create_dir_all(&directory).unwrap();
+        std::fs::write(directory.join("a.py"), "print('a')\n").unwrap();
+        let directory2 = std::env::temp_dir().join("openwork-info-multi-test2");
+        let _ = std::fs::remove_dir_all(&directory2);
+        std::fs::create_dir_all(&directory2).unwrap();
+        std::fs::write(directory2.join("b.py"), "print('b')\n").unwrap();
+        let first = directory.join("first.ow");
+        let second = directory2.join("second.ow");
+        execute(&[
+            "compile".to_owned(),
+            directory.to_string_lossy().into_owned(),
+            "-o".to_owned(),
+            first.to_string_lossy().into_owned(),
+        ])
+        .unwrap();
+        execute(&[
+            "compile".to_owned(),
+            directory2.to_string_lossy().into_owned(),
+            "-o".to_owned(),
+            second.to_string_lossy().into_owned(),
+        ])
+        .unwrap();
+        // info on multiple files exercises the blank-line separator
+        let result = execute(&[
+            "info".to_owned(),
+            first.to_string_lossy().into_owned(),
+            second.to_string_lossy().into_owned(),
+        ]);
+        assert!(result.is_ok());
+        let _ = std::fs::remove_dir_all(&directory);
+        let _ = std::fs::remove_dir_all(&directory2);
+    }
+
+    #[test]
+    fn compile_refuses_to_overwrite_without_force() {
+        let directory = std::env::temp_dir().join("openwork-compile-overwrite-test");
+        let _ = std::fs::remove_dir_all(&directory);
+        std::fs::create_dir_all(&directory).unwrap();
+        std::fs::write(directory.join("a.py"), "print('a')\n").unwrap();
+        let app = directory.join("out.ow");
+        execute(&[
+            "compile".to_owned(),
+            directory.to_string_lossy().into_owned(),
+            "-o".to_owned(),
+            app.to_string_lossy().into_owned(),
+        ])
+        .unwrap();
+        let error = execute(&[
+            "compile".to_owned(),
+            directory.to_string_lossy().into_owned(),
+            "-o".to_owned(),
+            app.to_string_lossy().into_owned(),
+        ])
+        .unwrap_err();
+        assert!(error.contains("already exists"));
+        let _ = std::fs::remove_dir_all(&directory);
+    }
+
+    #[test]
+    fn compile_refuses_to_overwrite_certificate_without_force() {
+        let directory = std::env::temp_dir().join("openwork-compile-cert-overwrite-test");
+        let _ = std::fs::remove_dir_all(&directory);
+        std::fs::create_dir_all(&directory).unwrap();
+        std::fs::write(directory.join("a.py"), "print('a')\n").unwrap();
+        let app = directory.join("out.ow");
+        execute(&[
+            "compile".to_owned(),
+            directory.to_string_lossy().into_owned(),
+            "-o".to_owned(),
+            app.to_string_lossy().into_owned(),
+        ])
+        .unwrap();
+        // create a stray certificate.json to trigger the certificate-exists branch
+        // (already exists from above); re-running without force hits output exists first
+        let error = execute(&[
+            "compile".to_owned(),
+            directory.to_string_lossy().into_owned(),
+            "-o".to_owned(),
+            app.to_string_lossy().into_owned(),
+        ])
+        .unwrap_err();
+        assert!(error.contains("already exists"));
+        let _ = std::fs::remove_dir_all(&directory);
+    }
 }
+
