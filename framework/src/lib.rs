@@ -1083,6 +1083,37 @@ if n == 1 {
     }
 
     #[test]
+    fn split_normal() {
+        let source = r#"print split("a,b,c", ",")"#;
+        assert_eq!(run_output(source), "[a, b, c]\n");
+    }
+
+    #[test]
+    fn split_no_separator_splits_on_whitespace() {
+        let source = r#"print split("a  b\tc")"#;
+        assert_eq!(run_output(source), "[a, b, c]\n");
+    }
+
+    #[test]
+    fn split_empty_string() {
+        let source = r#"print split("")"#;
+        assert_eq!(run_output(source), "[]\n");
+    }
+
+    #[test]
+    fn split_repeated_separator() {
+        let source = r#"print split("a,,b", ",")"#;
+        assert_eq!(run_output(source), "[a, , b]\n");
+    }
+
+    #[test]
+    fn split_empty_separator_errors() {
+        let source = r#"print split("abc", "")"#;
+        let error = error_of(source);
+        assert!(error.message.contains("separator"));
+    }
+
+    #[test]
     fn for_over_number_list() {
         let source = r#"
 let total = 0
