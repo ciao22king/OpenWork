@@ -993,6 +993,68 @@ if n == 1 {
     }
 
     #[test]
+    fn supports_default_parameter_values() {
+        assert_eq!(
+            run_output("fn f(a, b = 10) { return a + b }\nprint f(5)\n"),
+            "15\n"
+        );
+        assert_eq!(
+            run_output("fn f(a, b = 10) { return a + b }\nprint f(5, 3)\n"),
+            "8\n"
+        );
+    }
+
+    #[test]
+    fn default_parameter_is_evaluated_per_call() {
+        assert_eq!(
+            run_output(
+                "let x = 5\nfn f(a, b = x + 1) { return a + b }\nset x = 100\nprint f(1)\nprint f(1)\n"
+            ),
+            "102\n102\n"
+        );
+    }
+
+    #[test]
+    fn default_parameter_can_use_an_earlier_parameter() {
+        assert_eq!(
+            run_output("fn f(a, b = a * 2) { return a + b }\nprint f(3)\n"),
+            "9\n"
+        );
+    }
+
+    #[test]
+    fn reports_missing_required_parameter() {
+        let error = error_of("fn f(a, b = 10) { return a + b }\nprint f()");
+        assert_eq!(error.line, 2);
+        assert_eq!(error.message, "function `f` is missing argument `a`");
+    }
+
+    #[test]
+    fn rejects_default_before_required_parameter() {
+        let error = check("fn f(a = 1, b) { return a + b }").unwrap_err();
+        assert!(error.message.contains("without a default cannot follow"));
+    }
+
+    #[test]
+    fn reports_too_many_arguments_with_default_params() {
+        let error = error_of("fn f(a, b = 10) { return a + b }\nprint f(1, 2, 3)");
+        assert_eq!(error.line, 2);
+        assert_eq!(error.message, "function `f` expects at most 2 arguments");
+    }
+
+    #[test]
+    fn reports_runtime_and_syntax_errors_with_correct_lines() {
+        assert_eq!(error_of("print 1\nprint 1 / 0").line, 2);
+        assert_eq!(error_of("print 1\nprint num(\"abc\")").line, 2);
+        assert_eq!(error_of("print 1\nprint [1, 2][5]").line, 2);
+        assert_eq!(error_of("print 1\nprint read(\"nope.txt\")").line, 2);
+        assert_eq!(error_of("print 1\nprint x").line, 2);
+        assert_eq!(error_of("print 1\nprint (1 + 2").line, 2);
+        assert_eq!(error_of("print 1\nfor i in 1..3 print i").line, 2);
+        assert_eq!(error_of("fn f(a) { return a }\nprint 1\nprint f(1, 2)").line, 3);
+    }
+
+    #[test]
     fn rejects_bad_builtin_arguments_with_clear_messages() {
         assert_eq!(
             error_of("print append(1, 2)").message,
