@@ -164,3 +164,16 @@ A Rust host can give `input()` its own reader with
 
 The current runtime focuses on portable console apps. Native GUI toolkits,
 networking, filesystem APIs, and sandboxing are not included.
+
+## Portable bundles (GitHub Actions)
+
+The release workflow (`.github/workflows/release.yml`) builds `ow` and
+`ow-translate` for Linux, Windows, and macOS, compiles `sample/` into
+`sample.ow`, and packages each platform as a zip/tarball containing the
+binary, the `.ow` file, the sources, and a double-click launcher
+(`run-sample.bat`, `run-sample.command`, or `run-sample.sh`). Extract the
+archive and run the launcher to open the app without installing the CLI.
+
+On Windows you can also register `.ow` files with the bundled runner by
+running `register-ow-windows.bat` as Administrator; after that, double-clicking
+any `.ow` file opens it with `ow run`.

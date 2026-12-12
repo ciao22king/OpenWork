@@ -33,3 +33,18 @@ jobs:
       - name: Build the Go translator next to the runner
         working-directory: go
         run: go build -o ../target/release/ ./cmd/ow-translate
+      - name: Compile the sample project into a .ow file
+        shell: bash
+        run: |
+          OW=target/release/ow
+          [ -f target/release/ow.exe ] && OW=target/release/ow.exe
+          TRANS=target/release/ow-translate
+          [ -f target/release/ow-translate.exe ] && TRANS=target/release/ow-translate.exe
+          PATH="$PWD/target/release:$PATH" OW_TRANSLATOR="$PWD/$TRANS" \
+            "$OW" compile ./sample -o "${RUNNER_TEMP}/sample.ow"
+      - name: Run the compiled .ow file
+        shell: bash
+        run: |
+          OW=target/release/ow
+          [ -f target/release/ow.exe ] && OW=target/release/ow.exe
+          "$OW" run "${RUNNER_TEMP}/sample.ow"

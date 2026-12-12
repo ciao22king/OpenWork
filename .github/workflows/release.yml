@@ -1,0 +1,129 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.21"
+      - name: Build Rust runner
+        run: cargo build --release -p openwork-runner
+      - name: Build Go translator
+        working-directory: go
+        run: go build -o ../target/release/ ./cmd/ow-translate
+      - name: Upload binaries
+        uses: actions/upload-artifact@v4
+        with:
+          name: binaries-${{ matrix.os }}
+          path: |
+            target/release/ow*
+            target/release/ow-translate*
+          if-no-files-found: error
+
+  compile:
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Download Linux binaries
+        uses: actions/download-artifact@v4
+        with:
+          name: binaries-ubuntu-latest
+          path: bin
+      - name: Make binaries executable
+        run: chmod +x bin/ow bin/ow-translate
+      - name: Compile sample project into .ow
+        run: |
+          mkdir -p dist
+          PATH="$PWD/bin:$PATH" OW_TRANSLATOR="$PWD/bin/ow-translate" \
+            ./bin/ow compile ./sample -o dist/sample.ow
+      - name: Upload compiled .ow
+        uses: actions/upload-artifact@v4
+        with:
+          name: compiled-ow
+          path: |
+            dist/sample.ow
+            sample/
+
+  package:
+    needs: [build, compile]
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Download binaries
+        uses: actions/download-artifact@v4
+        with:
+          name: binaries-${{ matrix.os }}
+          path: pkg/bin
+      - name: Download compiled .ow
+        uses: actions/download-artifact@v4
+        with:
+          name: compiled-ow
+          path: pkg
+      - name: Flatten binaries
+        shell: bash
+        run: |
+          mv pkg/bin/* pkg/
+          rmdir pkg/bin
+      - name: Add launchers
+        shell: bash
+        run: |
+          cp scripts/run-sample.sh pkg/ 2>/dev/null || true
+          cp scripts/run-sample.command pkg/ 2>/dev/null || true
+          cp scripts/run-sample.bat pkg/ 2>/dev/null || true
+          cp scripts/register-ow-windows.bat pkg/ 2>/dev/null || true
+          chmod +x pkg/run-sample.sh pkg/run-sample.command 2>/dev/null || true
+      - name: Create archive
+        shell: bash
+        run: |
+          cd pkg
+          if [[ "${{ matrix.os }}" == "windows-latest" ]]; then
+            powershell -Command "Compress-Archive -Path * -DestinationPath ../openwork-${{ matrix.os }}.zip"
+          else
+            tar -czf ../openwork-${{ matrix.os }}.tar.gz .
+          fi
+      - name: Upload package
+        uses: actions/upload-artifact@v4
+        with:
+          name: package-${{ matrix.os }}
+          path: |
+            openwork-ubuntu-latest.*
+            openwork-windows-latest.*
+            openwork-macos-latest.*
+
+  release:
+    needs: package
+    if: startsWith(github.ref, 'refs/tags/')
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download all packages
+        uses: actions/download-artifact@v4
+        with:
+          pattern: package-*
+          merge-multiple: true
+      - name: Publish release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            openwork-*.zip
+            openwork-*.tar.gz
