@@ -167,6 +167,16 @@ arithmetic (`+`, `-`, `*`, `/`, `%`), comparisons, equality, boolean operators
 start..end { ... }` or `for name in list { ... }`, and `fn name(params) { ... }` with `return`.
 
 Function parameters may have default values: `fn greet(name, greeting = "hi") { ... }`. A parameter with a default cannot come before one without. The default is evaluated on every call and may use earlier parameters and outer variables.
+
+`try { ... } catch name { ... }` runs the first block and, if a runtime error happens, runs the second with `name` bound to the error message (a string). Syntax errors are not caught.
+
+```ow
+try {
+  print read("missing.txt")
+} catch e {
+  print "could not read the file: " + e
+}
+```
 Lists use `[a, b]` and indexing `list[index]` (strings support indexing too).
 Inside a loop, `break` leaves it and `continue` starts the next round.
 Strings support `\"`, `\\`, `\n`, `\r`, and `\t`. Statements are separated
