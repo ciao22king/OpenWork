@@ -337,6 +337,7 @@ fn validate_expression(
                     | "cwd"
                     | "env"
                     | "open"
+                    | "read"
             );
             if let Some(arity) = functions.get(name) {
                 if arguments.len() != *arity {
@@ -359,7 +360,7 @@ fn validate_expression(
                     "replace" | "sub" | "clamp" => Some("3 arguments"),
                     "input" => Some("0 or 1 argument"),
                     "os" | "home" | "sep" | "cwd" => Some("0 arguments"),
-                    "env" | "open" => Some("1 argument"),
+                    "env" | "open" | "read" => Some("1 argument"),
                     _ => None,
                 };
                 let expected = expected.expect("builtin has an arity");
@@ -369,7 +370,7 @@ fn validate_expression(
                     "replace" | "sub" | "clamp" => arguments.len() == 3,
                     "input" => arguments.len() <= 1,
                     "os" | "home" | "sep" | "cwd" => arguments.is_empty(),
-                    "env" | "open" => arguments.len() == 1,
+                    "env" | "open" | "read" => arguments.len() == 1,
                     _ => arguments.len() == 1,
                 };
                 if !allowed {

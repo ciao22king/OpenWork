@@ -582,6 +582,16 @@ impl<W: Write> Engine<'_, '_, W> {
                 let path = self.text_argument(&arguments[0], line, name)?;
                 Ok(Value::Boolean((self.opener)(&path)))
             }
+            "read" => {
+                let path = self.text_argument(&arguments[0], line, name)?;
+                match std::fs::read_to_string(&path) {
+                    Ok(contents) => Ok(Value::String(contents)),
+                    Err(error) => Err(Error::new(
+                        line,
+                        format!("`read` cannot read `{path}`: {error}"),
+                    )),
+                }
+            }
             _ => Err(Error::new(line, format!("unknown function `{name}`"))),
         }
     }
