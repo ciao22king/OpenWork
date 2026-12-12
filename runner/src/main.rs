@@ -601,10 +601,17 @@ USAGE:\n\
 mod tests {
     #[test]
     fn version_matches_single_source() {
-        assert_eq!(
-            env!("CARGO_PKG_VERSION").trim(),
-            include_str!("../../go/cmd/ow-translate/VERSION").trim()
-        );
+        let version = include_str!("../../go/cmd/ow-translate/VERSION").trim();
+        assert_eq!(env!("CARGO_PKG_VERSION").trim(), version);
+        let framework_manifest = include_str!("../../framework/Cargo.toml");
+        let framework_version = framework_manifest
+            .lines()
+            .find_map(|line| {
+                let line = line.trim();
+                line.strip_prefix("version = ")?.trim_matches('"').into()
+            })
+            .unwrap();
+        assert_eq!(framework_version, version);
     }
     use super::{execute, format_source, project_name, report, validate_extension};
     use std::path::Path;

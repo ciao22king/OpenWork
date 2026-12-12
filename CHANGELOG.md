@@ -1,0 +1,42 @@
+# Changelog
+
+## Unreleased
+
+### Bug corretti
+
+- Crash per ricorsione: le chiamate di funzione nidificate si fermano con errore dopo 384 chiamate, per non traboccare lo stack nativo.
+- `-0` non viene più stampato come `-0`.
+- Messaggi di errore di `gcd`, `lcm`, `sqrt`, `pow` e `clamp` corretti (argomenti non validi, divisione per zero, dominio).
+- `ow compile ... --force` non sovrascrive più il certificato di un'altra app nella stessa cartella.
+- `ow fmt file -w` scrive il file formattato al posto giusto.
+- `--help` dei sottocomandi (`run`, `check`, `verify`, `info`, `new`, `compile`, `fmt`) mostra l'uso.
+- Argomenti non UTF-8 gestiti senza panic.
+- Pipe chiusa (broken pipe) gestita senza panic.
+- Overflow di `sub` gestito con errore invece di panic.
+- `repeat` con conteggio enorme rifiutato sopra 10 MB.
+- `ow-translate --help` e `-h` stampano l'uso ed escono con codice 0; le opzioni sconosciute danno `invalid option` invece di `stat <opzione>`.
+
+### Test e copertura
+
+- Test del runner Rust per errori e casi limite (aritmetica, funzioni, liste, input, `open`, certificate).
+- Test end-to-end in `scripts/test-cli.sh` con controllo di codice di uscita e testo.
+- Copertura Go del traduttore portata da 89,1% a 98,9% statements.
+- Test di integrazione per il binario `ow-translate` (nessun argomento, `--help`, `-h`, `--version`, opzione sconosciuta, directory mancante, progetto vuoto, progetto valido).
+- Test FFI che chiama il traduttore vero su un piccolo progetto.
+- Confronto tra `ow --version` e `ow-translate --version` in CI.
+
+### CI
+
+- Passo di installazione reale su Ubuntu e macOS: esegue lo script di setup in una cartella temporanea, poi chiama il binario installato con `--version` e `check` su un esempio.
+- Passo CI che confronta le versioni di `ow` e `ow-translate`.
+- Test Go e Rust eseguiti in CI su Linux, macOS e Windows.
+
+### Prestazioni
+
+- (nessuna misurazione di prestazioni in questo ciclo)
+
+### Documentazione
+
+- README aggiornato con la riga di comando di `ow-translate`, i flag e i limiti (ricorsione 384 chiamate, numeri in doppia precisione, `%` col segno del primo numero).
+- Versione unica letta da `go/cmd/ow-translate/VERSION`; `ow` e `ow-translate` stampano la stessa versione.
+- `setup.sh` e `setup.ps1` verificano il risultato del comando `run`.
