@@ -66,6 +66,12 @@ pub(crate) enum BinaryOperator {
 }
 
 #[derive(Debug, Clone)]
+pub(crate) enum ForSource {
+    Range(Expression, Expression),
+    Iterable(Expression),
+}
+
+#[derive(Debug, Clone)]
 pub(crate) enum Statement {
     Let {
         name: String,
@@ -94,8 +100,7 @@ pub(crate) enum Statement {
     },
     For {
         name: String,
-        start: Expression,
-        end: Expression,
+        source: ForSource,
         body: Vec<Statement>,
         line: usize,
     },
@@ -237,13 +242,19 @@ fn validate_statements(
             }
             Statement::For {
                 name,
-                start,
-                end,
+                source,
                 body,
                 line,
             } => {
-                validate_expression(start, scopes, functions)?;
-                validate_expression(end, scopes, functions)?;
+                match source {
+                    ForSource::Range(start, end) => {
+                        validate_expression(start, scopes, functions)?;
+                        validate_expression(end, scopes, functions)?;
+                    }
+                    ForSource::Iterable(expr) => {
+                        validate_expression(expr, scopes, functions)?;
+                    }
+                }
                 scopes.push(HashSet::new());
                 let current = scopes.last_mut().expect("root scope always exists");
                 if !current.insert(name.clone()) {
@@ -573,16 +584,19 @@ impl Parser {
                 ));
             }
         }
-        let start = self.parse_expression()?;
-        self.consume(TokenKind::DotDot, "expected `..` in the `for` range")?;
-        let end = self.parse_expression()?;
+        let first = self.parse_expression()?;
+        let source = if self.matches(&TokenKind::DotDot) {
+            let end = self.parse_expression()?;
+            ForSource::Range(first, end)
+        } else {
+            ForSource::Iterable(first)
+        };
         self.loop_depth += 1;
         let body = self.parse_block();
         self.loop_depth -= 1;
         Ok(Statement::For {
             name,
-            start,
-            end,
+            source,
             body: body?,
             line,
         })

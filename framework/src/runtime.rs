@@ -204,18 +204,37 @@ impl<W: Write> Engine<'_, '_, W> {
                 },
                 Statement::For {
                     name,
-                    start,
-                    end,
+                    source,
                     body,
                     line,
                 } => {
-                    let start = self.evaluate(start)?.as_index(*line)?;
-                    let end = self.evaluate(end)?.as_index(*line)?;
-                    for value in start..end {
+                    use crate::parser::ForSource;
+                    let values: Vec<Value> = match source {
+                        ForSource::Range(start, end) => {
+                            let start = self.evaluate(start)?.as_index(*line)?;
+                            let end = self.evaluate(end)?.as_index(*line)?;
+                            (start..end).map(|v| Value::Number(v as f64)).collect()
+                        }
+                        ForSource::Iterable(expr) => {
+                            match self.evaluate(expr)? {
+                                Value::List(items) => items,
+                                Value::String(text) => {
+                                    text.chars().map(|c| Value::String(c.to_string())).collect()
+                                }
+                                _ => {
+                                    return Err(Error::new(
+                                        *line,
+                                        "`for ... in ...` expects a list",
+                                    ))
+                                }
+                            }
+                        }
+                    };
+                    for value in values {
                         self.tick(*line)?;
                         let mut scope = self.scope_pool.pop().unwrap_or_default();
                         scope.clear();
-                        scope.insert(name.clone(), Value::Number(value as f64));
+                        scope.insert(name.clone(), value);
                         self.scopes.push(scope);
                         let flow = self.execute_statements(body)?;
                         if let Some(mut scope) = self.scopes.pop() {
