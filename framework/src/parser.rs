@@ -123,6 +123,7 @@ pub(crate) fn parse(tokens: Vec<Token>) -> Result<Vec<Statement>, Error> {
         current: 0,
         block_depth: 0,
         loop_depth: 0,
+        function_depth: 0,
         expression_depth: 0,
     };
     parser.parse_statements(false)
@@ -337,7 +338,18 @@ fn validate_expression(
                     | "env"
                     | "open"
             );
-            if is_builtin {
+            if let Some(arity) = functions.get(name) {
+                if arguments.len() != *arity {
+                    return Err(Error::new(
+                        expression.line,
+                        format!(
+                            "function `{name}` expects {} argument{}",
+                            arity,
+                            if *arity == 1 { "" } else { "s" }
+                        ),
+                    ));
+                }
+            } else if is_builtin {
                 let expected = match name.as_str() {
                     "arg" | "len" | "str" | "num" | "upper" | "lower" | "trim" | "abs" | "sqrt" => {
                         Some("1 argument")
@@ -364,17 +376,6 @@ fn validate_expression(
                     return Err(Error::new(
                         expression.line,
                         format!("function `{name}` expects {expected}"),
-                    ));
-                }
-            } else if let Some(arity) = functions.get(name) {
-                if arguments.len() != *arity {
-                    return Err(Error::new(
-                        expression.line,
-                        format!(
-                            "function `{name}` expects {} argument{}",
-                            arity,
-                            if *arity == 1 { "" } else { "s" }
-                        ),
                     ));
                 }
             } else {
@@ -406,6 +407,7 @@ struct Parser {
     current: usize,
     block_depth: usize,
     loop_depth: usize,
+    function_depth: usize,
     expression_depth: usize,
 }
 
@@ -455,7 +457,15 @@ impl Parser {
             "while" => self.parse_while(token.line),
             "for" => self.parse_for(token.line),
             "fn" => self.parse_function(token.line),
-            "return" => self.parse_return(token.line),
+            "return" => {
+                if self.function_depth == 0 {
+                    return Err(Error::new(
+                        token.line,
+                        "`return` is only allowed inside a function",
+                    ));
+                }
+                self.parse_return(token.line)
+            }
             "break" => {
                 if self.loop_depth == 0 {
                     return Err(Error::new(
@@ -610,7 +620,15 @@ impl Parser {
             }
         }
         self.consume(TokenKind::RightParen, "expected `)` after the parameters")?;
-        let body = self.parse_block()?;
+        // `break` and `continue` in a function body belong to a loop outside
+        // the function; they cannot work, so they are refused.
+        let outer_loop_depth = self.loop_depth;
+        self.loop_depth = 0;
+        self.function_depth += 1;
+        let body = self.parse_block();
+        self.function_depth -= 1;
+        self.loop_depth = outer_loop_depth;
+        let body = body?;
         Ok(Statement::Function {
             name,
             params,

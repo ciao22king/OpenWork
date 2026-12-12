@@ -506,6 +506,34 @@ if n == 1 {
     }
 
     #[test]
+    fn rejects_misplaced_control_flow() {
+        let error = check("return 1").unwrap_err();
+        assert!(error.message.contains("only allowed inside a function"));
+
+        let error = check("while true {\n  fn f() {\n    break\n  }\n}").unwrap_err();
+        assert!(error.message.contains("only allowed inside a loop"));
+
+        let error = check("fn f() {\n  continue\n}").unwrap_err();
+        assert!(error.message.contains("only allowed inside a loop"));
+
+        let source = "while true {\n  fn f() {\n    return 1\n  }\n  break\n}\n";
+        check(source).unwrap();
+    }
+
+    #[test]
+    fn lets_user_functions_replace_builtin_names() {
+        let mut output = Vec::new();
+
+        run(
+            "fn len(a, b) { return a + b }\nprint len(1, 2)",
+            &mut output,
+        )
+        .unwrap();
+
+        assert_eq!(String::from_utf8(output).unwrap(), "3\n");
+    }
+
+    #[test]
     fn rejects_excessive_expression_nesting_without_panicking() {
         let unary = format!("print {}true", "!".repeat(129));
         let error = check(&unary).unwrap_err();
