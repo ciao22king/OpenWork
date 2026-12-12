@@ -1083,6 +1083,30 @@ if n == 1 {
     }
 
     #[test]
+    fn join_strings() {
+        let source = r#"print join(["a", "b", "c"], ",")"#;
+        assert_eq!(run_output(source), "a,b,c\n");
+    }
+
+    #[test]
+    fn join_numbers() {
+        let source = r#"print join([1, 2, 3], "-")"#;
+        assert_eq!(run_output(source), "1-2-3\n");
+    }
+
+    #[test]
+    fn join_empty() {
+        let source = r#"print join([], ",")"#;
+        assert_eq!(run_output(source), "\n");
+    }
+
+    #[test]
+    fn join_single() {
+        let source = r#"print join(["only"], ",")"#;
+        assert_eq!(run_output(source), "only\n");
+    }
+
+    #[test]
     fn split_normal() {
         let source = r#"print split("a,b,c", ",")"#;
         assert_eq!(run_output(source), "[a, b, c]\n");
