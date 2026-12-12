@@ -1421,4 +1421,42 @@ print sum
         assert!(error.message.contains("cannot read"));
         let _ = std::fs::remove_dir_all(&path);
     }
+
+    #[test]
+    fn doc_examples_compile_and_run() {
+        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../docs/linguaggio.md");
+        let text = std::fs::read_to_string(path).unwrap();
+        let mut blocks: Vec<String> = Vec::new();
+        let mut in_block = false;
+        let mut current = String::new();
+        let mut lang = String::new();
+        for line in text.lines() {
+            if let Some(rest) = line.strip_prefix("```") {
+                if !in_block {
+                    lang = rest.trim().to_owned();
+                    in_block = true;
+                    current.clear();
+                } else {
+                    if lang == "ow" {
+                        blocks.push(current.clone());
+                    }
+                    in_block = false;
+                }
+            } else if in_block {
+                current.push_str(line);
+                current.push('\n');
+            }
+        }
+        assert!(!blocks.is_empty(), "no ow code blocks found");
+        for (i, block) in blocks.iter().enumerate() {
+            let program = super::compile(block).unwrap_or_else(|e| {
+                panic!("example {} does not compile: {}\n---\n{}", i, e, block)
+            });
+            let mut output = Vec::new();
+            let mut runtime = super::Runtime::default();
+            runtime
+                .execute(&program, &[], &mut output)
+                .unwrap_or_else(|e| panic!("example {} does not run: {}\n---\n{}", i, e, block));
+        }
+    }
 }
