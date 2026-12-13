@@ -29,7 +29,10 @@ var supportedExtensions = map[string]bool{
 	".kt":   true,
 	".cs":   true,
 	".dart": true,
+	".swift": true,
 	".lua":  true,
+	".r":    true,
+	".exs":  true,
 	".sh":   true,
 	".rs":   true,
 	".go":  true,
@@ -78,8 +81,14 @@ func languageForExtension(extension string) string {
 		return "csharp"
 	case ".dart":
 		return "dart"
+	case ".swift":
+		return "swift"
 	case ".lua":
 		return "lua"
+	case ".r":
+		return "r"
+	case ".exs":
+		return "elixir"
 	case ".go":
 		return "go"
 	case ".c":
@@ -103,8 +112,24 @@ func Generate(root string) (string, error) {
 		return "", err
 	}
 	if len(sources) == 0 {
+		// Check for compiled Elixir files that are not runnable as scripts.
+		hasEx := false
+		filepath.Walk(root, func(path string, info os.FileInfo, err error) error {
+			if err != nil || info.IsDir() {
+				return nil
+			}
+			if strings.EqualFold(filepath.Ext(path), ".ex") {
+				hasEx = true
+			}
+			return nil
+		})
+		if hasEx {
+			return "", fmt.Errorf(
+				"compiled .ex files are not supported; use an .exs script instead (e.g. main.exs)",
+			)
+		}
 		return "", fmt.Errorf(
-			"no supported source files found in %s (supported: .py, .js, .ts, .rb, .pl, .php, .java, .kt, .cs, .dart, .go, .c, .cc, .cpp, .cxx, .rs, .lua, .sh)",
+			"no supported source files found in %s (supported: .py, .js, .ts, .rb, .pl, .php, .java, .kt, .cs, .swift, .dart, .go, .c, .cc, .cpp, .cxx, .rs, .lua, .r, .exs, .sh)",
 			root,
 		)
 	}
@@ -115,7 +140,7 @@ func Generate(root string) (string, error) {
 	language := projectLanguage(sources, startup)
 	lastSelectedLanguage = language
 	present := []string{}
-	for _, candidate := range []string{"python", "javascript", "typescript", "ruby", "perl", "php", "java", "kotlin", "csharp", "dart", "go", "c", "cpp", "rust", "lua", "shell"} {
+	for _, candidate := range []string{"python", "javascript", "typescript", "ruby", "perl", "php", "java", "kotlin", "csharp", "swift", "dart", "go", "c", "cpp", "rust", "lua", "r", "elixir", "shell"} {
 		for _, source := range sources {
 			if source.Language == candidate {
 				present = append(present, candidate)
@@ -140,7 +165,7 @@ func LastIgnoredLanguages() string { return lastIgnoredLanguages }
 // Python, JavaScript, Go. It returns an empty string when no runnable language
 // is present.
 func decideStartup(root string, sources []Source) (string, error) {
-	for _, language := range []string{"python", "javascript", "typescript", "ruby", "perl", "php", "java", "kotlin", "csharp", "dart", "go", "c", "cpp", "rust", "lua", "shell"} {
+	for _, language := range []string{"python", "javascript", "typescript", "ruby", "perl", "php", "java", "kotlin", "csharp", "swift", "dart", "go", "c", "cpp", "rust", "lua", "r", "elixir", "shell"} {
 		var candidates []Source
 		for _, source := range sources {
 			if source.Language == language {
@@ -307,6 +332,20 @@ func decideForLanguage(root, language string, candidates []Source) (string, erro
 			)
 		}
 		return csprojFiles[0], nil
+	case "swift":
+		for _, name := range []string{"main.swift"} {
+			for _, source := range candidates {
+				if path.Base(source.Relative) == name {
+					return source.Relative, nil
+				}
+			}
+		}
+		if len(candidates) == 1 {
+			return candidates[0].Relative, nil
+		}
+		return "", fmt.Errorf(
+			"cannot determine the startup file: several .swift files and no main.swift",
+		)
 	case "dart":
 		for _, source := range candidates {
 			if source.Relative == "main.dart" {
@@ -396,6 +435,34 @@ func decideForLanguage(root, language string, candidates []Source) (string, erro
 		}
 		return "", fmt.Errorf(
 			"cannot determine the startup file: several .lua files and no main.lua or init.lua",
+		)
+	case "r":
+		for _, name := range []string{"main.R", "main.r", "app.R", "app.r"} {
+			for _, source := range candidates {
+				if path.Base(source.Relative) == name {
+					return source.Relative, nil
+				}
+			}
+		}
+		if len(candidates) == 1 {
+			return candidates[0].Relative, nil
+		}
+		return "", fmt.Errorf(
+			"cannot determine the startup file: several .R/.r files and no main.R or app.R",
+		)
+	case "elixir":
+		for _, name := range []string{"main.exs", "app.exs"} {
+			for _, source := range candidates {
+				if path.Base(source.Relative) == name {
+					return source.Relative, nil
+				}
+			}
+		}
+		if len(candidates) == 1 {
+			return candidates[0].Relative, nil
+		}
+		return "", fmt.Errorf(
+			"cannot determine the startup file: several .exs files and no main.exs or app.exs",
 		)
 	case "shell":
 		for _, name := range []string{"main.sh", "run.sh"} {

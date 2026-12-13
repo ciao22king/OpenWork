@@ -311,7 +311,10 @@ fn run_file(path: &str, args: &[String], timed: bool, list: bool) -> Result<i32,
             "java" => run_java_project(path, project, entry, args),
             "kotlin" => run_kotlin_project(path, project, entry, args),
             "csharp" => run_csharp_project(path, project, entry, args),
+            "swift" => run_swift_project(path, project, entry, args),
             "dart" => run_dart_project(path, project, entry, args),
+            "r" => run_r_project(path, project, entry, args),
+            "elixir" => run_elixir_project(path, project, entry, args),
             "lua" => run_lua_project(path, project, entry, args),
             "shell" => run_shell_project(path, project, entry, args),
             "go" => run_go_project(path, project, entry, args),
@@ -319,7 +322,7 @@ fn run_file(path: &str, args: &[String], timed: bool, list: bool) -> Result<i32,
             "cpp" => run_cpp_project(path, project, entry, args),
             "rust" => run_rust_project(path, project, entry, args),
             _ => Err(format!(
-                "language `{}` is not runnable yet (only Python, JavaScript, TypeScript, Ruby, Perl, PHP, Java, Kotlin, C#, Dart, Go, C, C++, Rust, Lua and Shell projects can be run)",
+                "language `{}` is not runnable yet (only Python, JavaScript, TypeScript, Ruby, Perl, PHP, Java, Kotlin, C#, Swift, Dart, Go, C, C++, Rust, Lua, R, Elixir and Shell projects can be run)",
                 language
             )),
         }
@@ -1246,6 +1249,181 @@ fn run_perl_project(
     Ok(status.code().unwrap_or(1))
 }
 
+fn run_swift_project(
+    ow_path: &Path,
+    project: &str,
+    entry: &str,
+    args: &[String],
+) -> Result<i32, String> {
+    let project_dir = find_project_dir(ow_path, project, entry);
+    if !project_dir.is_dir() {
+        return Err(format!(
+            "project directory not found: {}",
+            project_dir.display()
+        ));
+    }
+    if entry.is_empty() {
+        return Err(format!("no startup file for project `{}`", project));
+    }
+    let entry_path = project_dir.join(entry);
+    if !entry_path.is_file() {
+        return Err(format!("startup file not found: {}", entry_path.display()));
+    }
+    let interpreter = find_swift_interpreter()?;
+    let mut command = std::process::Command::new(&interpreter);
+    command.arg(&entry_path);
+    command.args(args);
+    command.current_dir(&project_dir);
+    command.stdin(std::process::Stdio::inherit());
+    command.stdout(std::process::Stdio::inherit());
+    command.stderr(std::process::Stdio::inherit());
+    if SHOW_COMMAND.load(Ordering::Relaxed) {
+        eprintln!("working directory: {}", project_dir.display());
+        eprintln!("command: {:?}", command);
+    }
+    let status = command.status().map_err(|error| {
+        if error.kind() == std::io::ErrorKind::NotFound {
+            missing_swift_message()
+        } else {
+            format!("could not run {}: {error}", entry_path.display())
+        }
+    })?;
+    Ok(status.code().unwrap_or(1))
+}
+
+fn find_swift_interpreter() -> Result<String, String> {
+    match std::process::Command::new("swift")
+        .arg("--version")
+        .output()
+    {
+        Ok(output) if output.status.success() => Ok("swift".to_owned()),
+        Ok(_) => Err(missing_swift_message()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Err(missing_swift_message()),
+        Err(error) => Err(format!("could not check for Swift: {error}")),
+    }
+}
+
+fn missing_swift_message() -> String {
+    "the `swift` command is missing. Install Swift with: Xcode Command Line Tools on macOS (xcode-select --install), or see https://swift.org/install/ on Linux.".to_owned()
+}
+
+fn run_r_project(
+    ow_path: &Path,
+    project: &str,
+    entry: &str,
+    args: &[String],
+) -> Result<i32, String> {
+    let project_dir = find_project_dir(ow_path, project, entry);
+    if !project_dir.is_dir() {
+        return Err(format!(
+            "project directory not found: {}",
+            project_dir.display()
+        ));
+    }
+    if entry.is_empty() {
+        return Err(format!("no startup file for project `{}`", project));
+    }
+    let entry_path = project_dir.join(entry);
+    if !entry_path.is_file() {
+        return Err(format!("startup file not found: {}", entry_path.display()));
+    }
+    let interpreter = find_r_interpreter()?;
+    let mut command = std::process::Command::new(&interpreter);
+    command.arg("--vanilla");
+    command.arg(&entry_path);
+    command.args(args);
+    command.current_dir(&project_dir);
+    command.stdin(std::process::Stdio::inherit());
+    command.stdout(std::process::Stdio::inherit());
+    command.stderr(std::process::Stdio::inherit());
+    if SHOW_COMMAND.load(Ordering::Relaxed) {
+        eprintln!("working directory: {}", project_dir.display());
+        eprintln!("command: {:?}", command);
+    }
+    let status = command.status().map_err(|error| {
+        if error.kind() == std::io::ErrorKind::NotFound {
+            missing_r_message()
+        } else {
+            format!("could not run {}: {error}", entry_path.display())
+        }
+    })?;
+    Ok(status.code().unwrap_or(1))
+}
+
+fn find_r_interpreter() -> Result<String, String> {
+    match std::process::Command::new("Rscript")
+        .arg("--version")
+        .output()
+    {
+        Ok(output) if output.status.success() => Ok("Rscript".to_owned()),
+        Ok(_) => Err(missing_r_message()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Err(missing_r_message()),
+        Err(error) => Err(format!("could not check for R: {error}")),
+    }
+}
+
+fn missing_r_message() -> String {
+    "the `Rscript` command is missing. Install R with: apt-get install r-base (Debian/Ubuntu), brew install r (macOS), or download R from https://cran.r-project.org/ (Windows).".to_owned()
+}
+
+fn run_elixir_project(
+    ow_path: &Path,
+    project: &str,
+    entry: &str,
+    args: &[String],
+) -> Result<i32, String> {
+    let project_dir = find_project_dir(ow_path, project, entry);
+    if !project_dir.is_dir() {
+        return Err(format!(
+            "project directory not found: {}",
+            project_dir.display()
+        ));
+    }
+    if entry.is_empty() {
+        return Err(format!("no startup file for project `{}`", project));
+    }
+    let entry_path = project_dir.join(entry);
+    if !entry_path.is_file() {
+        return Err(format!("startup file not found: {}", entry_path.display()));
+    }
+    let interpreter = find_elixir_interpreter()?;
+    let mut command = std::process::Command::new(&interpreter);
+    command.arg(&entry_path);
+    command.args(args);
+    command.current_dir(&project_dir);
+    command.stdin(std::process::Stdio::inherit());
+    command.stdout(std::process::Stdio::inherit());
+    command.stderr(std::process::Stdio::inherit());
+    if SHOW_COMMAND.load(Ordering::Relaxed) {
+        eprintln!("working directory: {}", project_dir.display());
+        eprintln!("command: {:?}", command);
+    }
+    let status = command.status().map_err(|error| {
+        if error.kind() == std::io::ErrorKind::NotFound {
+            missing_elixir_message()
+        } else {
+            format!("could not run {}: {error}", entry_path.display())
+        }
+    })?;
+    Ok(status.code().unwrap_or(1))
+}
+
+fn find_elixir_interpreter() -> Result<String, String> {
+    match std::process::Command::new("elixir")
+        .arg("--version")
+        .output()
+    {
+        Ok(output) if output.status.success() => Ok("elixir".to_owned()),
+        Ok(_) => Err(missing_elixir_message()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Err(missing_elixir_message()),
+        Err(error) => Err(format!("could not check for Elixir: {error}")),
+    }
+}
+
+fn missing_elixir_message() -> String {
+    "the `elixir` command is missing. Install Elixir with: apt-get install elixir (Debian/Ubuntu), brew install elixir (macOS), or see https://elixir-lang.org/install.html (Windows).".to_owned()
+}
+
 /// Find a usable Perl interpreter on PATH.
 fn find_perl_interpreter() -> Result<String, String> {
     match std::process::Command::new("perl").arg("--version").output() {
@@ -2169,7 +2347,10 @@ fn create_project(directory: &str, language: &str) -> Result<i32, String> {
         "java" => "java",
         "kotlin" | "kt" => "kotlin",
         "csharp" | "cs" | "c#" => "csharp",
+        "swift" => "swift",
         "dart" => "dart",
+        "r" => "r",
+        "elixir" | "exs" => "elixir",
         "go" => "go",
         "c" => "c",
         "cpp" | "c++" | "cxx" => "cpp",
@@ -2178,7 +2359,7 @@ fn create_project(directory: &str, language: &str) -> Result<i32, String> {
         "shell" | "sh" | "bash" => "shell",
         other => {
             return Err(format!(
-                "unknown language `{other}` (use python, javascript, typescript, ruby, perl, php, java, kotlin, csharp, dart, go, c, cpp, rust, lua, or shell)"
+                "unknown language `{other}` (use python, javascript, typescript, ruby, perl, php, java, kotlin, csharp, swift, dart, go, c, cpp, rust, lua, r, elixir, or shell)"
             ));
         }
     };
@@ -2348,6 +2529,18 @@ void main(List<String> args) {
 "#
             .to_owned(),
         )),
+        "swift" => files.push((
+            "main.swift".to_owned(),
+            r#"import Foundation
+
+let args = CommandLine.arguments
+let name = args.count > 1 ? args[1] : "world"
+print("Hello, \(name)!")
+let data = try String(contentsOfFile: "data.txt", encoding: .utf8)
+print(data, terminator: "")
+"#
+            .to_owned(),
+        )),
         "go" => files.push((
             "main.go".to_owned(),
             r#"package main
@@ -2431,6 +2624,29 @@ path = "main.rs"
 print("Hello, " .. name .. "!")
 local f = io.open("data.txt", "r")
 if f then io.write(f:read("*a")) f:close() end
+"#
+            .to_owned(),
+        )),
+        "r" => files.push((
+            "main.R".to_owned(),
+            r#"args <- commandArgs(trailingOnly = TRUE)
+name <- if (length(args) > 0) args[1] else "world"
+cat(sprintf("Hello, %s!\n", name))
+cat(readLines("data.txt", warn = FALSE), sep = "\n")
+cat("\n")
+"#
+            .to_owned(),
+        )),
+        "elixir" => files.push((
+            "main.exs".to_owned(),
+            r#"name =
+  case System.argv() do
+    [n | _] -> n
+    _ -> "world"
+  end
+
+IO.puts("Hello, #{name}!")
+IO.write(File.read!("data.txt"))
 "#
             .to_owned(),
         )),
@@ -2807,7 +3023,10 @@ fn language_row(language: &str) -> Option<&'static LanguageRow> {
         "java" => row.name == "Java",
         "kotlin" => row.name == "Kotlin",
         "csharp" => row.name == "C#",
+        "swift" => row.name == "Swift",
         "dart" => row.name == "Dart",
+        "r" => row.name == "R",
+        "elixir" => row.name == "Elixir",
         "go" => row.name == "Go",
         "c" => row.name == "C",
         "cpp" => row.name == "C++",
@@ -2911,6 +3130,15 @@ const LANGUAGES: &[LanguageRow] = &[
         all_probes: false,
     },
     LanguageRow {
+        name: "Swift",
+        extensions: ".swift",
+        startup: "main.swift, or the only .swift",
+        tool: "swift",
+        install: "Xcode Command Line Tools on macOS (xcode-select --install) | https://swift.org/install/ on Linux",
+        probes: &[&["swift", "--version"]],
+        all_probes: false,
+    },
+    LanguageRow {
         name: "Dart",
         extensions: ".dart",
         startup: "main.dart, bin/main.dart, or the only .dart",
@@ -2962,6 +3190,24 @@ const LANGUAGES: &[LanguageRow] = &[
         tool: "lua",
         install: "brew install lua | apt-get install lua5.4 | https://www.lua.org",
         probes: &[&["lua", "-v"], &["lua5.4", "-v"]],
+        all_probes: false,
+    },
+    LanguageRow {
+        name: "R",
+        extensions: ".R .r",
+        startup: "main.R, app.R, or the only .R/.r",
+        tool: "Rscript",
+        install: "apt-get install r-base | brew install r | https://cran.r-project.org/",
+        probes: &[&["Rscript", "--version"]],
+        all_probes: false,
+    },
+    LanguageRow {
+        name: "Elixir",
+        extensions: ".exs",
+        startup: "main.exs, app.exs, or the only .exs",
+        tool: "elixir",
+        install: "apt-get install elixir | brew install elixir | https://elixir-lang.org/install.html",
+        probes: &[&["elixir", "--version"]],
         all_probes: false,
     },
     LanguageRow {

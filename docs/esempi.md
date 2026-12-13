@@ -152,6 +152,51 @@ Hello, ciao!
 hello from data.txt
 ```
 
+## Swift
+
+```sh
+ow new esempio --lang swift
+ow compile esempio
+ow run esempio.ow -- ciao
+```
+
+Output atteso:
+
+```text
+Hello, ciao!
+hello from data.txt
+```
+
+## R
+
+```sh
+ow new esempio --lang r
+ow compile esempio
+ow run esempio.ow -- ciao
+```
+
+Output atteso:
+
+```text
+Hello, ciao!
+hello from data.txt
+```
+
+## Elixir
+
+```sh
+ow new esempio --lang elixir
+ow compile esempio
+ow run esempio.ow -- ciao
+```
+
+Output atteso:
+
+```text
+Hello, ciao!
+hello from data.txt
+```
+
 ## Go
 
 ```sh

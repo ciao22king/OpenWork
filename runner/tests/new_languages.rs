@@ -793,3 +793,502 @@ fn kotlin_subdir_startup() {
     assert_eq!(String::from_utf8_lossy(&r.stdout), "subdir ok\n");
     let _ = std::fs::remove_dir_all(&d);
 }
+
+#[test]
+fn swift_normal() {
+    skip_if_missing!("swift", "--version");
+    let d = temp("nl-swift-normal");
+    let p = d.join("proj");
+    std::fs::create_dir_all(&p).unwrap();
+    write_file(
+        &p.join("main.swift"),
+        "import Foundation\nlet args = CommandLine.arguments\nlet name = args.count > 1 ? args[1] : \"world\"\nprint(\"Hello, \\(name)!\")\nlet data = try String(contentsOfFile: \"data.txt\", encoding: .utf8)\nprint(data, terminator: \"\")\n",
+    );
+    write_file(&p.join("data.txt"), "hello from data.txt\n");
+    let c = run_ow(&[
+        "compile",
+        &p.to_string_lossy(),
+        "-o",
+        &d.join("proj.ow").to_string_lossy(),
+    ]);
+    assert!(c.status.success(), "{}", String::from_utf8_lossy(&c.stderr));
+    let r = run_ow(&["run", &d.join("proj.ow").to_string_lossy(), "--", "ciao"]);
+    assert!(r.status.success(), "{}", String::from_utf8_lossy(&r.stderr));
+    assert_eq!(
+        String::from_utf8_lossy(&r.stdout),
+        "Hello, ciao!\nhello from data.txt\n"
+    );
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+#[test]
+fn swift_args() {
+    skip_if_missing!("swift", "--version");
+    let d = temp("nl-swift-args");
+    let p = d.join("proj");
+    std::fs::create_dir_all(&p).unwrap();
+    write_file(
+        &p.join("main.swift"),
+        "print(CommandLine.arguments.dropFirst().first ?? \"none\")\n",
+    );
+    write_file(&p.join("data.txt"), "");
+    let _ = run_ow(&[
+        "compile",
+        &p.to_string_lossy(),
+        "-o",
+        &d.join("proj.ow").to_string_lossy(),
+    ]);
+    let r = run_ow(&["run", &d.join("proj.ow").to_string_lossy(), "--", "x", "y"]);
+    assert!(r.status.success(), "{}", String::from_utf8_lossy(&r.stderr));
+    assert_eq!(String::from_utf8_lossy(&r.stdout), "x\n");
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+#[test]
+fn swift_exit_code() {
+    skip_if_missing!("swift", "--version");
+    let d = temp("nl-swift-exit");
+    let p = d.join("proj");
+    std::fs::create_dir_all(&p).unwrap();
+    write_file(&p.join("main.swift"), "exit(7)\n");
+    write_file(&p.join("data.txt"), "");
+    let _ = run_ow(&[
+        "compile",
+        &p.to_string_lossy(),
+        "-o",
+        &d.join("proj.ow").to_string_lossy(),
+    ]);
+    let r = run_ow(&["run", &d.join("proj.ow").to_string_lossy()]);
+    assert_eq!(r.status.code(), Some(7));
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+#[test]
+fn swift_stdin() {
+    skip_if_missing!("swift", "--version");
+    let d = temp("nl-swift-stdin");
+    let p = d.join("proj");
+    std::fs::create_dir_all(&p).unwrap();
+    write_file(
+        &p.join("main.swift"),
+        "import Foundation\nif let line = readLine() { print(\"got=\\(line)\") }\n",
+    );
+    write_file(&p.join("data.txt"), "");
+    let _ = run_ow(&[
+        "compile",
+        &p.to_string_lossy(),
+        "-o",
+        &d.join("proj.ow").to_string_lossy(),
+    ]);
+    let mut child = Command::new(ow())
+        .args(["run", &d.join("proj.ow").to_string_lossy()])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    child.stdin.as_mut().unwrap().write_all(b"hello\n").unwrap();
+    let out = child.wait_with_output().unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert_eq!(String::from_utf8_lossy(&out.stdout), "got=hello\n");
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+#[test]
+fn swift_subdir_startup() {
+    skip_if_missing!("swift", "--version");
+    let d = temp("nl-swift-subdir");
+    let p = d.join("proj");
+    std::fs::create_dir_all(&p).unwrap();
+    write_file(&p.join("src/main.swift"), "print(\"subdir ok\")\n");
+    write_file(&p.join("data.txt"), "");
+    let _ = run_ow(&[
+        "compile",
+        &p.to_string_lossy(),
+        "-o",
+        &d.join("proj.ow").to_string_lossy(),
+    ]);
+    let r = run_ow(&["run", &d.join("proj.ow").to_string_lossy()]);
+    assert!(r.status.success(), "{}", String::from_utf8_lossy(&r.stderr));
+    assert_eq!(String::from_utf8_lossy(&r.stdout), "subdir ok\n");
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+#[test]
+fn swift_missing_tool() {
+    let d = temp("nl-swift-missing");
+    let empty = d.join("empty");
+    std::fs::create_dir_all(&empty).unwrap();
+    let p = d.join("proj");
+    std::fs::create_dir_all(&p).unwrap();
+    write_file(&p.join("main.swift"), "print(\"hi\")\n");
+    write_file(&p.join("data.txt"), "");
+    let _ = run_ow(&[
+        "compile",
+        &p.to_string_lossy(),
+        "-o",
+        &d.join("proj.ow").to_string_lossy(),
+    ]);
+    let r = run_ow_env(
+        &["run", &d.join("proj.ow").to_string_lossy()],
+        &empty.to_string_lossy(),
+    );
+    assert!(!r.status.success());
+    assert!(String::from_utf8_lossy(&r.stderr).contains("swift"));
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+#[test]
+fn swift_ambiguous() {
+    skip_if_missing!("swift", "--version");
+    let d = temp("nl-swift-ambig");
+    let p = d.join("proj");
+    std::fs::create_dir_all(&p).unwrap();
+    write_file(&p.join("a.swift"), "print(\"a\")\n");
+    write_file(&p.join("b.swift"), "print(\"b\")\n");
+    write_file(&p.join("data.txt"), "");
+    let c = run_ow(&["compile", &p.to_string_lossy()]);
+    assert!(!c.status.success());
+    assert!(String::from_utf8_lossy(&c.stderr).contains("cannot determine"));
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+#[test]
+fn r_normal() {
+    skip_if_missing!("Rscript", "--version");
+    let d = temp("nl-r-normal");
+    let p = d.join("proj");
+    std::fs::create_dir_all(&p).unwrap();
+    write_file(
+        &p.join("main.R"),
+        "args <- commandArgs(trailingOnly = TRUE)\nname <- if (length(args) > 0) args[1] else \"world\"\ncat(sprintf(\"Hello, %s!\\n\", name))\ncat(readLines(\"data.txt\", warn = FALSE), sep = \"\\n\")\ncat(\"\\n\")\n",
+    );
+    write_file(&p.join("data.txt"), "hello from data.txt\n");
+    let c = run_ow(&[
+        "compile",
+        &p.to_string_lossy(),
+        "-o",
+        &d.join("proj.ow").to_string_lossy(),
+    ]);
+    assert!(c.status.success(), "{}", String::from_utf8_lossy(&c.stderr));
+    let r = run_ow(&["run", &d.join("proj.ow").to_string_lossy(), "--", "ciao"]);
+    assert!(r.status.success(), "{}", String::from_utf8_lossy(&r.stderr));
+    assert_eq!(
+        String::from_utf8_lossy(&r.stdout),
+        "Hello, ciao!\nhello from data.txt\n"
+    );
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+#[test]
+fn r_args() {
+    skip_if_missing!("Rscript", "--version");
+    let d = temp("nl-r-args");
+    let p = d.join("proj");
+    std::fs::create_dir_all(&p).unwrap();
+    write_file(
+        &p.join("main.R"),
+        "args <- commandArgs(trailingOnly = TRUE)\ncat(args[1], \"\\n\", sep = \"\")\n",
+    );
+    write_file(&p.join("data.txt"), "");
+    let _ = run_ow(&[
+        "compile",
+        &p.to_string_lossy(),
+        "-o",
+        &d.join("proj.ow").to_string_lossy(),
+    ]);
+    let r = run_ow(&["run", &d.join("proj.ow").to_string_lossy(), "--", "x", "y"]);
+    assert!(r.status.success(), "{}", String::from_utf8_lossy(&r.stderr));
+    assert_eq!(String::from_utf8_lossy(&r.stdout), "x\n");
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+#[test]
+fn r_exit_code() {
+    skip_if_missing!("Rscript", "--version");
+    let d = temp("nl-r-exit");
+    let p = d.join("proj");
+    std::fs::create_dir_all(&p).unwrap();
+    write_file(&p.join("main.R"), "quit(status = 7)\n");
+    write_file(&p.join("data.txt"), "");
+    let _ = run_ow(&[
+        "compile",
+        &p.to_string_lossy(),
+        "-o",
+        &d.join("proj.ow").to_string_lossy(),
+    ]);
+    let r = run_ow(&["run", &d.join("proj.ow").to_string_lossy()]);
+    assert_eq!(r.status.code(), Some(7));
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+#[test]
+fn r_stdin() {
+    skip_if_missing!("Rscript", "--version");
+    let d = temp("nl-r-stdin");
+    let p = d.join("proj");
+    std::fs::create_dir_all(&p).unwrap();
+    write_file(
+        &p.join("main.R"),
+        "line <- readLines(file(\"stdin\"), 1)\ncat(sprintf(\"got=%s\\n\", line))\n",
+    );
+    write_file(&p.join("data.txt"), "");
+    let _ = run_ow(&[
+        "compile",
+        &p.to_string_lossy(),
+        "-o",
+        &d.join("proj.ow").to_string_lossy(),
+    ]);
+    let mut child = Command::new(ow())
+        .args(["run", &d.join("proj.ow").to_string_lossy()])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    child.stdin.as_mut().unwrap().write_all(b"hello\n").unwrap();
+    let out = child.wait_with_output().unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert_eq!(String::from_utf8_lossy(&out.stdout), "got=hello\n");
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+#[test]
+fn r_subdir_startup() {
+    skip_if_missing!("Rscript", "--version");
+    let d = temp("nl-r-subdir");
+    let p = d.join("proj");
+    std::fs::create_dir_all(&p).unwrap();
+    write_file(&p.join("src/main.R"), "cat(\"subdir ok\\n\")\n");
+    write_file(&p.join("data.txt"), "");
+    let _ = run_ow(&[
+        "compile",
+        &p.to_string_lossy(),
+        "-o",
+        &d.join("proj.ow").to_string_lossy(),
+    ]);
+    let r = run_ow(&["run", &d.join("proj.ow").to_string_lossy()]);
+    assert!(r.status.success(), "{}", String::from_utf8_lossy(&r.stderr));
+    assert_eq!(String::from_utf8_lossy(&r.stdout), "subdir ok\n");
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+#[test]
+fn r_missing_tool() {
+    let d = temp("nl-r-missing");
+    let empty = d.join("empty");
+    std::fs::create_dir_all(&empty).unwrap();
+    let p = d.join("proj");
+    std::fs::create_dir_all(&p).unwrap();
+    write_file(&p.join("main.R"), "cat(\"hi\\n\")\n");
+    write_file(&p.join("data.txt"), "");
+    let _ = run_ow(&[
+        "compile",
+        &p.to_string_lossy(),
+        "-o",
+        &d.join("proj.ow").to_string_lossy(),
+    ]);
+    let r = run_ow_env(
+        &["run", &d.join("proj.ow").to_string_lossy()],
+        &empty.to_string_lossy(),
+    );
+    assert!(!r.status.success());
+    assert!(String::from_utf8_lossy(&r.stderr).contains("Rscript"));
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+#[test]
+fn r_ambiguous() {
+    skip_if_missing!("Rscript", "--version");
+    let d = temp("nl-r-ambig");
+    let p = d.join("proj");
+    std::fs::create_dir_all(&p).unwrap();
+    write_file(&p.join("a.R"), "cat(\"a\\n\")\n");
+    write_file(&p.join("b.R"), "cat(\"b\\n\")\n");
+    write_file(&p.join("data.txt"), "");
+    let c = run_ow(&["compile", &p.to_string_lossy()]);
+    assert!(!c.status.success());
+    assert!(String::from_utf8_lossy(&c.stderr).contains("cannot determine"));
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+#[test]
+fn elixir_normal() {
+    skip_if_missing!("elixir", "--version");
+    let d = temp("nl-ex-normal");
+    let p = d.join("proj");
+    std::fs::create_dir_all(&p).unwrap();
+    write_file(
+        &p.join("main.exs"),
+        "name =\n  case System.argv() do\n    [n | _] -> n\n    _ -> \"world\"\n  end\n\nIO.puts(\"Hello, #{name}!\")\nIO.write(File.read!(\"data.txt\"))\n",
+    );
+    write_file(&p.join("data.txt"), "hello from data.txt\n");
+    let c = run_ow(&[
+        "compile",
+        &p.to_string_lossy(),
+        "-o",
+        &d.join("proj.ow").to_string_lossy(),
+    ]);
+    assert!(c.status.success(), "{}", String::from_utf8_lossy(&c.stderr));
+    let r = run_ow(&["run", &d.join("proj.ow").to_string_lossy(), "--", "ciao"]);
+    assert!(r.status.success(), "{}", String::from_utf8_lossy(&r.stderr));
+    assert_eq!(
+        String::from_utf8_lossy(&r.stdout),
+        "Hello, ciao!\nhello from data.txt\n"
+    );
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+#[test]
+fn elixir_args() {
+    skip_if_missing!("elixir", "--version");
+    let d = temp("nl-ex-args");
+    let p = d.join("proj");
+    std::fs::create_dir_all(&p).unwrap();
+    write_file(
+        &p.join("main.exs"),
+        "IO.puts(Enum.at(System.argv(), 0, \"none\"))\n",
+    );
+    write_file(&p.join("data.txt"), "");
+    let _ = run_ow(&[
+        "compile",
+        &p.to_string_lossy(),
+        "-o",
+        &d.join("proj.ow").to_string_lossy(),
+    ]);
+    let r = run_ow(&["run", &d.join("proj.ow").to_string_lossy(), "--", "x", "y"]);
+    assert!(r.status.success(), "{}", String::from_utf8_lossy(&r.stderr));
+    assert_eq!(String::from_utf8_lossy(&r.stdout), "x\n");
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+#[test]
+fn elixir_exit_code() {
+    skip_if_missing!("elixir", "--version");
+    let d = temp("nl-ex-exit");
+    let p = d.join("proj");
+    std::fs::create_dir_all(&p).unwrap();
+    write_file(&p.join("main.exs"), "System.halt(7)\n");
+    write_file(&p.join("data.txt"), "");
+    let _ = run_ow(&[
+        "compile",
+        &p.to_string_lossy(),
+        "-o",
+        &d.join("proj.ow").to_string_lossy(),
+    ]);
+    let r = run_ow(&["run", &d.join("proj.ow").to_string_lossy()]);
+    assert_eq!(r.status.code(), Some(7));
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+#[test]
+fn elixir_stdin() {
+    skip_if_missing!("elixir", "--version");
+    let d = temp("nl-ex-stdin");
+    let p = d.join("proj");
+    std::fs::create_dir_all(&p).unwrap();
+    write_file(
+        &p.join("main.exs"),
+        "line = IO.gets(\"\")\nIO.puts(\"got=#{String.trim(line)}\")\n",
+    );
+    write_file(&p.join("data.txt"), "");
+    let _ = run_ow(&[
+        "compile",
+        &p.to_string_lossy(),
+        "-o",
+        &d.join("proj.ow").to_string_lossy(),
+    ]);
+    let mut child = Command::new(ow())
+        .args(["run", &d.join("proj.ow").to_string_lossy()])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    child.stdin.as_mut().unwrap().write_all(b"hello\n").unwrap();
+    let out = child.wait_with_output().unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert_eq!(String::from_utf8_lossy(&out.stdout), "got=hello\n");
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+#[test]
+fn elixir_subdir_startup() {
+    skip_if_missing!("elixir", "--version");
+    let d = temp("nl-ex-subdir");
+    let p = d.join("proj");
+    std::fs::create_dir_all(&p).unwrap();
+    write_file(&p.join("src/main.exs"), "IO.puts(\"subdir ok\")\n");
+    write_file(&p.join("data.txt"), "");
+    let _ = run_ow(&[
+        "compile",
+        &p.to_string_lossy(),
+        "-o",
+        &d.join("proj.ow").to_string_lossy(),
+    ]);
+    let r = run_ow(&["run", &d.join("proj.ow").to_string_lossy()]);
+    assert!(r.status.success(), "{}", String::from_utf8_lossy(&r.stderr));
+    assert_eq!(String::from_utf8_lossy(&r.stdout), "subdir ok\n");
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+#[test]
+fn elixir_missing_tool() {
+    let d = temp("nl-ex-missing");
+    let empty = d.join("empty");
+    std::fs::create_dir_all(&empty).unwrap();
+    let p = d.join("proj");
+    std::fs::create_dir_all(&p).unwrap();
+    write_file(&p.join("main.exs"), "IO.puts(\"hi\")\n");
+    write_file(&p.join("data.txt"), "");
+    let _ = run_ow(&[
+        "compile",
+        &p.to_string_lossy(),
+        "-o",
+        &d.join("proj.ow").to_string_lossy(),
+    ]);
+    let r = run_ow_env(
+        &["run", &d.join("proj.ow").to_string_lossy()],
+        &empty.to_string_lossy(),
+    );
+    assert!(!r.status.success());
+    assert!(String::from_utf8_lossy(&r.stderr).contains("elixir"));
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+#[test]
+fn elixir_ambiguous() {
+    skip_if_missing!("elixir", "--version");
+    let d = temp("nl-ex-ambig");
+    let p = d.join("proj");
+    std::fs::create_dir_all(&p).unwrap();
+    write_file(&p.join("a.exs"), "IO.puts(\"a\")\n");
+    write_file(&p.join("b.exs"), "IO.puts(\"b\")\n");
+    write_file(&p.join("data.txt"), "");
+    let c = run_ow(&["compile", &p.to_string_lossy()]);
+    assert!(!c.status.success());
+    assert!(String::from_utf8_lossy(&c.stderr).contains("cannot determine"));
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+#[test]
+fn elixir_ex_only() {
+    let d = temp("nl-ex-exonly");
+    let p = d.join("proj");
+    std::fs::create_dir_all(&p).unwrap();
+    write_file(&p.join("main.ex"), "IO.puts(\"hi\")\n");
+    write_file(&p.join("data.txt"), "");
+    let c = run_ow(&["compile", &p.to_string_lossy()]);
+    assert!(!c.status.success());
+    assert!(String::from_utf8_lossy(&c.stderr).contains("compiled .ex files are not supported"));
+    let _ = std::fs::remove_dir_all(&d);
+}

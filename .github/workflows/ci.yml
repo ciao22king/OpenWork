@@ -35,7 +35,7 @@ jobs:
           go-version: "1.21"
       - name: Install Ruby, PHP, Perl and JDK (Ubuntu only)
         if: matrix.os == 'ubuntu-latest'
-        run: sudo apt-get update && sudo apt-get install -y ruby php-cli default-jdk lua5.4 perl
+        run: sudo apt-get update && sudo apt-get install -y ruby php-cli default-jdk lua5.4 perl r-base elixir
       - name: Install TypeScript (Ubuntu only)
         if: matrix.os == 'ubuntu-latest'
         run: npm install -g typescript
@@ -187,7 +187,7 @@ jobs:
           fi
           failed=""
           # Dart and Kotlin are excluded: their SDK downloads are not reliable in CI.
-          for lang in python javascript typescript ruby perl php java csharp go c cpp rust lua shell; do
+          for lang in python javascript typescript ruby perl php java csharp swift dart go c cpp rust lua r elixir shell; do
             case "$lang" in
               python) (command -v python3 >/dev/null || command -v python >/dev/null) || { echo "skip $lang: python missing"; continue; } ;;
               javascript) command -v node >/dev/null || { echo "skip $lang: node missing"; continue; } ;;
@@ -197,11 +197,15 @@ jobs:
               php) command -v php >/dev/null || { echo "skip $lang: php missing"; continue; } ;;
               java) (command -v java >/dev/null && command -v javac >/dev/null) || { echo "skip $lang: java missing"; continue; } ;;
               csharp) command -v dotnet >/dev/null || { echo "skip $lang: dotnet missing"; continue; } ;;
+              swift) command -v swift >/dev/null || { echo "skip $lang: swift missing"; continue; } ;;
+              dart) command -v dart >/dev/null || { echo "skip $lang: dart missing"; continue; } ;;
               go) command -v go >/dev/null || { echo "skip $lang: go missing"; continue; } ;;
               c) command -v cc >/dev/null || { echo "skip $lang: cc missing"; continue; } ;;
               cpp) (command -v c++ >/dev/null || command -v g++ >/dev/null) || { echo "skip $lang: c++ missing"; continue; } ;;
               rust) (command -v cargo >/dev/null && command -v rustc >/dev/null) || { echo "skip $lang: rust missing"; continue; } ;;
               lua) (command -v lua >/dev/null || command -v lua5.4 >/dev/null || command -v lua5.3 >/dev/null) || { echo "skip $lang: lua missing"; continue; } ;;
+              r) command -v Rscript >/dev/null || { echo "skip $lang: Rscript missing"; continue; } ;;
+              elixir) command -v elixir >/dev/null || { echo "skip $lang: elixir missing"; continue; } ;;
               shell) if [[ "$OW" == *.exe ]]; then echo "skip $lang: bash missing on Windows"; continue; fi; command -v bash >/dev/null || { echo "skip $lang: bash missing"; continue; } ;;
             esac
             rm -rf "example-$lang"
@@ -415,7 +419,7 @@ jobs:
           go-version: "1.21"
       - name: Install Ruby, PHP, Perl and JDK (Ubuntu only)
         if: matrix.os == 'ubuntu-latest'
-        run: sudo apt-get update && sudo apt-get install -y ruby php-cli default-jdk lua5.4 perl
+        run: sudo apt-get update && sudo apt-get install -y ruby php-cli default-jdk lua5.4 perl r-base elixir
       - name: Install TypeScript (Ubuntu only)
         if: matrix.os == 'ubuntu-latest'
         run: npm install -g typescript

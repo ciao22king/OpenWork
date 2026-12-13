@@ -134,15 +134,20 @@ PHP | `main.php`, `index.php`, or the only `.php` file | PHP (`brew install php`
 Java | `Main.java` with `public static void main`, or the only `.java` with `main` | JDK (`brew install openjdk`, `apt-get install default-jdk`, https://adoptium.net/) | yes
 Kotlin | `Main.kt`, `main.kt`, or the only `.kt` file | Kotlin (`brew install kotlin`, SDKMAN, https://kotlinlang.org/docs/command-line.html) | yes (separate job)
 C# | a `.csproj` file (required) | .NET SDK (`brew install dotnet`, `apt-get install dotnet-sdk-8.0`, https://dotnet.microsoft.com/download) | yes
+Swift | `main.swift`, or the only `.swift` file | Swift (Xcode Command Line Tools on macOS, https://swift.org/install/ on Linux) | yes (macOS)
+
+> Note: Swift packages (`Package.swift`) are not supported; OpenWork runs a single `.swift` file with `swift <file>`.
 Dart | `main.dart`, `bin/main.dart`, or the only `.dart` file | Dart (https://dart.dev/get-dart) | yes (separate job)
 Go | `main.go` with `package main`, or the only `.go` file | Go (`https://go.dev/dl/`) | yes
 C | `main.c`, or the only `.c` file | a C compiler (`cc`, or `CC`) | yes
 C++ | `main.cpp`, `main.cc`, `main.cxx`, or the only C++ source | a C++ compiler (`c++`, or `CXX`) | yes
 Rust | `Cargo.toml`, or the only `.rs` file | Rust (`rustup`, https://rustup.rs/) | yes
 Lua | `main.lua`, `init.lua`, or the only `.lua` file | Lua (`brew install lua`, `apt-get install lua5.4`, https://www.lua.org/) | yes
+R | `main.R`, `app.R`, or the only `.R`/`.r` file | R (`apt-get install r-base`, `brew install r`, https://cran.r-project.org/) | yes
+Elixir | `main.exs`, `app.exs`, or the only `.exs` file | Elixir (`apt-get install elixir`, `brew install elixir`, https://elixir-lang.org/install.html) | yes
 Shell | `main.sh`, `run.sh`, or the only `.sh` file | Bash (usually already installed) | yes
 
-The fixed language order is Python, JavaScript, TypeScript, Ruby, Perl, PHP, Java, Kotlin, C#, Dart, Go, C, C++, Rust, Lua, Shell. The CI runs a small real project for every supported language. C, C++ and
+The fixed language order is Python, JavaScript, TypeScript, Ruby, Perl, PHP, Java, Kotlin, C#, Swift, Dart, Go, C, C++, Rust, Lua, R, Elixir, Shell. The CI runs a small real project for every supported language. C, C++ and
 Rust are compiled before running; the binary is stored in a system temporary
 cache or in `.ow-build/` next to the project and is never written over a user
 file. Recompilation happens only when a source is newer than the cached binary;
