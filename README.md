@@ -93,7 +93,9 @@ It does not copy, rewrite or translate your code: the sources stay in their own
 files, so you keep coding normally with your own language and tools. For a
 Python project it chooses `main.py`, then `__main__.py`, then the only `.py`
 file; for JavaScript it chooses `main.js`, then `index.js`, then `app.js`, then
-the only `.js` file; for Go it uses `main.go` with `package main` (run with
+the only `.js` file; for Ruby it chooses `main.rb`, then `app.rb`, then the
+only `.rb` file; for PHP it chooses `main.php`, then `index.php`, then the
+only `.php` file; for Go it uses `main.go` with `package main` (run with
 `go run .`), or the only `.go` file (run with `go run <file>`); for C it
 uses `main.c`, or the only `.c` file; for C++ it uses `main.cpp`, `main.cc`,
 or `main.cxx`, or the only C++ source; for Rust it uses `Cargo.toml` with
@@ -120,12 +122,14 @@ Language | Startup file | What must be installed
 --- | --- | ---
 Python | `main.py`, `__main__.py`, or the only `.py` file | Python 3
 JavaScript | `main.js`, `index.js`, `app.js`, or the only `.js` file | Node.js (`brew install node` or https://nodejs.org/)
+Ruby | `main.rb`, `app.rb`, or the only `.rb` file | Ruby (`brew install ruby`, `apt-get install ruby`, https://www.ruby-lang.org/)
+PHP | `main.php`, `index.php`, or the only `.php` file | PHP (`brew install php`, `apt-get install php-cli`, https://www.php.net/downloads)
 Go | `main.go` with `package main`, or the only `.go` file | Go (`https://go.dev/dl/`)
 C | `main.c`, or the only `.c` file | a C compiler (`cc`, or `CC`)
 C++ | `main.cpp`, `main.cc`, `main.cxx`, or the only C++ source | a C++ compiler (`c++`, or `CXX`)
 Rust | `Cargo.toml`, or the only `.rs` file | Rust (`rustup`, https://rustup.rs/)
 
-The fixed language order is Python, JavaScript, Go, C, C++, Rust. C, C++ and
+The fixed language order is Python, JavaScript, Ruby, PHP, Go, C, C++, Rust. C, C++ and
 Rust are compiled before running; the binary is stored in a system temporary
 cache or in `.ow-build/` next to the project and is never written over a user
 file. Recompilation happens only when a source is newer than the cached binary;

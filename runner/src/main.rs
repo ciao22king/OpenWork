@@ -255,12 +255,14 @@ fn run_file(path: &str, args: &[String], timed: bool, list: bool) -> Result<i32,
             match language.as_str() {
             "python" => run_python_project(path, project, entry, args),
             "javascript" => run_javascript_project(path, project, entry, args),
+            "ruby" => run_ruby_project(path, project, entry, args),
+            "php" => run_php_project(path, project, entry, args),
             "go" => run_go_project(path, project, entry, args),
             "c" => run_c_project(path, project, entry, args),
             "cpp" => run_cpp_project(path, project, entry, args),
             "rust" => run_rust_project(path, project, entry, args),
             _ => Err(format!(
-                "language `{}` is not runnable yet (only Python, JavaScript, Go, C, C++ and Rust projects can be run)",
+                "language `{}` is not runnable yet (only Python, JavaScript, Ruby, PHP, Go, C, C++ and Rust projects can be run)",
                 language
             )),
         }
@@ -391,6 +393,114 @@ fn find_python_interpreter() -> Result<String, String> {
 
 fn missing_interpreter_message() -> String {
     "Python is not installed. Install it with: apt-get install python3 (Debian/Ubuntu), brew install python (macOS), or download Python from https://www.python.org/downloads/ (Windows).".to_owned()
+}
+
+/// Run a Ruby project: locate its directory, find Ruby, and execute the startup
+/// file with the given arguments.
+fn run_ruby_project(
+    ow_path: &Path,
+    project: &str,
+    entry: &str,
+    args: &[String],
+) -> Result<i32, String> {
+    let project_dir = find_project_dir(ow_path, project);
+    if !project_dir.is_dir() {
+        return Err(format!(
+            "project directory not found: {}",
+            project_dir.display()
+        ));
+    }
+    if entry.is_empty() {
+        return Err(format!("no startup file for project `{}`", project));
+    }
+    let entry_path = project_dir.join(entry);
+    if !entry_path.is_file() {
+        return Err(format!("startup file not found: {}", entry_path.display()));
+    }
+    let interpreter = find_ruby_interpreter()?;
+    let mut command = std::process::Command::new(&interpreter);
+    command.arg(&entry_path);
+    command.args(args);
+    command.current_dir(&project_dir);
+    command.stdin(std::process::Stdio::inherit());
+    command.stdout(std::process::Stdio::inherit());
+    command.stderr(std::process::Stdio::inherit());
+    let status = command.status().map_err(|error| {
+        if error.kind() == std::io::ErrorKind::NotFound {
+            missing_ruby_message()
+        } else {
+            format!("could not run {}: {error}", entry_path.display())
+        }
+    })?;
+    Ok(status.code().unwrap_or(1))
+}
+
+/// Find a usable Ruby interpreter on PATH.
+fn find_ruby_interpreter() -> Result<String, String> {
+    match std::process::Command::new("ruby").arg("--version").output() {
+        Ok(output) if output.status.success() => Ok("ruby".to_owned()),
+        Ok(_) => Err(missing_ruby_message()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Err(missing_ruby_message()),
+        Err(error) => Err(format!("could not check for Ruby: {error}")),
+    }
+}
+
+fn missing_ruby_message() -> String {
+    "Ruby is not installed. Install it with: brew install ruby (macOS), apt-get install ruby (Debian/Ubuntu), or download Ruby from https://www.ruby-lang.org/ (Windows).".to_owned()
+}
+
+/// Run a PHP project: locate its directory, find PHP, and execute the startup
+/// file with the given arguments.
+fn run_php_project(
+    ow_path: &Path,
+    project: &str,
+    entry: &str,
+    args: &[String],
+) -> Result<i32, String> {
+    let project_dir = find_project_dir(ow_path, project);
+    if !project_dir.is_dir() {
+        return Err(format!(
+            "project directory not found: {}",
+            project_dir.display()
+        ));
+    }
+    if entry.is_empty() {
+        return Err(format!("no startup file for project `{}`", project));
+    }
+    let entry_path = project_dir.join(entry);
+    if !entry_path.is_file() {
+        return Err(format!("startup file not found: {}", entry_path.display()));
+    }
+    let interpreter = find_php_interpreter()?;
+    let mut command = std::process::Command::new(&interpreter);
+    command.arg(&entry_path);
+    command.args(args);
+    command.current_dir(&project_dir);
+    command.stdin(std::process::Stdio::inherit());
+    command.stdout(std::process::Stdio::inherit());
+    command.stderr(std::process::Stdio::inherit());
+    let status = command.status().map_err(|error| {
+        if error.kind() == std::io::ErrorKind::NotFound {
+            missing_php_message()
+        } else {
+            format!("could not run {}: {error}", entry_path.display())
+        }
+    })?;
+    Ok(status.code().unwrap_or(1))
+}
+
+/// Find a usable PHP interpreter on PATH.
+fn find_php_interpreter() -> Result<String, String> {
+    match std::process::Command::new("php").arg("--version").output() {
+        Ok(output) if output.status.success() => Ok("php".to_owned()),
+        Ok(_) => Err(missing_php_message()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Err(missing_php_message()),
+        Err(error) => Err(format!("could not check for PHP: {error}")),
+    }
+}
+
+fn missing_php_message() -> String {
+    "PHP is not installed. Install it with: brew install php (macOS), apt-get install php-cli (Debian/Ubuntu), or download PHP from https://www.php.net/downloads (Windows).".to_owned()
 }
 
 /// Run a JavaScript project: locate its directory, find Node.js, and execute the

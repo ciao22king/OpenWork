@@ -21,6 +21,8 @@ const Workers = 8
 var supportedExtensions = map[string]bool{
 	".py":  true,
 	".js":  true,
+	".rb":  true,
+	".php": true,
 	".rs":  true,
 	".go":  true,
 	".c":   true,
@@ -50,6 +52,10 @@ func languageForExtension(extension string) string {
 		return "python"
 	case ".js":
 		return "javascript"
+	case ".rb":
+		return "ruby"
+	case ".php":
+		return "php"
 	case ".go":
 		return "go"
 	case ".c":
@@ -71,7 +77,7 @@ func Generate(root string) (string, error) {
 	}
 	if len(sources) == 0 {
 		return "", fmt.Errorf(
-			"no supported source files found in %s (supported: .py, .js, .rs, .go, .c, .cc, .cpp, .cxx)",
+			"no supported source files found in %s (supported: .py, .js, .rb, .php, .rs, .go, .c, .cc, .cpp, .cxx)",
 			root,
 		)
 	}
@@ -87,7 +93,7 @@ func Generate(root string) (string, error) {
 // Python, JavaScript, Go. It returns an empty string when no runnable language
 // is present.
 func decideStartup(root string, sources []Source) (string, error) {
-	for _, language := range []string{"python", "javascript", "go", "c", "cpp", "rust"} {
+	for _, language := range []string{"python", "javascript", "ruby", "php", "go", "c", "cpp", "rust"} {
 		var candidates []Source
 		for _, source := range sources {
 			if source.Language == language {
@@ -140,6 +146,34 @@ func decideForLanguage(root, language string, candidates []Source) (string, erro
 		}
 		return "", fmt.Errorf(
 			"cannot determine the startup file: several .js files and no main.js, index.js or app.js",
+		)
+	case "ruby":
+		for _, name := range []string{"main.rb", "app.rb"} {
+			for _, source := range candidates {
+				if path.Base(source.Relative) == name {
+					return source.Relative, nil
+				}
+			}
+		}
+		if len(candidates) == 1 {
+			return candidates[0].Relative, nil
+		}
+		return "", fmt.Errorf(
+			"cannot determine the startup file: several .rb files and no main.rb or app.rb",
+		)
+	case "php":
+		for _, name := range []string{"main.php", "index.php"} {
+			for _, source := range candidates {
+				if path.Base(source.Relative) == name {
+					return source.Relative, nil
+				}
+			}
+		}
+		if len(candidates) == 1 {
+			return candidates[0].Relative, nil
+		}
+		return "", fmt.Errorf(
+			"cannot determine the startup file: several .php files and no main.php or index.php",
 		)
 	case "go":
 		if len(candidates) == 1 {
