@@ -1176,6 +1176,7 @@ impl Drop for BuildLock {
 fn acquire_build_lock(dir: &Path) -> BuildLock {
     let path = dir.join(".build.lock");
     let _ = fs::create_dir_all(dir);
+    let mut waited = 0u64;
     loop {
         match fs::OpenOptions::new()
             .write(true)
@@ -1183,7 +1184,23 @@ fn acquire_build_lock(dir: &Path) -> BuildLock {
             .open(&path)
         {
             Ok(_) => return BuildLock { path },
-            Err(_) => std::thread::sleep(std::time::Duration::from_millis(10)),
+            Err(_) => {
+                // Remove a lock left behind by a killed process.
+                if let Ok(metadata) = fs::metadata(&path) {
+                    if let Ok(modified) = metadata.modified() {
+                        if modified.elapsed().unwrap_or_default().as_secs() > 60 {
+                            let _ = fs::remove_file(&path);
+                            continue;
+                        }
+                    }
+                }
+                std::thread::sleep(std::time::Duration::from_millis(10));
+                waited += 10;
+                if waited > 120_000 {
+                    let _ = fs::remove_file(&path);
+                    waited = 0;
+                }
+            }
         }
     }
 }
@@ -1841,6 +1858,7 @@ class Program {
   <PropertyGroup>
     <OutputType>Exe</OutputType>
     <TargetFramework>net8.0</TargetFramework>
+    <EnableSourceControlManagerQueries>false</EnableSourceControlManagerQueries>
   </PropertyGroup>
 </Project>
 "#
