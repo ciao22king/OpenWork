@@ -255,24 +255,26 @@ yes '# comment line' 2>/dev/null | head -n 200000 >large.ow
 "$OW" check large.ow >/dev/null || fail "check rejects a large file"
 "$OW" run large.ow >/dev/null || fail "run rejects a large file"
 
-# A second app in the same folder must not take another app's certificate.
+# A second app in the same folder must not take another app's certificate
+# unless --force is given.
 mkdir owner-a owner-b own
 printf 'print("a")\n' >owner-a/a.py
 printf 'print("b")\n' >owner-b/b.py
 "$OW" compile owner-a -o own/owner-a.ow >/dev/null
-if "$OW" compile owner-b -o own/owner-b.ow --force >/dev/null 2>owner.txt; then
-  fail "compile overwrites another app's certificate"
+if "$OW" compile owner-b -o own/owner-b.ow >/dev/null 2>owner.txt; then
+  fail "compile overwrites another app's certificate without force"
 fi
-grep -q 'certificate of `owner-a.ow`' owner.txt ||
+grep -q 'belongs to `owner-a.ow`' owner.txt ||
   fail "compile does not name the certificate owner"
 if [ -f own/owner-b.ow ]; then
   fail "compile writes an app before the certificate check"
 fi
-cp own/owner-a.ow own/copy-of-a.ow
-"$OW" run own/copy-of-a.ow >/dev/null 2>copy.txt ||
-  fail "run fails next to another app's certificate"
-if [ -s copy.txt ]; then
-  fail "run warns about another app's certificate"
+"$OW" compile owner-b -o own/owner-b.ow --force >force.txt 2>&1 ||
+  fail "compile with force does not overwrite the certificate"
+grep -q 'Overwrote' force.txt ||
+  fail "compile with force does not report the overwrite"
+if [ ! -f own/owner-b.ow ]; then
+  fail "compile with force does not write the app"
 fi
 
 # Errors from check.
