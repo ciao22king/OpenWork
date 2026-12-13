@@ -26,6 +26,12 @@ fn temporary(name: &str) -> std::path::PathBuf {
     directory
 }
 
+/// Windows text mode writes `\r\n` for every newline. Compare lines, not raw
+/// bytes, so the same expected text holds on every platform.
+fn normalize_newlines(text: &str) -> String {
+    text.replace("\r\n", "\n")
+}
+
 fn tool_available(tool: &str, argument: &str) -> bool {
     Command::new(tool)
         .arg(argument)
@@ -59,7 +65,7 @@ fn compiles_and_runs_a_project_with_unicode_and_dollar_braces() {
 
     let run = ow(&["run", &app.to_string_lossy()]);
     assert!(run.status.success(), "{}", stderr(&run));
-    assert_eq!(stdout(&run), "odd path ok\n");
+    assert_eq!(normalize_newlines(&stdout(&run)), "odd path ok\n");
     let _ = std::fs::remove_dir_all(&directory);
 }
 
@@ -183,7 +189,7 @@ fn compiles_one_rust_file_for_two_runs_at_the_same_time() {
     for child in [first, second] {
         let output = child.wait_with_output().unwrap();
         assert!(output.status.success(), "{}", stderr(&output));
-        assert_eq!(stdout(&output), "both ok\n");
+        assert_eq!(normalize_newlines(&stdout(&output)), "both ok\n");
     }
     let _ = std::fs::remove_dir_all(&directory);
 }
