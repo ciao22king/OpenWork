@@ -1187,6 +1187,13 @@ fn compile_directory(directory: &str, output: Option<&str>, force: bool) -> Resu
         .map(|name| name.to_string_lossy().into_owned())
         .unwrap_or_default();
     let certificate_path = certificate::path_for(&output_path);
+    let existing_owner = if certificate_path.exists() {
+        certificate::Certificate::read(&certificate_path)
+            .ok()
+            .map(|certificate| certificate.app)
+    } else {
+        None
+    };
     if !force {
         if output_path.exists() {
             return Err(format!(
@@ -1194,24 +1201,31 @@ fn compile_directory(directory: &str, output: Option<&str>, force: bool) -> Resu
                 output_path.display()
             ));
         }
-        if certificate_path.exists() {
+        if let Some(owner) = &existing_owner {
+            if owner != &app {
+                return Err(format!(
+                    "{} belongs to `{}`: use `--force` or another folder",
+                    certificate_path.display(),
+                    owner
+                ));
+            }
             return Err(format!(
                 "{} already exists: use `--force` to overwrite it",
                 certificate_path.display()
             ));
         }
     }
+    let overwrote_other = force
+        && existing_owner
+            .as_ref()
+            .map(|owner| owner != &app)
+            .unwrap_or(false);
+    let previous_owner = if overwrote_other {
+        existing_owner.clone()
+    } else {
+        None
+    };
     if force {
-        // Do not quietly break another app in the same folder.
-        if let Ok(existing) = certificate::Certificate::read(&certificate_path) {
-            if existing.app != app {
-                return Err(format!(
-                    "{} is the certificate of `{}`: use `-o` to write the new app in another folder",
-                    certificate_path.display(),
-                    existing.app
-                ));
-            }
-        }
         let _ = fs::remove_file(&output_path);
     }
     let mut file = OpenOptions::new()
@@ -1233,6 +1247,13 @@ fn compile_directory(directory: &str, output: Option<&str>, force: bool) -> Resu
         ));
     }
 
+    if let Some(owner) = previous_owner {
+        out_line(format_args!(
+            "Overwrote {} (was `{}`)",
+            certificate_path.display(),
+            owner
+        ));
+    }
     out_line(format_args!(
         "Created {} for {}",
         output_path.display(),
