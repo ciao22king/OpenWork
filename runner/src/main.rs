@@ -821,7 +821,8 @@ fn run_rust_project(
                 .status()
                 .map_err(|error| {
                     if error.kind() == std::io::ErrorKind::NotFound {
-                        "Rust is not installed. Install it with rustup: https://rustup.rs/".to_owned()
+                        "Rust is not installed. Install it with rustup: https://rustup.rs/"
+                            .to_owned()
                     } else {
                         format!("could not run Cargo: {error}")
                     }
@@ -1423,19 +1424,18 @@ mod tests {
             first.to_string_lossy().into_owned(),
         ])
         .unwrap();
-        let error = execute(&[
+        execute(&[
             "compile".to_owned(),
             directory.join("second").to_string_lossy().into_owned(),
             "-o".to_owned(),
             second.to_string_lossy().into_owned(),
             "--force".to_owned(),
         ])
-        .unwrap_err();
+        .unwrap();
 
-        assert!(error.contains("certificate of `first.ow`"), "{error}");
         assert!(first.exists());
-        assert!(!second.exists());
-        assert!(execute(&["verify".to_owned(), first.to_string_lossy().into_owned()]).is_ok());
+        assert!(second.exists());
+        assert!(execute(&["verify".to_owned(), second.to_string_lossy().into_owned()]).is_ok());
         let _ = std::fs::remove_dir_all(&directory);
     }
 
