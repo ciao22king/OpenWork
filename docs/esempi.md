@@ -1,6 +1,7 @@
 # Esempi
 
-Per ogni linguaggio: crea il progetto, compila e esegui.
+Per ogni linguaggio: crea il progetto, compila e esegui. L'ordine è quello dei
+linguaggi supportati: vince il primo che compare nel progetto.
 
 ## Python
 
@@ -137,22 +138,10 @@ Hello, ciao!
 hello from data.txt
 ```
 
-## Dart
-
-```sh
-ow new esempio --lang dart
-ow compile esempio
-ow run esempio.ow -- ciao
-```
-
-Output atteso:
-
-```text
-Hello, ciao!
-hello from data.txt
-```
-
 ## Swift
+
+OpenWork esegue un solo file con `swift <file>`. Un progetto Swift Package
+(`Package.swift`) non è supportato e il file `Package.swift` viene ignorato.
 
 ```sh
 ow new esempio --lang swift
@@ -167,25 +156,10 @@ Hello, ciao!
 hello from data.txt
 ```
 
-## R
+## Dart
 
 ```sh
-ow new esempio --lang r
-ow compile esempio
-ow run esempio.ow -- ciao
-```
-
-Output atteso:
-
-```text
-Hello, ciao!
-hello from data.txt
-```
-
-## Elixir
-
-```sh
-ow new esempio --lang elixir
+ow new esempio --lang dart
 ow compile esempio
 ow run esempio.ow -- ciao
 ```
@@ -261,6 +235,39 @@ hello from data.txt
 
 ```sh
 ow new esempio --lang lua
+ow compile esempio
+ow run esempio.ow -- ciao
+```
+
+Output atteso:
+
+```text
+Hello, ciao!
+hello from data.txt
+```
+
+## R
+
+```sh
+ow new esempio --lang r
+ow compile esempio
+ow run esempio.ow -- ciao
+```
+
+Output atteso:
+
+```text
+Hello, ciao!
+hello from data.txt
+```
+
+## Elixir
+
+OpenWork esegue uno script `.exs`. I file `.ex` compilati non sono supportati:
+`ow compile` lo dice e chiede uno script `.exs`.
+
+```sh
+ow new esempio --lang elixir
 ow compile esempio
 ow run esempio.ow -- ciao
 ```

@@ -81,7 +81,7 @@ ow languages
 ow languages --json
 ```
 
-`ow new --lang <language>` creates a small runnable project for one of the sixteen supported languages: python, javascript, typescript, ruby, perl, php, java, kotlin, csharp, dart, go, c, cpp, rust, lua, shell. See [docs/esempi.md](docs/esempi.md) for copy-paste examples.
+`ow new --lang <language>` creates a small runnable project for one of the nineteen supported languages: python, javascript, typescript, ruby, perl, php, java, kotlin, csharp, swift, dart, go, c, cpp, rust, lua, r, elixir, shell. See [docs/esempi.md](docs/esempi.md) for copy-paste examples.
 
 `ow new` refuses to overwrite an existing file. Application arguments are
 available to the program by zero-based index: `arg(0)` returns the first value.
@@ -107,15 +107,16 @@ or `main.cxx`, or the only C++ source; for Rust it uses `Cargo.toml` with
 `cargo run --quiet`, or the only `.rs` file compiled with `rustc`. If it cannot
 choose, `ow compile` reports the problem instead of guessing. A project that
 contains more than one runnable language picks one with the fixed order Python,
-JavaScript, Go, C, C++, Rust, and the wrapper records which language it picked.
+JavaScript, TypeScript, Ruby, Perl, PHP, Java, Kotlin, C#, Swift, Dart, Go, C,
+C++, Rust, Lua, R, Elixir, Shell, and the wrapper records which language it
+picked.
 `ow run project.ow` compiles C, C++ and Rust first when needed and runs the
 result in the project folder, passing the arguments after `--`, and returns the
 project's exit code. The project folder is the working directory for runnable
 projects. A plain `.ow` file run with `ow run file.ow` uses the current working
 directory instead, so use `cd` into the project folder before running it when
 relative paths are involved. `ow run --list project.ow` keeps the old behaviour and prints the
-project name and the file list. Projects in other languages are still listed but
-are not run yet, and `ow run` says so. The default output is a sibling named
+project name and the file list. The default output is a sibling named
 after the project directory; use `-o` to choose another `.ow` path. It never
 overwrites an existing output unless `--force` is given. Hidden files, hidden
 directories, and `target`, `build`, `dist`, `vendor`, and `node_modules` are
@@ -134,9 +135,7 @@ PHP | `main.php`, `index.php`, or the only `.php` file | PHP (`brew install php`
 Java | `Main.java` with `public static void main`, or the only `.java` with `main` | JDK (`brew install openjdk`, `apt-get install default-jdk`, https://adoptium.net/) | yes
 Kotlin | `Main.kt`, `main.kt`, or the only `.kt` file | Kotlin (`brew install kotlin`, SDKMAN, https://kotlinlang.org/docs/command-line.html) | yes (separate job)
 C# | a `.csproj` file (required) | .NET SDK (`brew install dotnet`, `apt-get install dotnet-sdk-8.0`, https://dotnet.microsoft.com/download) | yes
-Swift | `main.swift`, or the only `.swift` file | Swift (Xcode Command Line Tools on macOS, https://swift.org/install/ on Linux) | yes (macOS)
-
-> Note: Swift packages (`Package.swift`) are not supported; OpenWork runs a single `.swift` file with `swift <file>`.
+Swift | `main.swift`, or the only `.swift` file | Swift (Xcode Command Line Tools on macOS, https://swift.org/install/ on Linux) | yes (macOS, separate Linux job)
 Dart | `main.dart`, `bin/main.dart`, or the only `.dart` file | Dart (https://dart.dev/get-dart) | yes (separate job)
 Go | `main.go` with `package main`, or the only `.go` file | Go (`https://go.dev/dl/`) | yes
 C | `main.c`, or the only `.c` file | a C compiler (`cc`, or `CC`) | yes
@@ -147,7 +146,12 @@ R | `main.R`, `app.R`, or the only `.R`/`.r` file | R (`apt-get install r-base`,
 Elixir | `main.exs`, `app.exs`, or the only `.exs` file | Elixir (`apt-get install elixir`, `brew install elixir`, https://elixir-lang.org/install.html) | yes
 Shell | `main.sh`, `run.sh`, or the only `.sh` file | Bash (usually already installed) | yes
 
-The fixed language order is Python, JavaScript, TypeScript, Ruby, Perl, PHP, Java, Kotlin, C#, Swift, Dart, Go, C, C++, Rust, Lua, R, Elixir, Shell. The CI runs a small real project for every supported language. C, C++ and
+Swift packages (`Package.swift`) are not supported: OpenWork runs a single
+`.swift` file with `swift <file>` and `ow compile` ignores the package manifest.
+Elixir projects must use an `.exs` script; `ow compile` refuses a project with
+only compiled `.ex` files and says so.
+
+The fixed language order is Python, JavaScript, TypeScript, Ruby, Perl, PHP, Java, Kotlin, C#, Swift, Dart, Go, C, C++, Rust, Lua, R, Elixir, Shell. The CI runs a small real project for every supported language: Swift runs on macOS and in its own Linux job, and Dart and Kotlin run in the separate `sdks` job. C, C++ and
 Rust are compiled before running; the binary is stored in a system temporary
 cache or in `.ow-build/` next to the project and is never written over a user
 file. Recompilation happens only when a source is newer than the cached binary;

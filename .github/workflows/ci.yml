@@ -62,6 +62,8 @@ jobs:
           rustc --version
           cargo --version
           bash --version | head -1
+          Rscript --version 2>&1 | head -1
+          elixir --version 2>&1 | tail -1
       - name: Install MinGW (Windows only)
         if: matrix.os == 'windows-latest'
         uses: msys2/setup-msys2@v2
@@ -79,6 +81,11 @@ jobs:
         env:
           # On Linux a Rust warning fails the build.
           RUSTFLAGS: ${{ matrix.os == 'ubuntu-latest' && '-D warnings' || '' }}
+          # On Ubuntu every installed tool must be used. A language test that
+          # cannot find its tool fails the build instead of skipping silently.
+          # Swift, Dart and Kotlin are not installed here: they run in the
+          # `swift` and `sdks` jobs.
+          OW_REQUIRE_TOOLS: ${{ matrix.os == 'ubuntu-latest' && 'python3,node,tsc,ruby,perl,php,java,javac,dotnet,go,cc,c++,rustc,Rscript,elixir,bash' || '' }}
         run: |
           if [ -n "${{ matrix.target }}" ]; then
             cargo test --workspace --target ${{ matrix.target }}
@@ -157,6 +164,21 @@ jobs:
           out=$("$OW" run "$tmp/lua/project.ow")
           test "$out" = "lua ok"
           echo "smoke OK lua: $out"
+      - name: Smoke test Swift (macOS only)
+        # Swift comes with the Xcode Command Line Tools on macOS.
+        if: matrix.os == 'macos-latest'
+        shell: bash
+        run: |
+          set -e
+          OW=$(pwd)/target/release/ow
+          cd /tmp
+          rm -rf swiftmac
+          "$OW" new swiftmac --lang swift
+          "$OW" compile swiftmac --force
+          out=$("$OW" run swiftmac.ow -- ciao)
+          expected=$'Hello, ciao!\nhello from data.txt'
+          test "$out" = "$expected"
+          echo "smoke OK swift: $out"
       - name: Fail if a language test was skipped on Ubuntu
         if: matrix.os == 'ubuntu-latest'
         shell: bash
@@ -165,6 +187,16 @@ jobs:
             echo 'A test was skipped on Ubuntu:'
             grep -E 'ignored' /tmp/cargo-test.log
             exit 1
+          fi
+          # The language tests name their tool when they skip. A missing tool
+          # that CI installs fails earlier through OW_REQUIRE_TOOLS; this check
+          # catches a skip that the environment variable cannot see.
+          skipped=$(grep -E 'skip: [a-z+]+ missing' /tmp/cargo-test.log || true)
+          if [ -n "$skipped" ]; then
+            case "$skipped" in
+              *swift* | *dart* | *kotlinc*) ;;
+              *) echo "Unexpected language test skip on Ubuntu:"; echo "$skipped"; exit 1 ;;
+            esac
           fi
       - name: Test every command (end to end)
         shell: bash
@@ -297,6 +329,16 @@ jobs:
             [ -f target/release/ow.exe ] && OW="target/release/ow.exe"
             "$OW" run "${RUNNER_TEMP}/sample.ow"
           fi
+      - name: Clean up build files
+        # Keep the runner disk free for the next job: no build output, no
+        # compiled project binaries and no temporary apps stay behind.
+        if: always()
+        shell: bash
+        run: |
+          rm -rf target
+          rm -rf /tmp/openwork "${RUNNER_TEMP:-/tmp}"/openwork
+          rm -rf /tmp/example-* /tmp/swiftmac /tmp/err-* 2>/dev/null || true
+          rm -f "${RUNNER_TEMP:-/tmp}"/sample.ow
 
   sdks:
     # Independent job: downloads Dart and Kotlin SDKs once and caches them.
@@ -373,6 +415,73 @@ jobs:
             fi
             echo "sdk example OK $lang"
           done
+      - name: Clean up build files
+        if: always()
+        shell: bash
+        run: |
+          # Keep the SDK caches (/tmp/dartsdk, /tmp/kotlin): removing them
+          # would throw away the download that this job exists to cache.
+          rm -rf target /tmp/sdktest-* /tmp/openwork
+          rm -f /tmp/err-dart /tmp/err-kotlin
+
+  swift:
+    # Swift on Linux needs a large toolchain download, so it runs in its own
+    # job with actions/cache. The macOS runner in `test` also runs Swift, so a
+    # problem in this download never hides a Swift bug.
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        shell: bash
+        run: |
+          git clone --depth 1 "https://github.com/${GITHUB_REPOSITORY}.git" .
+          git fetch --depth 1 origin "${GITHUB_REF}"
+          git checkout --force FETCH_HEAD
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.21"
+      - name: Install the Swift runtime libraries
+        run: sudo apt-get update && sudo apt-get install -y libcurl4t64 libxml2 libpython3.12 libncurses6
+      - name: Cache Swift toolchain
+        id: cache-swift
+        uses: actions/cache@v4
+        with:
+          path: /tmp/swift
+          key: swift-6.0.3-ubuntu24.04
+      - name: Download Swift toolchain
+        if: steps.cache-swift.outputs.cache-hit != 'true'
+        run: |
+          cd /tmp
+          curl -fsSL -o swift.tar.gz "https://download.swift.org/swift-6.0.3-release/ubuntu2404/swift-6.0.3-RELEASE/swift-6.0.3-RELEASE-ubuntu24.04.tar.gz"
+          rm -rf /tmp/swift && mkdir -p /tmp/swift
+          tar -xzf swift.tar.gz -C /tmp/swift --strip-components=1
+          rm -f swift.tar.gz
+      - name: Build ow
+        run: cargo build --release
+      - name: Test a Swift project (Linux)
+        shell: bash
+        env:
+          OW_REQUIRE_TOOLS: swift
+        run: |
+          set -e
+          export PATH="/tmp/swift/usr/bin:$PATH"
+          swift --version
+          OW=$(pwd)/target/release/ow
+          cd /tmp
+          rm -rf swifttest
+          "$OW" new swifttest --lang swift
+          "$OW" compile swifttest --force
+          out=$("$OW" run swifttest.ow -- ciao)
+          expected=$'Hello, ciao!\nhello from data.txt'
+          test "$out" = "$expected"
+          echo "swift example OK"
+          cd "$GITHUB_WORKSPACE"
+          PATH="/tmp/swift/usr/bin:$PATH" cargo test --test new_languages swift
+      - name: Clean up build files
+        if: always()
+        shell: bash
+        run: |
+          rm -rf target /tmp/swifttest /tmp/openwork 2>/dev/null || true
 
   lint:
     runs-on: ubuntu-latest
@@ -446,6 +555,8 @@ jobs:
           rustc --version
           cargo --version
           bash --version | head -1
+          Rscript --version 2>&1 | head -1
+          elixir --version 2>&1 | tail -1
       - name: Install MinGW (Windows only)
         if: matrix.os == 'windows-latest'
         uses: msys2/setup-msys2@v2
