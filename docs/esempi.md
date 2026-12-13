@@ -47,6 +47,21 @@ Hello, ciao!
 hello from data.txt
 ```
 
+## Perl
+
+```sh
+ow new esempio --lang perl
+ow compile esempio
+ow run esempio.ow -- ciao
+```
+
+Output atteso:
+
+```text
+Hello, ciao!
+hello from data.txt
+```
+
 ## PHP
 
 ```sh

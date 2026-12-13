@@ -22,6 +22,7 @@ var supportedExtensions = map[string]bool{
 	".py":   true,
 	".js":   true,
 	".rb":   true,
+	".pl":   true,
 	".php":  true,
 	".java": true,
 	".cs":   true,
@@ -58,6 +59,8 @@ func languageForExtension(extension string) string {
 		return "javascript"
 	case ".rb":
 		return "ruby"
+	case ".pl":
+		return "perl"
 	case ".php":
 		return "php"
 	case ".java":
@@ -92,7 +95,7 @@ func Generate(root string) (string, error) {
 	}
 	if len(sources) == 0 {
 		return "", fmt.Errorf(
-			"no supported source files found in %s (supported: .py, .js, .rb, .php, .java, .cs, .lua, .sh, .rs, .go, .c, .cc, .cpp, .cxx)",
+			"no supported source files found in %s (supported: .py, .js, .ts, .rb, .pl, .php, .java, .kt, .cs, .dart, .go, .c, .cc, .cpp, .cxx, .rs, .lua, .sh)",
 			root,
 		)
 	}
@@ -103,7 +106,7 @@ func Generate(root string) (string, error) {
 	language := projectLanguage(sources, startup)
 	lastSelectedLanguage = language
 	present := []string{}
-	for _, candidate := range []string{"python", "javascript", "ruby", "php", "java", "csharp", "go", "c", "cpp", "rust", "lua", "shell"} {
+	for _, candidate := range []string{"python", "javascript", "ruby", "perl", "php", "java", "csharp", "go", "c", "cpp", "rust", "lua", "shell"} {
 		for _, source := range sources {
 			if source.Language == candidate {
 				present = append(present, candidate)
@@ -128,7 +131,7 @@ func LastIgnoredLanguages() string { return lastIgnoredLanguages }
 // Python, JavaScript, Go. It returns an empty string when no runnable language
 // is present.
 func decideStartup(root string, sources []Source) (string, error) {
-	for _, language := range []string{"python", "javascript", "ruby", "php", "java", "csharp", "go", "c", "cpp", "rust", "lua", "shell"} {
+	for _, language := range []string{"python", "javascript", "ruby", "perl", "php", "java", "csharp", "go", "c", "cpp", "rust", "lua", "shell"} {
 		var candidates []Source
 		for _, source := range sources {
 			if source.Language == language {
@@ -195,6 +198,20 @@ func decideForLanguage(root, language string, candidates []Source) (string, erro
 		}
 		return "", fmt.Errorf(
 			"cannot determine the startup file: several .rb files and no main.rb or app.rb",
+		)
+	case "perl":
+		for _, name := range []string{"main.pl", "app.pl"} {
+			for _, source := range candidates {
+				if path.Base(source.Relative) == name {
+					return source.Relative, nil
+				}
+			}
+		}
+		if len(candidates) == 1 {
+			return candidates[0].Relative, nil
+		}
+		return "", fmt.Errorf(
+			"cannot determine the startup file: several .pl files and no main.pl or app.pl",
 		)
 	case "php":
 		for _, name := range []string{"main.php", "index.php"} {

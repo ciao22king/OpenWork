@@ -306,6 +306,7 @@ fn run_file(path: &str, args: &[String], timed: bool, list: bool) -> Result<i32,
             "javascript" => run_javascript_project(path, project, entry, args),
             "ruby" => run_ruby_project(path, project, entry, args),
             "php" => run_php_project(path, project, entry, args),
+            "perl" => run_perl_project(path, project, entry, args),
             "java" => run_java_project(path, project, entry, args),
             "csharp" => run_csharp_project(path, project, entry, args),
             "lua" => run_lua_project(path, project, entry, args),
@@ -315,7 +316,7 @@ fn run_file(path: &str, args: &[String], timed: bool, list: bool) -> Result<i32,
             "cpp" => run_cpp_project(path, project, entry, args),
             "rust" => run_rust_project(path, project, entry, args),
             _ => Err(format!(
-                "language `{}` is not runnable yet (only Python, JavaScript, Ruby, PHP, Java, C#, Go, C, C++, Lua, Rust and Shell projects can be run)",
+                "language `{}` is not runnable yet (only Python, JavaScript, TypeScript, Ruby, Perl, PHP, Java, Kotlin, C#, Dart, Go, C, C++, Rust, Lua and Shell projects can be run)",
                 language
             )),
         }
@@ -993,6 +994,64 @@ fn find_php_interpreter() -> Result<String, String> {
 
 fn missing_php_message() -> String {
     "the `php` command is missing. Install it with: brew install php (macOS), apt-get install php-cli (Debian/Ubuntu), or download PHP from https://www.php.net/downloads (Windows).".to_owned()
+}
+
+/// Run a Perl project: locate its directory, find Perl, and execute the startup
+/// file with the given arguments.
+fn run_perl_project(
+    ow_path: &Path,
+    project: &str,
+    entry: &str,
+    args: &[String],
+) -> Result<i32, String> {
+    let project_dir = find_project_dir(ow_path, project, entry);
+    if !project_dir.is_dir() {
+        return Err(format!(
+            "project directory not found: {}",
+            project_dir.display()
+        ));
+    }
+    if entry.is_empty() {
+        return Err(format!("no startup file for project `{}`", project));
+    }
+    let entry_path = project_dir.join(entry);
+    if !entry_path.is_file() {
+        return Err(format!("startup file not found: {}", entry_path.display()));
+    }
+    let interpreter = find_perl_interpreter()?;
+    let mut command = std::process::Command::new(&interpreter);
+    command.arg(&entry_path);
+    command.args(args);
+    command.current_dir(&project_dir);
+    command.stdin(std::process::Stdio::inherit());
+    command.stdout(std::process::Stdio::inherit());
+    command.stderr(std::process::Stdio::inherit());
+    if SHOW_COMMAND.load(Ordering::Relaxed) {
+        eprintln!("working directory: {}", project_dir.display());
+        eprintln!("command: {:?}", command);
+    }
+    let status = command.status().map_err(|error| {
+        if error.kind() == std::io::ErrorKind::NotFound {
+            missing_perl_message()
+        } else {
+            format!("could not run {}: {error}", entry_path.display())
+        }
+    })?;
+    Ok(status.code().unwrap_or(1))
+}
+
+/// Find a usable Perl interpreter on PATH.
+fn find_perl_interpreter() -> Result<String, String> {
+    match std::process::Command::new("perl").arg("--version").output() {
+        Ok(output) if output.status.success() => Ok("perl".to_owned()),
+        Ok(_) => Err(missing_perl_message()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Err(missing_perl_message()),
+        Err(error) => Err(format!("could not check for Perl: {error}")),
+    }
+}
+
+fn missing_perl_message() -> String {
+    "the `perl` command is missing. Install it with: apt-get install perl (Debian/Ubuntu), brew install perl (macOS), or download Perl from https://www.perl.org/ (Windows).".to_owned()
 }
 
 /// Run a JavaScript project: locate its directory, find Node.js, and execute the
@@ -1774,6 +1833,7 @@ fn create_project(directory: &str, language: &str) -> Result<i32, String> {
         "python" | "py" => "python",
         "javascript" | "js" => "javascript",
         "ruby" | "rb" => "ruby",
+        "perl" | "pl" => "perl",
         "php" => "php",
         "java" => "java",
         "csharp" | "cs" | "c#" => "csharp",
@@ -1785,7 +1845,7 @@ fn create_project(directory: &str, language: &str) -> Result<i32, String> {
         "shell" | "sh" | "bash" => "shell",
         other => {
             return Err(format!(
-                "unknown language `{other}` (use python, javascript, ruby, php, java, csharp, go, c, cpp, rust, lua, or shell)"
+                "unknown language `{other}` (use python, javascript, typescript, ruby, perl, php, java, kotlin, csharp, dart, go, c, cpp, rust, lua, or shell)"
             ));
         }
     };
@@ -1855,6 +1915,16 @@ process.stdout.write(fs.readFileSync("data.txt", "utf8"));
             r#"name = ARGV[0] || "world"
 puts "Hello, #{name}!"
 print File.read("data.txt")
+"#
+            .to_owned(),
+        )),
+        "perl" => files.push((
+            "main.pl".to_owned(),
+            r#"my $name = @ARGV ? $ARGV[0] : "world";
+print "Hello, $name!\n";
+open my $fh, '<', 'data.txt' or die $!;
+print do { local $/; <$fh> };
+close $fh;
 "#
             .to_owned(),
         )),
@@ -2362,6 +2432,7 @@ fn language_row(language: &str) -> Option<&'static LanguageRow> {
         "python" => row.name == "Python",
         "javascript" => row.name == "JavaScript",
         "ruby" => row.name == "Ruby",
+        "perl" => row.name == "Perl",
         "php" => row.name == "PHP",
         "java" => row.name == "Java",
         "csharp" => row.name == "C#",
@@ -2411,6 +2482,15 @@ const LANGUAGES: &[LanguageRow] = &[
         tool: "ruby",
         install: "brew install ruby | apt-get install ruby | https://ruby-lang.org",
         probes: &[&["ruby", "--version"]],
+        all_probes: false,
+    },
+    LanguageRow {
+        name: "Perl",
+        extensions: ".pl",
+        startup: "main.pl, app.pl, or the only .pl",
+        tool: "perl",
+        install: "apt-get install perl | brew install perl | https://www.perl.org/",
+        probes: &[&["perl", "--version"]],
         all_probes: false,
     },
     LanguageRow {
