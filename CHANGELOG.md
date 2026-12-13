@@ -43,7 +43,7 @@
 - The CI `swift` job uses `ubuntu-24.04` (the release the Swift package is built for) and installs `libncurses6` only when it is missing.
 - The `compiles_with_force_flag_alone` test no longer uses `certificate.json` in the shared temporary folder: it no longer removes files of other processes and no longer fails when another test leaves a certificate there.
 - Default parameter values are validated like any other expression. A bad call inside a default, such as `fn f(a = len())`, was accepted at compile time and then crashed the interpreter when the function was called without that argument; it is now a compile error.
-- Source collection ignores symbolic links, so a link back to a parent folder can no longer make the scan run forever.
+- Source collection ignores symbolic links, so a link back to a parent folder can no longer make the scan run forever, and stops after 128 folder levels so a very deep tree cannot overflow the stack.
 - `ow compile` writes the `.ow` file and its certificate under temporary names and then moves them into place. A failed write no longer deletes the old app: the old app and certificate stay as they were.
 - A rebuild is decided from the contents of the inputs, not from file dates only. On a file system with one-second timestamps, an edit right after a build could keep the old binary; it cannot now.
 - Build cache folders of a project that moved are removed on a later run, and the folder records its project path.

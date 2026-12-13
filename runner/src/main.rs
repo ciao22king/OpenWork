@@ -1783,8 +1783,14 @@ fn missing_go_message() -> String {
 
 /// Collect source files with one of the given extensions under a project directory.
 fn collect_sources(project_dir: &Path, extensions: &[&str]) -> Vec<std::path::PathBuf> {
+    // A folder tree can be deeper than the native stack allows, so the walk
+    // stops well before that. Real projects are far below this depth.
+    const MAX_DEPTH: usize = 128;
     let mut found = Vec::new();
-    fn visit(dir: &Path, extensions: &[&str], found: &mut Vec<std::path::PathBuf>) {
+    fn visit(dir: &Path, extensions: &[&str], found: &mut Vec<std::path::PathBuf>, depth: usize) {
+        if depth > MAX_DEPTH {
+            return;
+        }
         let Ok(entries) = fs::read_dir(dir) else {
             return;
         };
@@ -1806,7 +1812,7 @@ fn collect_sources(project_dir: &Path, extensions: &[&str]) -> Vec<std::path::Pa
                 {
                     continue;
                 }
-                visit(&path, extensions, found);
+                visit(&path, extensions, found, depth + 1);
             } else if file_type.is_file() {
                 if let Some(extension) = path.extension().and_then(|ext| ext.to_str()) {
                     if extensions.contains(&extension) {
@@ -1816,7 +1822,7 @@ fn collect_sources(project_dir: &Path, extensions: &[&str]) -> Vec<std::path::Pa
             }
         }
     }
-    visit(project_dir, extensions, &mut found);
+    visit(project_dir, extensions, &mut found, 0);
     found.sort();
     found
 }
@@ -4425,10 +4431,31 @@ mod tests {
 
     #[test]
     fn project_name_errors_for_a_root_path() {
-        // A path with no file name and no canonical name yields an error.
-        let result = project_name(std::path::Path::new("/"));
-        // Either succeeds with empty-ish or errors; just exercise the path.
-        let _ = result;
+        // The root folder has no name of its own.
+        let error = project_name(std::path::Path::new("/")).unwrap_err();
+
+        assert!(
+            error.contains("could not determine project name"),
+            "{error}"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_very_deep_folder_tree_does_not_overflow_the_stack() {
+        let directory = std::env::temp_dir().join("openwork-deep-tree-test");
+        let _ = std::fs::remove_dir_all(&directory);
+        let mut deep = directory.clone();
+        for _ in 0..200 {
+            deep.push("d");
+        }
+        std::fs::create_dir_all(&deep).unwrap();
+        std::fs::write(deep.join("a.c"), "int main(void){return 0;}\n").unwrap();
+
+        let found = collect_sources(&directory, &["c"]);
+
+        assert!(found.is_empty());
+        let _ = std::fs::remove_dir_all(&directory);
     }
 
     #[test]
