@@ -494,6 +494,7 @@ fn run_java_project(
         .join(format!("{:x}", hash))
         .join("java-app");
     let _ = fs::create_dir_all(&classes_dir);
+    let _build_lock = acquire_build_lock(&classes_dir);
     let marker = classes_dir.join(".compiled");
     let needs_compile = !marker.exists()
         || sources
@@ -502,11 +503,16 @@ fn run_java_project(
     if needs_compile {
         eprintln!("compiling Java project...");
         let start = Instant::now();
+        let source_list = classes_dir.join("sources.txt");
+        let mut list = String::new();
+        for source in &sources {
+            list.push_str(&format!("\"{}\"\n", source.display()));
+        }
+        fs::write(&source_list, list)
+            .map_err(|error| format!("could not write {}: {error}", source_list.display()))?;
         let mut command = std::process::Command::new("javac");
         command.arg("-d").arg(&classes_dir);
-        for source in &sources {
-            command.arg(source);
-        }
+        command.arg(format!("@{}", source_list.display()));
         command.current_dir(&project_dir);
         command.stdout(std::process::Stdio::inherit());
         command.stderr(std::process::Stdio::inherit());
@@ -703,6 +709,7 @@ fn run_csharp_project(
     let cache_dir = env::temp_dir().join("openwork").join(format!("{:x}", hash));
     let _ = fs::create_dir_all(&cache_dir);
     let marker = cache_dir.join("csharp-built");
+    let _build_lock = acquire_build_lock(&cache_dir);
     let needs_build = !marker.exists()
         || inputs
             .iter()
@@ -1037,6 +1044,7 @@ fn run_go_project(
         inputs.push(go_mod);
     }
     let binary = cache_binary(&project_dir, "go-app");
+    let _build_lock = acquire_build_lock(binary.parent().unwrap_or(&project_dir));
     let needs_build = !binary.exists()
         || inputs
             .iter()
@@ -1148,6 +1156,32 @@ fn cache_binary(project_dir: &Path, label: &str) -> std::path::PathBuf {
     dir.join(name)
 }
 
+/// A simple file lock used to serialize builds that share one cache directory.
+struct BuildLock {
+    path: std::path::PathBuf,
+}
+
+impl Drop for BuildLock {
+    fn drop(&mut self) {
+        let _ = fs::remove_file(&self.path);
+    }
+}
+
+fn acquire_build_lock(dir: &Path) -> BuildLock {
+    let path = dir.join(".build.lock");
+    let _ = fs::create_dir_all(dir);
+    loop {
+        match fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&path)
+        {
+            Ok(_) => return BuildLock { path },
+            Err(_) => std::thread::sleep(std::time::Duration::from_millis(10)),
+        }
+    }
+}
+
 /// Run a C project: compile it if needed, then run the resulting binary.
 fn run_c_project(
     ow_path: &Path,
@@ -1167,7 +1201,10 @@ fn run_c_project(
         return Err(format!("no C sources for project `{}`", project));
     }
     let compiler = env::var("CC").unwrap_or_else(|_| "cc".to_owned());
-    match std::process::Command::new(&compiler)
+    let mut compiler_parts = compiler.split_whitespace();
+    let compiler_program = compiler_parts.next().unwrap_or("cc");
+    match std::process::Command::new(compiler_program)
+        .args(compiler_parts)
         .arg("--version")
         .output()
     {
@@ -1181,6 +1218,7 @@ fn run_c_project(
         Err(error) => return Err(format!("could not check for the C compiler: {error}")),
     }
     let binary = cache_binary(&project_dir, "c-app");
+    let _build_lock = acquire_build_lock(binary.parent().unwrap_or(&project_dir));
     let needs_compile = !binary.exists()
         || sources
             .iter()
@@ -1188,7 +1226,12 @@ fn run_c_project(
     if needs_compile {
         eprintln!("compiling C project...");
         let start = Instant::now();
-        let mut command = std::process::Command::new(&compiler);
+        let mut compiler_parts = compiler.split_whitespace();
+        let compiler_program = compiler_parts.next().unwrap_or("cc");
+        let mut command = std::process::Command::new(compiler_program);
+        for part in compiler_parts {
+            command.arg(part);
+        }
         command.arg("-I.");
         command.arg("-o").arg(&binary);
         for source in &sources {
@@ -1249,7 +1292,10 @@ fn run_cpp_project(
         return Err(format!("no C++ sources for project `{}`", project));
     }
     let compiler = env::var("CXX").unwrap_or_else(|_| "c++".to_owned());
-    match std::process::Command::new(&compiler)
+    let mut compiler_parts = compiler.split_whitespace();
+    let compiler_program = compiler_parts.next().unwrap_or("c++");
+    match std::process::Command::new(compiler_program)
+        .args(compiler_parts)
         .arg("--version")
         .output()
     {
@@ -1263,6 +1309,7 @@ fn run_cpp_project(
         Err(error) => return Err(format!("could not check for the C++ compiler: {error}")),
     }
     let binary = cache_binary(&project_dir, "cpp-app");
+    let _build_lock = acquire_build_lock(binary.parent().unwrap_or(&project_dir));
     let needs_compile = !binary.exists()
         || sources
             .iter()
@@ -1270,7 +1317,12 @@ fn run_cpp_project(
     if needs_compile {
         eprintln!("compiling C++ project...");
         let start = Instant::now();
-        let mut command = std::process::Command::new(&compiler);
+        let mut compiler_parts = compiler.split_whitespace();
+        let compiler_program = compiler_parts.next().unwrap_or("c++");
+        let mut command = std::process::Command::new(compiler_program);
+        for part in compiler_parts {
+            command.arg(part);
+        }
         command.arg("-I.");
         command.arg("-std=c++17");
         command.arg("-o").arg(&binary);

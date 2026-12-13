@@ -452,19 +452,20 @@ func Scan(root string) ([]Source, error) {
 // Wrapper builds the text of the `.ow` file for a project.
 func Wrapper(root string, sources []Source, language, entry string) string {
 	project := projectName(root)
+	safeProject := sanitizeComment(project)
 	var file strings.Builder
-	fmt.Fprintf(&file, "# OpenWork wrapper for the project in `%s`.\n", project)
-	file.WriteString("# Created by `ow compile`. The source code is not copied and not translated.\n")
+	fmt.Fprintf(&file, "# OpenWork wrapper for the project in %s.\n", safeProject)
+	file.WriteString("# Created by ow compile. The source code is not copied and not translated.\n")
 	file.WriteString("# The code stays in its own files: build and run it with its own tools.\n")
 	file.WriteString("#\n")
-	fmt.Fprintf(&file, "# Project: %s\n", project)
+	fmt.Fprintf(&file, "# Project: %s\n", safeProject)
 	fmt.Fprintf(&file, "# Language: %s\n", language)
 	if entry != "" {
-		fmt.Fprintf(&file, "# Entry: %s\n", entry)
+		fmt.Fprintf(&file, "# Entry: %s\n", sanitizeComment(entry))
 	}
 	fmt.Fprintf(&file, "# Sources: %d\n", len(sources))
 	for _, source := range sources {
-		fmt.Fprintf(&file, "#   %s (%s)\n", source.Relative, source.Language)
+		fmt.Fprintf(&file, "#   %s (%s)\n", sanitizeComment(source.Relative), source.Language)
 	}
 	file.WriteString("\n")
 
@@ -496,6 +497,13 @@ func projectName(root string) string {
 		return name
 	}
 	return filepath.Base(absolute)
+}
+
+func sanitizeComment(value string) string {
+	value = strings.ReplaceAll(value, "\n", " ")
+	value = strings.ReplaceAll(value, "\r", " ")
+	value = strings.ReplaceAll(value, "\t", " ")
+	return value
 }
 
 func quote(value string) string {

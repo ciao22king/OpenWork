@@ -157,7 +157,7 @@ func TestValidProjectPrintsWrapper(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("exit code = %d, want 0; stderr = %s", code, stderr)
 	}
-	if !strings.HasPrefix(stdout, "# OpenWork wrapper for the project in `") {
+	if !strings.HasPrefix(stdout, "# OpenWork wrapper for the project in ") {
 		t.Fatalf("stdout = %q", stdout)
 	}
 	if !strings.Contains(stdout, "let project = ") {
