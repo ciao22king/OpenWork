@@ -17,6 +17,12 @@
 - `split(testo, separatore)`: restituisce una lista di stringhe; senza separatore divide sulle spaziature; separatore vuoto è errore.
 - `join(lista, separatore)`: unisce una lista in una stringa; gli elementi non stringa usano `str()`.
 
+### Test e copertura
+
+- CI: su Ubuntu vengono stampate le versioni di Python, Node.js, Ruby, PHP, JDK, Go, C, C++, Rust e Bash prima dei test.
+- CI: un passo fallisce se un test di linguaggio viene saltato su Ubuntu.
+- CI: uno smoke test esegue un progetto vero per ognuno dei dieci linguaggi supportati (Python, JavaScript, Ruby, PHP, Java, Go, C, C++, Rust, Shell) e confronta output ed exit code.
+
 ### Correzioni
 
 - Go: `ow run` compila con `go build` in una cache e poi esegue il binario; il codice di uscita arriva senza la riga `exit status N` su stderr, e la ricompilazione avviene solo se un sorgente o `go.mod` è più nuovo.

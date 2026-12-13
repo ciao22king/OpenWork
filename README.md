@@ -131,7 +131,7 @@ C | `main.c`, or the only `.c` file | a C compiler (`cc`, or `CC`)
 C++ | `main.cpp`, `main.cc`, `main.cxx`, or the only C++ source | a C++ compiler (`c++`, or `CXX`)
 Rust | `Cargo.toml`, or the only `.rs` file | Rust (`rustup`, https://rustup.rs/)
 
-The fixed language order is Python, JavaScript, Ruby, PHP, Java, Go, C, C++, Rust, Shell. C, C++ and
+The fixed language order is Python, JavaScript, Ruby, PHP, Java, Go, C, C++, Rust, Shell. The CI runs a small real project for every supported language. C, C++ and
 Rust are compiled before running; the binary is stored in a system temporary
 cache or in `.ow-build/` next to the project and is never written over a user
 file. Recompilation happens only when a source is newer than the cached binary;
