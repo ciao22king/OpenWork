@@ -82,8 +82,9 @@ jobs:
         shell: bash
         run: |
           set -e
+          OW=$(pwd)/target/release/ow
+          cd /tmp
           tmp=$(mktemp -d)
-          OW=target/release/ow
           check() {
             local lang=$1 expected=$2
             local dir=$tmp/$lang
