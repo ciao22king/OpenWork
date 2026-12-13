@@ -178,7 +178,7 @@ jobs:
           for lang in python javascript ruby php java csharp go c cpp rust lua shell; do
             rm -rf example-$lang
             target/release/ow new example-$lang --lang $lang
-            target/release/ow compile example-$lang
+            target/release/ow compile example-$lang --force
             out=$(target/release/ow run example-$lang.ow -- ciao)
             expected=$'Hello, ciao!\nhello from data.txt'
             test "$out" = "$expected"
