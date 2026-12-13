@@ -21,6 +21,7 @@ const Workers = 8
 var supportedExtensions = map[string]bool{
 	".py":   true,
 	".js":   true,
+	".ts":   true,
 	".rb":   true,
 	".pl":   true,
 	".php":  true,
@@ -57,6 +58,8 @@ func languageForExtension(extension string) string {
 		return "python"
 	case ".js":
 		return "javascript"
+	case ".ts":
+		return "typescript"
 	case ".rb":
 		return "ruby"
 	case ".pl":
@@ -106,7 +109,7 @@ func Generate(root string) (string, error) {
 	language := projectLanguage(sources, startup)
 	lastSelectedLanguage = language
 	present := []string{}
-	for _, candidate := range []string{"python", "javascript", "ruby", "perl", "php", "java", "csharp", "go", "c", "cpp", "rust", "lua", "shell"} {
+	for _, candidate := range []string{"python", "javascript", "typescript", "ruby", "perl", "php", "java", "csharp", "go", "c", "cpp", "rust", "lua", "shell"} {
 		for _, source := range sources {
 			if source.Language == candidate {
 				present = append(present, candidate)
@@ -131,7 +134,7 @@ func LastIgnoredLanguages() string { return lastIgnoredLanguages }
 // Python, JavaScript, Go. It returns an empty string when no runnable language
 // is present.
 func decideStartup(root string, sources []Source) (string, error) {
-	for _, language := range []string{"python", "javascript", "ruby", "perl", "php", "java", "csharp", "go", "c", "cpp", "rust", "lua", "shell"} {
+	for _, language := range []string{"python", "javascript", "typescript", "ruby", "perl", "php", "java", "csharp", "go", "c", "cpp", "rust", "lua", "shell"} {
 		var candidates []Source
 		for _, source := range sources {
 			if source.Language == language {
@@ -184,6 +187,20 @@ func decideForLanguage(root, language string, candidates []Source) (string, erro
 		}
 		return "", fmt.Errorf(
 			"cannot determine the startup file: several .js files and no main.js, index.js or app.js",
+		)
+	case "typescript":
+		for _, name := range []string{"main.ts", "index.ts", "app.ts"} {
+			for _, source := range candidates {
+				if path.Base(source.Relative) == name {
+					return source.Relative, nil
+				}
+			}
+		}
+		if len(candidates) == 1 {
+			return candidates[0].Relative, nil
+		}
+		return "", fmt.Errorf(
+			"cannot determine the startup file: several .ts files and no main.ts, index.ts or app.ts",
 		)
 	case "ruby":
 		for _, name := range []string{"main.rb", "app.rb"} {

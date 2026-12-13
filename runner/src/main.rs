@@ -304,6 +304,7 @@ fn run_file(path: &str, args: &[String], timed: bool, list: bool) -> Result<i32,
             match language.as_str() {
             "python" => run_python_project(path, project, entry, args),
             "javascript" => run_javascript_project(path, project, entry, args),
+            "typescript" => run_typescript_project(path, project, entry, args),
             "ruby" => run_ruby_project(path, project, entry, args),
             "php" => run_php_project(path, project, entry, args),
             "perl" => run_perl_project(path, project, entry, args),
@@ -1112,6 +1113,128 @@ fn missing_node_message() -> String {
     "the `node` command is missing. Install it with: brew install node (macOS), or download Node.js from https://nodejs.org/ (Windows, Linux).".to_owned()
 }
 
+/// Run a TypeScript project: compile it with tsc if needed, then run the
+/// resulting JavaScript with Node.js.
+fn run_typescript_project(
+    ow_path: &Path,
+    project: &str,
+    entry: &str,
+    args: &[String],
+) -> Result<i32, String> {
+    let project_dir = find_project_dir(ow_path, project, entry);
+    if !project_dir.is_dir() {
+        return Err(format!(
+            "project directory not found: {}",
+            project_dir.display()
+        ));
+    }
+    if entry.is_empty() {
+        return Err(format!("no startup file for project `{}`", project));
+    }
+    // Need both tsc and node.
+    match std::process::Command::new("tsc").arg("--version").output() {
+        Ok(output) if output.status.success() => {}
+        Ok(_) => return Err(missing_tsc_message()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            return Err(missing_tsc_message());
+        }
+        Err(error) => return Err(format!("could not check for tsc: {error}")),
+    }
+    match std::process::Command::new("node").arg("--version").output() {
+        Ok(output) if output.status.success() => {}
+        Ok(_) => return Err(missing_node_message()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            return Err(missing_node_message());
+        }
+        Err(error) => return Err(format!("could not check for Node.js: {error}")),
+    }
+
+    let sources = collect_sources(&project_dir, &["ts"]);
+    if sources.is_empty() {
+        return Err(format!("no TypeScript sources for project `{}`", project));
+    }
+    use std::collections::hash_map::DefaultHasher;
+    use std::hash::{Hash, Hasher};
+    let mut hasher = DefaultHasher::new();
+    project_dir.hash(&mut hasher);
+    let hash = hasher.finish();
+    let cache_root = env::temp_dir().join("openwork").join(format!("{:x}", hash));
+    let _ = fs::create_dir_all(&cache_root);
+    let out_dir = cache_root.join("ts-app");
+    let marker = cache_root.join("ts-compiled");
+    let _build_lock = acquire_build_lock(&cache_root);
+    let needs_compile = !marker.exists()
+        || sources
+            .iter()
+            .any(|source| is_newer(source, &marker).unwrap_or(true));
+    if needs_compile {
+        eprintln!("compiling TypeScript project...");
+        let start = Instant::now();
+        let _ = fs::create_dir_all(&out_dir);
+        // Remove stale output to avoid running old code.
+        let _ = fs::remove_dir_all(&out_dir);
+        let _ = fs::create_dir_all(&out_dir);
+        let mut command = std::process::Command::new("tsc");
+        command.arg("--outDir").arg(&out_dir);
+        command.arg("--module").arg("commonjs");
+        for source in &sources {
+            if let Ok(relative) = source.strip_prefix(&project_dir) {
+                command.arg(relative);
+            } else {
+                command.arg(source);
+            }
+        }
+        command.current_dir(&project_dir);
+        command.stdout(std::process::Stdio::inherit());
+        command.stderr(std::process::Stdio::inherit());
+        if SHOW_COMMAND.load(Ordering::Relaxed) {
+            eprintln!("working directory: {}", project_dir.display());
+            eprintln!("command: {:?}", command);
+        }
+        let status = command.status().map_err(|error| {
+            if error.kind() == std::io::ErrorKind::NotFound {
+                missing_tsc_message()
+            } else {
+                format!("could not run tsc: {error}")
+            }
+        })?;
+        if !status.success() {
+            std::process::exit(1);
+        }
+        let _ = fs::write(&marker, b"");
+        eprintln!("compiled in {} ms", start.elapsed().as_millis());
+    }
+
+    let entry_relative = Path::new(entry);
+    let js_entry = out_dir.join(entry_relative).with_extension("js");
+    if !js_entry.is_file() {
+        return Err(format!("compiled entry not found: {}", js_entry.display()));
+    }
+    let mut command = std::process::Command::new("node");
+    command.arg(&js_entry);
+    command.args(args);
+    command.current_dir(&project_dir);
+    command.stdin(std::process::Stdio::inherit());
+    command.stdout(std::process::Stdio::inherit());
+    command.stderr(std::process::Stdio::inherit());
+    if SHOW_COMMAND.load(Ordering::Relaxed) {
+        eprintln!("working directory: {}", project_dir.display());
+        eprintln!("command: {:?}", command);
+    }
+    let status = command.status().map_err(|error| {
+        if error.kind() == std::io::ErrorKind::NotFound {
+            missing_node_message()
+        } else {
+            format!("could not run TypeScript project: {error}")
+        }
+    })?;
+    Ok(status.code().unwrap_or(1))
+}
+
+fn missing_tsc_message() -> String {
+    "the `tsc` command is missing. Install it with: npm install -g typescript (provides tsc).".to_owned()
+}
+
 /// Run a Go project: locate its directory and run it with `go run`.
 fn run_go_project(
     ow_path: &Path,
@@ -1832,6 +1955,7 @@ fn create_project(directory: &str, language: &str) -> Result<i32, String> {
     let canonical = match language.as_str() {
         "python" | "py" => "python",
         "javascript" | "js" => "javascript",
+        "typescript" | "ts" => "typescript",
         "ruby" | "rb" => "ruby",
         "perl" | "pl" => "perl",
         "php" => "php",
@@ -1906,6 +2030,16 @@ if __name__ == "__main__":
             r#"const fs = require("fs");
 const name = process.argv[2] || "world";
 console.log(`Hello, ${name}!`);
+process.stdout.write(fs.readFileSync("data.txt", "utf8"));
+"#
+            .to_owned(),
+        )),
+        "typescript" => files.push((
+            "main.ts".to_owned(),
+            r#"// @ts-nocheck
+const fs = require("fs");
+const who = process.argv[2] || "world";
+console.log(`Hello, ${who}!`);
 process.stdout.write(fs.readFileSync("data.txt", "utf8"));
 "#
             .to_owned(),
@@ -2431,6 +2565,7 @@ fn language_row(language: &str) -> Option<&'static LanguageRow> {
     LANGUAGES.iter().find(|row| match language {
         "python" => row.name == "Python",
         "javascript" => row.name == "JavaScript",
+        "typescript" => row.name == "TypeScript",
         "ruby" => row.name == "Ruby",
         "perl" => row.name == "Perl",
         "php" => row.name == "PHP",
@@ -2474,6 +2609,15 @@ const LANGUAGES: &[LanguageRow] = &[
         install: "brew install node | apt-get install nodejs | https://nodejs.org",
         probes: &[&["node", "--version"]],
         all_probes: false,
+    },
+    LanguageRow {
+        name: "TypeScript",
+        extensions: ".ts",
+        startup: "main.ts, index.ts, app.ts, or the only .ts",
+        tool: "tsc (node)",
+        install: "npm install -g typescript (provides tsc) | https://www.typescriptlang.org/",
+        probes: &[&["tsc", "--version"], &["node", "--version"]],
+        all_probes: true,
     },
     LanguageRow {
         name: "Ruby",

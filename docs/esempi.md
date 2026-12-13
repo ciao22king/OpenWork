@@ -32,6 +32,21 @@ Hello, ciao!
 hello from data.txt
 ```
 
+## TypeScript
+
+```sh
+ow new esempio --lang typescript
+ow compile esempio
+ow run esempio.ow -- ciao
+```
+
+Output atteso:
+
+```text
+Hello, ciao!
+hello from data.txt
+```
+
 ## Ruby
 
 ```sh
