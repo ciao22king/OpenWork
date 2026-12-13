@@ -257,12 +257,14 @@ fn run_file(path: &str, args: &[String], timed: bool, list: bool) -> Result<i32,
             "javascript" => run_javascript_project(path, project, entry, args),
             "ruby" => run_ruby_project(path, project, entry, args),
             "php" => run_php_project(path, project, entry, args),
+            "java" => run_java_project(path, project, entry, args),
+            "shell" => run_shell_project(path, project, entry, args),
             "go" => run_go_project(path, project, entry, args),
             "c" => run_c_project(path, project, entry, args),
             "cpp" => run_cpp_project(path, project, entry, args),
             "rust" => run_rust_project(path, project, entry, args),
             _ => Err(format!(
-                "language `{}` is not runnable yet (only Python, JavaScript, Ruby, PHP, Go, C, C++ and Rust projects can be run)",
+                "language `{}` is not runnable yet (only Python, JavaScript, Ruby, PHP, Java, Go, C, C++, Rust and Shell projects can be run)",
                 language
             )),
         }
@@ -393,6 +395,205 @@ fn find_python_interpreter() -> Result<String, String> {
 
 fn missing_interpreter_message() -> String {
     "Python is not installed. Install it with: apt-get install python3 (Debian/Ubuntu), brew install python (macOS), or download Python from https://www.python.org/downloads/ (Windows).".to_owned()
+}
+
+/// Run a Java project: compile it if needed, then run the resulting classes.
+fn run_java_project(
+    ow_path: &Path,
+    project: &str,
+    entry: &str,
+    args: &[String],
+) -> Result<i32, String> {
+    let project_dir = find_project_dir(ow_path, project);
+    if !project_dir.is_dir() {
+        return Err(format!(
+            "project directory not found: {}",
+            project_dir.display()
+        ));
+    }
+    if entry.is_empty() {
+        return Err(format!("no startup file for project `{}`", project));
+    }
+    match std::process::Command::new("javac").arg("-version").output() {
+        Ok(output) if output.status.success() => {}
+        Ok(_) => return Err(missing_java_message()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            return Err(missing_java_message());
+        }
+        Err(error) => return Err(format!("could not check for javac: {error}")),
+    }
+    match std::process::Command::new("java").arg("-version").output() {
+        Ok(output) if output.status.success() => {}
+        Ok(_) => return Err(missing_java_message()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            return Err(missing_java_message());
+        }
+        Err(error) => return Err(format!("could not check for java: {error}")),
+    }
+
+    let sources = collect_sources(&project_dir, &["java"]);
+    if sources.is_empty() {
+        return Err(format!("no Java sources for project `{}`", project));
+    }
+    use std::collections::hash_map::DefaultHasher;
+    use std::hash::{Hash, Hasher};
+    let mut hasher = DefaultHasher::new();
+    project_dir.hash(&mut hasher);
+    let hash = hasher.finish();
+    let classes_dir = env::temp_dir()
+        .join("openwork")
+        .join(format!("{:x}", hash))
+        .join("java-app");
+    let _ = fs::create_dir_all(&classes_dir);
+    let marker = classes_dir.join(".compiled");
+    let needs_compile = !marker.exists()
+        || sources
+            .iter()
+            .any(|source| is_newer(source, &marker).unwrap_or(true));
+    if needs_compile {
+        eprintln!("compiling Java project...");
+        let start = Instant::now();
+        let mut command = std::process::Command::new("javac");
+        command.arg("-d").arg(&classes_dir);
+        for source in &sources {
+            command.arg(source);
+        }
+        command.current_dir(&project_dir);
+        command.stdout(std::process::Stdio::inherit());
+        command.stderr(std::process::Stdio::inherit());
+        let status = command.status().map_err(|error| {
+            if error.kind() == std::io::ErrorKind::NotFound {
+                missing_java_message()
+            } else {
+                format!("could not run javac: {error}")
+            }
+        })?;
+        if !status.success() {
+            std::process::exit(1);
+        }
+        let _ = fs::write(&marker, b"");
+        eprintln!("compiled in {} ms", start.elapsed().as_millis());
+    }
+
+    let entry_path = project_dir.join(entry);
+    let main_class = java_main_class(&entry_path)?;
+    let mut command = std::process::Command::new("java");
+    command.arg("-cp").arg(&classes_dir).arg(&main_class);
+    command.args(args);
+    command.current_dir(&project_dir);
+    command.stdin(std::process::Stdio::inherit());
+    command.stdout(std::process::Stdio::inherit());
+    command.stderr(std::process::Stdio::inherit());
+    let status = command.status().map_err(|error| {
+        if error.kind() == std::io::ErrorKind::NotFound {
+            missing_java_message()
+        } else {
+            format!("could not run Java project: {error}")
+        }
+    })?;
+    Ok(status.code().unwrap_or(1))
+}
+
+/// Guess the fully qualified main class name from a Java source file.
+fn java_main_class(path: &Path) -> Result<String, String> {
+    let content = fs::read_to_string(path)
+        .map_err(|error| format!("could not read {}: {error}", path.display()))?;
+    let mut package_name = String::new();
+    for line in content.lines() {
+        let trimmed = line.trim();
+        if let Some(rest) = trimmed.strip_prefix("package") {
+            let rest = rest.trim().trim_end_matches(';').trim();
+            if !rest.is_empty() {
+                package_name = rest.to_owned();
+                break;
+            }
+        }
+    }
+    let mut class_name = String::new();
+    for line in content.lines() {
+        let trimmed = line.trim();
+        if let Some(rest) = trimmed
+            .strip_prefix("public class")
+            .or_else(|| trimmed.strip_prefix("class"))
+        {
+            let mut parts = rest.split_whitespace();
+            if let Some(name) = parts.next() {
+                let name = name.trim_matches('{').trim();
+                if !name.is_empty() {
+                    class_name = name.to_owned();
+                    break;
+                }
+            }
+        }
+    }
+    if class_name.is_empty() {
+        return Err(format!(
+            "could not find the main class in {}",
+            path.display()
+        ));
+    }
+    if package_name.is_empty() {
+        Ok(class_name)
+    } else {
+        Ok(format!("{}.{}", package_name, class_name))
+    }
+}
+
+fn missing_java_message() -> String {
+    "Java is not installed. Install a JDK with: brew install openjdk (macOS), apt-get install default-jdk (Debian/Ubuntu), or download one from https://adoptium.net/.".to_owned()
+}
+
+/// Run a Shell project: execute the startup file with bash.
+fn run_shell_project(
+    ow_path: &Path,
+    project: &str,
+    entry: &str,
+    args: &[String],
+) -> Result<i32, String> {
+    let project_dir = find_project_dir(ow_path, project);
+    if !project_dir.is_dir() {
+        return Err(format!(
+            "project directory not found: {}",
+            project_dir.display()
+        ));
+    }
+    if entry.is_empty() {
+        return Err(format!("no startup file for project `{}`", project));
+    }
+    let entry_path = project_dir.join(entry);
+    if !entry_path.is_file() {
+        return Err(format!("startup file not found: {}", entry_path.display()));
+    }
+    let interpreter = find_bash_interpreter()?;
+    let mut command = std::process::Command::new(&interpreter);
+    command.arg(&entry_path);
+    command.args(args);
+    command.current_dir(&project_dir);
+    command.stdin(std::process::Stdio::inherit());
+    command.stdout(std::process::Stdio::inherit());
+    command.stderr(std::process::Stdio::inherit());
+    let status = command.status().map_err(|error| {
+        if error.kind() == std::io::ErrorKind::NotFound {
+            missing_bash_message()
+        } else {
+            format!("could not run {}: {error}", entry_path.display())
+        }
+    })?;
+    Ok(status.code().unwrap_or(1))
+}
+
+/// Find a usable Bash on PATH.
+fn find_bash_interpreter() -> Result<String, String> {
+    match std::process::Command::new("bash").arg("--version").output() {
+        Ok(output) if output.status.success() => Ok("bash".to_owned()),
+        Ok(_) => Err(missing_bash_message()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Err(missing_bash_message()),
+        Err(error) => Err(format!("could not check for Bash: {error}")),
+    }
+}
+
+fn missing_bash_message() -> String {
+    "Bash is not installed. Install it with your package manager or use a Unix-like environment (Windows: Git Bash or WSL).".to_owned()
 }
 
 /// Run a Ruby project: locate its directory, find Ruby, and execute the startup

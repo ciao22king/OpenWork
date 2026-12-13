@@ -95,7 +95,7 @@ Python project it chooses `main.py`, then `__main__.py`, then the only `.py`
 file; for JavaScript it chooses `main.js`, then `index.js`, then `app.js`, then
 the only `.js` file; for Ruby it chooses `main.rb`, then `app.rb`, then the
 only `.rb` file; for PHP it chooses `main.php`, then `index.php`, then the
-only `.php` file; for Go it uses `main.go` with `package main` (run with
+only `.php` file; for Java it chooses `Main.java` with `public static void main`, then the only `.java` with `public static void main`; for Shell it chooses `main.sh`, then `run.sh`, then the only `.sh` file; for Go it uses `main.go` with `package main` (run with
 `go run .`), or the only `.go` file (run with `go run <file>`); for C it
 uses `main.c`, or the only `.c` file; for C++ it uses `main.cpp`, `main.cc`,
 or `main.cxx`, or the only C++ source; for Rust it uses `Cargo.toml` with
@@ -124,12 +124,14 @@ Python | `main.py`, `__main__.py`, or the only `.py` file | Python 3
 JavaScript | `main.js`, `index.js`, `app.js`, or the only `.js` file | Node.js (`brew install node` or https://nodejs.org/)
 Ruby | `main.rb`, `app.rb`, or the only `.rb` file | Ruby (`brew install ruby`, `apt-get install ruby`, https://www.ruby-lang.org/)
 PHP | `main.php`, `index.php`, or the only `.php` file | PHP (`brew install php`, `apt-get install php-cli`, https://www.php.net/downloads)
+Java | `Main.java` with `public static void main`, or the only `.java` with `main` | JDK (`brew install openjdk`, `apt-get install default-jdk`, https://adoptium.net/)
+Shell | `main.sh`, `run.sh`, or the only `.sh` file | Bash (usually already installed)
 Go | `main.go` with `package main`, or the only `.go` file | Go (`https://go.dev/dl/`)
 C | `main.c`, or the only `.c` file | a C compiler (`cc`, or `CC`)
 C++ | `main.cpp`, `main.cc`, `main.cxx`, or the only C++ source | a C++ compiler (`c++`, or `CXX`)
 Rust | `Cargo.toml`, or the only `.rs` file | Rust (`rustup`, https://rustup.rs/)
 
-The fixed language order is Python, JavaScript, Ruby, PHP, Go, C, C++, Rust. C, C++ and
+The fixed language order is Python, JavaScript, Ruby, PHP, Java, Go, C, C++, Rust, Shell. C, C++ and
 Rust are compiled before running; the binary is stored in a system temporary
 cache or in `.ow-build/` next to the project and is never written over a user
 file. Recompilation happens only when a source is newer than the cached binary;

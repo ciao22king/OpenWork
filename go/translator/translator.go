@@ -19,11 +19,13 @@ import (
 const Workers = 8
 
 var supportedExtensions = map[string]bool{
-	".py":  true,
-	".js":  true,
-	".rb":  true,
-	".php": true,
-	".rs":  true,
+	".py":   true,
+	".js":   true,
+	".rb":   true,
+	".php":  true,
+	".java": true,
+	".sh":   true,
+	".rs":   true,
 	".go":  true,
 	".c":   true,
 	".cc":  true,
@@ -56,6 +58,10 @@ func languageForExtension(extension string) string {
 		return "ruby"
 	case ".php":
 		return "php"
+	case ".java":
+		return "java"
+	case ".sh":
+		return "shell"
 	case ".go":
 		return "go"
 	case ".c":
@@ -77,7 +83,7 @@ func Generate(root string) (string, error) {
 	}
 	if len(sources) == 0 {
 		return "", fmt.Errorf(
-			"no supported source files found in %s (supported: .py, .js, .rb, .php, .rs, .go, .c, .cc, .cpp, .cxx)",
+			"no supported source files found in %s (supported: .py, .js, .rb, .php, .java, .sh, .rs, .go, .c, .cc, .cpp, .cxx)",
 			root,
 		)
 	}
@@ -93,7 +99,7 @@ func Generate(root string) (string, error) {
 // Python, JavaScript, Go. It returns an empty string when no runnable language
 // is present.
 func decideStartup(root string, sources []Source) (string, error) {
-	for _, language := range []string{"python", "javascript", "ruby", "php", "go", "c", "cpp", "rust"} {
+	for _, language := range []string{"python", "javascript", "ruby", "php", "java", "go", "c", "cpp", "rust", "shell"} {
 		var candidates []Source
 		for _, source := range sources {
 			if source.Language == language {
@@ -175,6 +181,33 @@ func decideForLanguage(root, language string, candidates []Source) (string, erro
 		return "", fmt.Errorf(
 			"cannot determine the startup file: several .php files and no main.php or index.php",
 		)
+	case "java":
+		for _, source := range candidates {
+			if path.Base(source.Relative) == "Main.java" {
+				content, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(source.Relative)))
+				if err == nil && strings.Contains(string(content), "public static void main") {
+					return source.Relative, nil
+				}
+			}
+		}
+		mainFiles := []Source{}
+		for _, source := range candidates {
+			content, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(source.Relative)))
+			if err == nil && strings.Contains(string(content), "public static void main") {
+				mainFiles = append(mainFiles, source)
+			}
+		}
+		if len(mainFiles) == 1 {
+			return mainFiles[0].Relative, nil
+		}
+		if len(mainFiles) == 0 {
+			return "", fmt.Errorf(
+				"cannot determine the startup file: no .java file declares `public static void main`",
+			)
+		}
+		return "", fmt.Errorf(
+			"cannot determine the startup file: several .java files declare `public static void main`",
+		)
 	case "go":
 		if len(candidates) == 1 {
 			return candidates[0].Relative, nil
@@ -233,6 +266,20 @@ func decideForLanguage(root, language string, candidates []Source) (string, erro
 		}
 		return "", fmt.Errorf(
 			"cannot determine the startup file: several .rs files and no Cargo.toml",
+		)
+	case "shell":
+		for _, name := range []string{"main.sh", "run.sh"} {
+			for _, source := range candidates {
+				if path.Base(source.Relative) == name {
+					return source.Relative, nil
+				}
+			}
+		}
+		if len(candidates) == 1 {
+			return candidates[0].Relative, nil
+		}
+		return "", fmt.Errorf(
+			"cannot determine the startup file: several .sh files and no main.sh or run.sh",
 		)
 	}
 	return "", nil
