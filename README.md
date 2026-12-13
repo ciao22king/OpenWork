@@ -123,24 +123,24 @@ skipped. Symbolic links inside a project are not followed, so a link cannot
 
 ## Supported languages
 
-Language | Startup file | What must be installed
+Language | Startup file | What must be installed | Tested in CI
 --- | --- | ---
-Python | `main.py`, `__main__.py`, or the only `.py` file | Python 3
-JavaScript | `main.js`, `index.js`, `app.js`, or the only `.js` file | Node.js (`brew install node` or https://nodejs.org/)
-TypeScript | `main.ts`, `index.ts`, `app.ts`, or the only `.ts` file | Node.js + tsc (`npm install -g typescript`)
-Ruby | `main.rb`, `app.rb`, or the only `.rb` file | Ruby (`brew install ruby`, `apt-get install ruby`, https://www.ruby-lang.org/)
-Perl | `main.pl`, `app.pl`, or the only `.pl` file | Perl (`apt-get install perl`, `brew install perl`, https://www.perl.org/)
-PHP | `main.php`, `index.php`, or the only `.php` file | PHP (`brew install php`, `apt-get install php-cli`, https://www.php.net/downloads)
-Java | `Main.java` with `public static void main`, or the only `.java` with `main` | JDK (`brew install openjdk`, `apt-get install default-jdk`, https://adoptium.net/)
-Kotlin | `Main.kt`, `main.kt`, or the only `.kt` file | Kotlin (`brew install kotlin`, SDKMAN, https://kotlinlang.org/docs/command-line.html)
-C# | a `.csproj` file (required) | .NET SDK (`brew install dotnet`, `apt-get install dotnet-sdk-8.0`, https://dotnet.microsoft.com/download)
-Dart | `main.dart`, `bin/main.dart`, or the only `.dart` file | Dart (https://dart.dev/get-dart)
-Go | `main.go` with `package main`, or the only `.go` file | Go (`https://go.dev/dl/`)
-C | `main.c`, or the only `.c` file | a C compiler (`cc`, or `CC`)
-C++ | `main.cpp`, `main.cc`, `main.cxx`, or the only C++ source | a C++ compiler (`c++`, or `CXX`)
-Rust | `Cargo.toml`, or the only `.rs` file | Rust (`rustup`, https://rustup.rs/)
-Lua | `main.lua`, `init.lua`, or the only `.lua` file | Lua (`brew install lua`, `apt-get install lua5.4`, https://www.lua.org/)
-Shell | `main.sh`, `run.sh`, or the only `.sh` file | Bash (usually already installed)
+Python | `main.py`, `__main__.py`, or the only `.py` file | Python 3 | yes
+JavaScript | `main.js`, `index.js`, `app.js`, or the only `.js` file | Node.js (`brew install node` or https://nodejs.org/) | yes
+TypeScript | `main.ts`, `index.ts`, `app.ts`, or the only `.ts` file | Node.js + tsc (`npm install -g typescript`) | yes
+Ruby | `main.rb`, `app.rb`, or the only `.rb` file | Ruby (`brew install ruby`, `apt-get install ruby`, https://www.ruby-lang.org/) | yes
+Perl | `main.pl`, `app.pl`, or the only `.pl` file | Perl (`apt-get install perl`, `brew install perl`, https://www.perl.org/) | yes
+PHP | `main.php`, `index.php`, or the only `.php` file | PHP (`brew install php`, `apt-get install php-cli`, https://www.php.net/downloads) | yes
+Java | `Main.java` with `public static void main`, or the only `.java` with `main` | JDK (`brew install openjdk`, `apt-get install default-jdk`, https://adoptium.net/) | yes
+Kotlin | `Main.kt`, `main.kt`, or the only `.kt` file | Kotlin (`brew install kotlin`, SDKMAN, https://kotlinlang.org/docs/command-line.html) | yes (separate job)
+C# | a `.csproj` file (required) | .NET SDK (`brew install dotnet`, `apt-get install dotnet-sdk-8.0`, https://dotnet.microsoft.com/download) | yes
+Dart | `main.dart`, `bin/main.dart`, or the only `.dart` file | Dart (https://dart.dev/get-dart) | yes (separate job)
+Go | `main.go` with `package main`, or the only `.go` file | Go (`https://go.dev/dl/`) | yes
+C | `main.c`, or the only `.c` file | a C compiler (`cc`, or `CC`) | yes
+C++ | `main.cpp`, `main.cc`, `main.cxx`, or the only C++ source | a C++ compiler (`c++`, or `CXX`) | yes
+Rust | `Cargo.toml`, or the only `.rs` file | Rust (`rustup`, https://rustup.rs/) | yes
+Lua | `main.lua`, `init.lua`, or the only `.lua` file | Lua (`brew install lua`, `apt-get install lua5.4`, https://www.lua.org/) | yes
+Shell | `main.sh`, `run.sh`, or the only `.sh` file | Bash (usually already installed) | yes
 
 The fixed language order is Python, JavaScript, TypeScript, Ruby, Perl, PHP, Java, Kotlin, C#, Dart, Go, C, C++, Rust, Lua, Shell. The CI runs a small real project for every supported language. C, C++ and
 Rust are compiled before running; the binary is stored in a system temporary

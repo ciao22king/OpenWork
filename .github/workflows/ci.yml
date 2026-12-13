@@ -294,6 +294,73 @@ jobs:
             "$OW" run "${RUNNER_TEMP}/sample.ow"
           fi
 
+  sdks:
+    # Independent job: downloads Dart and Kotlin SDKs once and caches them.
+    # A failure here does not block the main test job.
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        shell: bash
+        run: |
+          git clone --depth 1 "https://github.com/${GITHUB_REPOSITORY}.git" .
+          git fetch --depth 1 origin "${GITHUB_REF}"
+          git checkout --force FETCH_HEAD
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.21"
+      - name: Install build deps
+        run: sudo apt-get update && sudo apt-get install -y default-jdk unzip
+      - name: Cache Dart SDK
+        id: cache-dart
+        uses: actions/cache@v4
+        with:
+          path: /tmp/dartsdk
+          key: dart-sdk-3.14.3-linux-x64
+      - name: Download Dart SDK
+        if: steps.cache-dart.outputs.cache-hit != 'true'
+        run: |
+          cd /tmp
+          curl -sL -o dart.zip "https://storage.googleapis.com/dart-archive/channels/stable/release/3.14.3/sdk/dartsdk-linux-x64-release.zip"
+          rm -rf /tmp/dartsdk && mkdir -p /tmp/dartsdk
+          unzip -q dart.zip -d /tmp/dartsdk
+      - name: Cache Kotlin compiler
+        id: cache-kotlin
+        uses: actions/cache@v4
+        with:
+          path: /tmp/kotlin
+          key: kotlin-compiler-2.0.21
+      - name: Download Kotlin compiler
+        if: steps.cache-kotlin.outputs.cache-hit != 'true'
+        run: |
+          cd /tmp
+          curl -sL -o kotlin.zip "https://github.com/JetBrains/kotlin/releases/download/v2.0.21/kotlin-compiler-2.0.21.zip"
+          rm -rf /tmp/kotlin && mkdir -p /tmp/kotlin
+          unzip -q kotlin.zip -d /tmp/kotlin
+      - name: Build ow
+        run: cargo build --release
+      - name: Test Dart and Kotlin projects
+        shell: bash
+        run: |
+          set -e
+          export PATH="/tmp/dartsdk/dart-sdk/bin:/tmp/kotlin/kotlinc/bin:$JAVA_HOME/bin:$PATH"
+          OW=$(pwd)/target/release/ow
+          cd /tmp
+          for lang in dart kotlin; do
+            rm -rf "sdktest-$lang"
+            "$OW" new "sdktest-$lang" --lang "$lang"
+            "$OW" compile "sdktest-$lang" --force
+            out=$("$OW" run "sdktest-$lang.ow" -- ciao 2>/tmp/err-$lang)
+            out=${out//$'\r'/}
+            expected=$'Hello, ciao!\nhello from data.txt'
+            if [ "$out" != "$expected" ]; then
+              echo "::error::Failed $lang(run) stdout=[$out]"
+              cat /tmp/err-$lang
+              exit 1
+            fi
+            echo "sdk example OK $lang"
+          done
+
   lint:
     runs-on: ubuntu-latest
     steps:

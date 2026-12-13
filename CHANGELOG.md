@@ -34,6 +34,8 @@
 - CI: su Ubuntu vengono stampate le versioni di Python, Node.js, Ruby, PHP, JDK, Go, C, C++, Rust e Bash prima dei test.
 - CI: un passo fallisce se un test di linguaggio viene saltato su Ubuntu.
 - CI: uno smoke test esegue un progetto vero per ognuno dei dieci linguaggi supportati (Python, JavaScript, Ruby, PHP, Java, Go, C, C++, Rust, Shell) e confronta output ed exit code.
+- Test di integrazione automatici per Perl, TypeScript, Dart e Kotlin in `runner/tests/new_languages.rs`: 26 test (7 per Perl, 6 per TypeScript, 7 per Dart, 6 per Kotlin) che coprono caso normale, argomenti, codice di uscita non zero, stdin, avvio in sottocartella, strumento mancante con PATH finto, avvio ambiguo, errore di compilazione (TypeScript e Kotlin) e due file `.kt` che si usano a vicenda. Saltano solo se lo strumento non è disponibile.
+- CI: lavoro indipendente `sdks` scarica e mette in cache gli SDK di Dart (3.14.3) e Kotlin (2.0.21) con `actions/cache`, poi esegue i progetti veri creati con `ow new --lang dart` e `ow new --lang kotlin` confrontando l'output.
 
 ### Correzioni
 
