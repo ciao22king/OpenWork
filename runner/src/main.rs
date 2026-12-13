@@ -256,8 +256,11 @@ fn run_file(path: &str, args: &[String], timed: bool, list: bool) -> Result<i32,
             "python" => run_python_project(path, project, entry, args),
             "javascript" => run_javascript_project(path, project, entry, args),
             "go" => run_go_project(path, project, entry, args),
+            "c" => run_c_project(path, project, entry, args),
+            "cpp" => run_cpp_project(path, project, entry, args),
+            "rust" => run_rust_project(path, project, entry, args),
             _ => Err(format!(
-                "language `{}` is not runnable yet (only Python, JavaScript and Go projects can be run)",
+                "language `{}` is not runnable yet (only Python, JavaScript, Go, C, C++ and Rust projects can be run)",
                 language
             )),
         }
@@ -539,6 +542,332 @@ fn find_go_interpreter() -> Result<String, String> {
 
 fn missing_go_message() -> String {
     "Go is not installed. Install it from https://go.dev/dl/ or with your package manager (brew install go).".to_owned()
+}
+
+/// Collect source files with one of the given extensions under a project directory.
+fn collect_sources(project_dir: &Path, extensions: &[&str]) -> Vec<std::path::PathBuf> {
+    let mut found = Vec::new();
+    fn visit(dir: &Path, extensions: &[&str], found: &mut Vec<std::path::PathBuf>) {
+        let Ok(entries) = fs::read_dir(dir) else {
+            return;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                let name = entry.file_name();
+                let name = name.to_string_lossy();
+                if name.starts_with('.')
+                    || matches!(
+                        name.as_ref(),
+                        "target" | "build" | "dist" | "vendor" | "node_modules" | ".ow-build"
+                    )
+                {
+                    continue;
+                }
+                visit(&path, extensions, found);
+            } else if path.is_file() {
+                if let Some(extension) = path.extension().and_then(|ext| ext.to_str()) {
+                    if extensions.contains(&extension) {
+                        found.push(path);
+                    }
+                }
+            }
+        }
+    }
+    visit(project_dir, extensions, &mut found);
+    found.sort();
+    found
+}
+
+/// Return a stable cache path for a compiled binary of a project.
+fn cache_binary(project_dir: &Path, label: &str) -> std::path::PathBuf {
+    use std::collections::hash_map::DefaultHasher;
+    use std::hash::{Hash, Hasher};
+    let mut hasher = DefaultHasher::new();
+    project_dir.hash(&mut hasher);
+    let hash = hasher.finish();
+    let dir = env::temp_dir().join("openwork").join(format!("{:x}", hash));
+    let _ = fs::create_dir_all(&dir);
+    let name = if cfg!(windows) {
+        format!("{}.exe", label)
+    } else {
+        label.to_owned()
+    };
+    dir.join(name)
+}
+
+/// Run a C project: compile it if needed, then run the resulting binary.
+fn run_c_project(
+    ow_path: &Path,
+    project: &str,
+    _entry: &str,
+    args: &[String],
+) -> Result<i32, String> {
+    let project_dir = find_project_dir(ow_path, project);
+    if !project_dir.is_dir() {
+        return Err(format!(
+            "project directory not found: {}",
+            project_dir.display()
+        ));
+    }
+    let sources = collect_sources(&project_dir, &["c"]);
+    if sources.is_empty() {
+        return Err(format!("no C sources for project `{}`", project));
+    }
+    let compiler = env::var("CC").unwrap_or_else(|_| "cc".to_owned());
+    match std::process::Command::new(&compiler)
+        .arg("--version")
+        .output()
+    {
+        Ok(_) => {}
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            return Err(
+                "C compiler not found. Install build-essential (Debian/Ubuntu), Xcode Command Line Tools (macOS), or MSVC (Windows)."
+                    .to_owned(),
+            );
+        }
+        Err(error) => return Err(format!("could not check for the C compiler: {error}")),
+    }
+    let binary = cache_binary(&project_dir, "c-app");
+    let needs_compile = !binary.exists()
+        || sources
+            .iter()
+            .any(|source| is_newer(source, &binary).unwrap_or(true));
+    if needs_compile {
+        eprintln!("compiling C project...");
+        let start = Instant::now();
+        let mut command = std::process::Command::new(&compiler);
+        command.arg("-I.");
+        command.arg("-o").arg(&binary);
+        for source in &sources {
+            command.arg(source);
+        }
+        command.current_dir(&project_dir);
+        command.stdout(std::process::Stdio::inherit());
+        command.stderr(std::process::Stdio::inherit());
+        let status = command.status().map_err(|error| {
+            if error.kind() == std::io::ErrorKind::NotFound {
+                "C compiler not found. Install build-essential (Debian/Ubuntu), Xcode Command Line Tools (macOS), or MSVC (Windows)."
+                    .to_owned()
+            } else {
+                format!("could not run the C compiler: {error}")
+            }
+        })?;
+        if !status.success() {
+            std::process::exit(1);
+        }
+        eprintln!("compiled in {} ms", start.elapsed().as_millis());
+    }
+    let mut command = std::process::Command::new(&binary);
+    command.args(args);
+    command.current_dir(&project_dir);
+    command.stdin(std::process::Stdio::inherit());
+    command.stdout(std::process::Stdio::inherit());
+    command.stderr(std::process::Stdio::inherit());
+    let status = command
+        .status()
+        .map_err(|error| format!("could not run {}: {error}", binary.display()))?;
+    Ok(status.code().unwrap_or(1))
+}
+
+/// Run a C++ project: compile it if needed, then run the resulting binary.
+fn run_cpp_project(
+    ow_path: &Path,
+    project: &str,
+    _entry: &str,
+    args: &[String],
+) -> Result<i32, String> {
+    let project_dir = find_project_dir(ow_path, project);
+    if !project_dir.is_dir() {
+        return Err(format!(
+            "project directory not found: {}",
+            project_dir.display()
+        ));
+    }
+    let sources = collect_sources(&project_dir, &["cc", "cpp", "cxx"]);
+    if sources.is_empty() {
+        return Err(format!("no C++ sources for project `{}`", project));
+    }
+    let compiler = env::var("CXX").unwrap_or_else(|_| "c++".to_owned());
+    match std::process::Command::new(&compiler)
+        .arg("--version")
+        .output()
+    {
+        Ok(_) => {}
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            return Err(
+                "C++ compiler not found. Install build-essential (Debian/Ubuntu), Xcode Command Line Tools (macOS), or MSVC (Windows)."
+                    .to_owned(),
+            );
+        }
+        Err(error) => return Err(format!("could not check for the C++ compiler: {error}")),
+    }
+    let binary = cache_binary(&project_dir, "cpp-app");
+    let needs_compile = !binary.exists()
+        || sources
+            .iter()
+            .any(|source| is_newer(source, &binary).unwrap_or(true));
+    if needs_compile {
+        eprintln!("compiling C++ project...");
+        let start = Instant::now();
+        let mut command = std::process::Command::new(&compiler);
+        command.arg("-I.");
+        command.arg("-std=c++17");
+        command.arg("-o").arg(&binary);
+        for source in &sources {
+            command.arg(source);
+        }
+        command.current_dir(&project_dir);
+        command.stdout(std::process::Stdio::inherit());
+        command.stderr(std::process::Stdio::inherit());
+        let status = command.status().map_err(|error| {
+            if error.kind() == std::io::ErrorKind::NotFound {
+                "C++ compiler not found. Install build-essential (Debian/Ubuntu), Xcode Command Line Tools (macOS), or MSVC (Windows)."
+                    .to_owned()
+            } else {
+                format!("could not run the C++ compiler: {error}")
+            }
+        })?;
+        if !status.success() {
+            std::process::exit(1);
+        }
+        eprintln!("compiled in {} ms", start.elapsed().as_millis());
+    }
+    let mut command = std::process::Command::new(&binary);
+    command.args(args);
+    command.current_dir(&project_dir);
+    command.stdin(std::process::Stdio::inherit());
+    command.stdout(std::process::Stdio::inherit());
+    command.stderr(std::process::Stdio::inherit());
+    let status = command
+        .status()
+        .map_err(|error| format!("could not run {}: {error}", binary.display()))?;
+    Ok(status.code().unwrap_or(1))
+}
+
+/// Run a Rust project: build it if needed, then run it.
+fn run_rust_project(
+    ow_path: &Path,
+    project: &str,
+    _entry: &str,
+    args: &[String],
+) -> Result<i32, String> {
+    let project_dir = find_project_dir(ow_path, project);
+    if !project_dir.is_dir() {
+        return Err(format!(
+            "project directory not found: {}",
+            project_dir.display()
+        ));
+    }
+    if project_dir.join("Cargo.toml").is_file() {
+        match std::process::Command::new("cargo")
+            .arg("--version")
+            .output()
+        {
+            Ok(_) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                return Err(
+                    "Rust is not installed. Install it with rustup: https://rustup.rs/".to_owned(),
+                );
+            }
+            Err(error) => return Err(format!("could not check for Cargo: {error}")),
+        }
+        eprintln!("building Rust project...");
+        let start = Instant::now();
+        let build_status = std::process::Command::new("cargo")
+            .arg("build")
+            .arg("--quiet")
+            .current_dir(&project_dir)
+            .stdout(std::process::Stdio::inherit())
+            .stderr(std::process::Stdio::inherit())
+            .status()
+            .map_err(|error| {
+                if error.kind() == std::io::ErrorKind::NotFound {
+                    "Rust is not installed. Install it with rustup: https://rustup.rs/".to_owned()
+                } else {
+                    format!("could not run Cargo: {error}")
+                }
+            })?;
+        if !build_status.success() {
+            std::process::exit(1);
+        }
+        eprintln!("built in {} ms", start.elapsed().as_millis());
+        let mut command = std::process::Command::new("cargo");
+        command.arg("run").arg("--quiet").arg("--");
+        command.args(args);
+        command.current_dir(&project_dir);
+        command.stdin(std::process::Stdio::inherit());
+        command.stdout(std::process::Stdio::inherit());
+        command.stderr(std::process::Stdio::inherit());
+        let status = command
+            .status()
+            .map_err(|error| format!("could not run Cargo: {error}"))?;
+        return Ok(status.code().unwrap_or(1));
+    }
+
+    let sources = collect_sources(&project_dir, &["rs"]);
+    if sources.is_empty() {
+        return Err(format!("no Rust sources for project `{}`", project));
+    }
+    if sources.len() != 1 {
+        return Err(format!("expected one .rs file, found {}", sources.len()));
+    }
+    let compiler = "rustc";
+    match std::process::Command::new(compiler)
+        .arg("--version")
+        .output()
+    {
+        Ok(_) => {}
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            return Err(
+                "Rust is not installed. Install it with rustup: https://rustup.rs/".to_owned(),
+            );
+        }
+        Err(error) => return Err(format!("could not check for rustc: {error}")),
+    }
+    let binary = cache_binary(&project_dir, "rs-app");
+    let source = &sources[0];
+    let needs_compile = !binary.exists() || is_newer(source, &binary).unwrap_or(true);
+    if needs_compile {
+        eprintln!("compiling Rust project...");
+        let start = Instant::now();
+        let status = std::process::Command::new(compiler)
+            .arg(source)
+            .arg("-o")
+            .arg(&binary)
+            .current_dir(&project_dir)
+            .stdout(std::process::Stdio::inherit())
+            .stderr(std::process::Stdio::inherit())
+            .status()
+            .map_err(|error| {
+                if error.kind() == std::io::ErrorKind::NotFound {
+                    "Rust is not installed. Install it with rustup: https://rustup.rs/".to_owned()
+                } else {
+                    format!("could not run rustc: {error}")
+                }
+            })?;
+        if !status.success() {
+            std::process::exit(1);
+        }
+        eprintln!("compiled in {} ms", start.elapsed().as_millis());
+    }
+    let mut command = std::process::Command::new(&binary);
+    command.args(args);
+    command.current_dir(&project_dir);
+    command.stdin(std::process::Stdio::inherit());
+    command.stdout(std::process::Stdio::inherit());
+    command.stderr(std::process::Stdio::inherit());
+    let status = command
+        .status()
+        .map_err(|error| format!("could not run {}: {error}", binary.display()))?;
+    Ok(status.code().unwrap_or(1))
+}
+
+/// Return true when `source` is newer than `binary`.
+fn is_newer(source: &Path, binary: &Path) -> Option<bool> {
+    let source_time = fs::metadata(source).ok()?.modified().ok()?;
+    let binary_time = fs::metadata(binary).ok()?.modified().ok()?;
+    Some(source_time > binary_time)
 }
 
 /// Read the project name, language and entry file from a generated wrapper.

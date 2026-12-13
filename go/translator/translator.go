@@ -50,14 +50,14 @@ func languageForExtension(extension string) string {
 		return "python"
 	case ".js":
 		return "javascript"
-	case ".rs":
-		return "rust"
 	case ".go":
 		return "go"
 	case ".c":
 		return "c"
 	case ".cc", ".cpp", ".cxx":
-		return "c++"
+		return "cpp"
+	case ".rs":
+		return "rust"
 	default:
 		return "unknown"
 	}
@@ -87,7 +87,7 @@ func Generate(root string) (string, error) {
 // Python, JavaScript, Go. It returns an empty string when no runnable language
 // is present.
 func decideStartup(root string, sources []Source) (string, error) {
-	for _, language := range []string{"python", "javascript", "go"} {
+	for _, language := range []string{"python", "javascript", "go", "c", "cpp", "rust"} {
 		var candidates []Source
 		for _, source := range sources {
 			if source.Language == language {
@@ -164,6 +164,42 @@ func decideForLanguage(root, language string, candidates []Source) (string, erro
 		return "", fmt.Errorf(
 			"cannot determine the startup file: several .go files without a main.go with `package main`",
 		)
+	case "c":
+		for _, source := range candidates {
+			if path.Base(source.Relative) == "main.c" {
+				return source.Relative, nil
+			}
+		}
+		if len(candidates) == 1 {
+			return candidates[0].Relative, nil
+		}
+		return "", fmt.Errorf(
+			"cannot determine the startup file: several .c files and no main.c",
+		)
+	case "cpp":
+		for _, name := range []string{"main.cpp", "main.cc", "main.cxx"} {
+			for _, source := range candidates {
+				if path.Base(source.Relative) == name {
+					return source.Relative, nil
+				}
+			}
+		}
+		if len(candidates) == 1 {
+			return candidates[0].Relative, nil
+		}
+		return "", fmt.Errorf(
+			"cannot determine the startup file: several C++ files and no main.cpp, main.cc or main.cxx",
+		)
+	case "rust":
+		if _, err := os.Stat(filepath.Join(root, "Cargo.toml")); err == nil {
+			return "Cargo.toml", nil
+		}
+		if len(candidates) == 1 {
+			return candidates[0].Relative, nil
+		}
+		return "", fmt.Errorf(
+			"cannot determine the startup file: several .rs files and no Cargo.toml",
+		)
 	}
 	return "", nil
 }
@@ -171,6 +207,9 @@ func decideForLanguage(root, language string, candidates []Source) (string, erro
 // projectLanguage returns the language recorded for the whole project.
 func projectLanguage(sources []Source, startup string) string {
 	if startup != "" {
+		if path.Base(startup) == "Cargo.toml" {
+			return "rust"
+		}
 		return languageForExtension(path.Ext(startup))
 	}
 	languages := map[string]bool{}

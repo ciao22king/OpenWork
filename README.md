@@ -94,19 +94,39 @@ files, so you keep coding normally with your own language and tools. For a
 Python project it chooses `main.py`, then `__main__.py`, then the only `.py`
 file; for JavaScript it chooses `main.js`, then `index.js`, then `app.js`, then
 the only `.js` file; for Go it uses `main.go` with `package main` (run with
-`go run .`), or the only `.go` file (run with `go run <file>`). If it cannot
+`go run .`), or the only `.go` file (run with `go run <file>`); for C it
+uses `main.c`, or the only `.c` file; for C++ it uses `main.cpp`, `main.cc`,
+or `main.cxx`, or the only C++ source; for Rust it uses `Cargo.toml` with
+`cargo run --quiet`, or the only `.rs` file compiled with `rustc`. If it cannot
 choose, `ow compile` reports the problem instead of guessing. A project that
 contains more than one runnable language picks one with the fixed order Python,
-JavaScript, Go, and the wrapper records which language it picked. `ow run
-project.ow` runs that startup file with its interpreter or toolchain, in the
-project folder, passing the arguments after `--`, and returns the project's
-exit code. `ow run --list project.ow` keeps the old behaviour and prints the
+JavaScript, Go, C, C++, Rust, and the wrapper records which language it picked.
+`ow run project.ow` compiles C, C++ and Rust first when needed and runs the
+result in the project folder, passing the arguments after `--`, and returns the
+project's exit code. `ow run --list project.ow` keeps the old behaviour and prints the
 project name and the file list. Projects in other languages are still listed but
 are not run yet, and `ow run` says so. The default output is a sibling named
 after the project directory; use `-o` to choose another `.ow` path. It never
 overwrites an existing output unless `--force` is given. Hidden files, hidden
 directories, and `target`, `build`, `dist`, `vendor`, and `node_modules` are
 skipped. Symbolic links inside a project are not followed, so a link cannot
+
+## Supported languages
+
+Language | Startup file | What must be installed
+--- | --- | ---
+Python | `main.py`, `__main__.py`, or the only `.py` file | Python 3
+JavaScript | `main.js`, `index.js`, `app.js`, or the only `.js` file | Node.js (`brew install node` or https://nodejs.org/)
+Go | `main.go` with `package main`, or the only `.go` file | Go (`https://go.dev/dl/`)
+C | `main.c`, or the only `.c` file | a C compiler (`cc`, or `CC`)
+C++ | `main.cpp`, `main.cc`, `main.cxx`, or the only C++ source | a C++ compiler (`c++`, or `CXX`)
+Rust | `Cargo.toml`, or the only `.rs` file | Rust (`rustup`, https://rustup.rs/)
+
+The fixed language order is Python, JavaScript, Go, C, C++, Rust. C, C++ and
+Rust are compiled before running; the binary is stored in a system temporary
+cache or in `.ow-build/` next to the project and is never written over a user
+file. Recompilation happens only when a source is newer than the cached binary;
+compilation and its duration are reported on standard error.
 pull a source from outside the project. Run `ow compile` again after you add or
 rename source files. The runner validates the wrapper before it creates the
 output file.
