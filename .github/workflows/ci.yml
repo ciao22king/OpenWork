@@ -182,6 +182,20 @@ jobs:
           fi
           failed=""
           for lang in python javascript ruby php java csharp go c cpp rust lua shell; do
+            case "$lang" in
+              python) (command -v python3 >/dev/null || command -v python >/dev/null) || { echo "skip $lang: python missing"; continue; } ;;
+              javascript) command -v node >/dev/null || { echo "skip $lang: node missing"; continue; } ;;
+              ruby) command -v ruby >/dev/null || { echo "skip $lang: ruby missing"; continue; } ;;
+              php) command -v php >/dev/null || { echo "skip $lang: php missing"; continue; } ;;
+              java) (command -v java >/dev/null && command -v javac >/dev/null) || { echo "skip $lang: java missing"; continue; } ;;
+              csharp) command -v dotnet >/dev/null || { echo "skip $lang: dotnet missing"; continue; } ;;
+              go) command -v go >/dev/null || { echo "skip $lang: go missing"; continue; } ;;
+              c) command -v cc >/dev/null || { echo "skip $lang: cc missing"; continue; } ;;
+              cpp) (command -v c++ >/dev/null || command -v g++ >/dev/null) || { echo "skip $lang: c++ missing"; continue; } ;;
+              rust) (command -v cargo >/dev/null && command -v rustc >/dev/null) || { echo "skip $lang: rust missing"; continue; } ;;
+              lua) (command -v lua >/dev/null || command -v lua5.4 >/dev/null || command -v lua5.3 >/dev/null) || { echo "skip $lang: lua missing"; continue; } ;;
+              shell) command -v bash >/dev/null || { echo "skip $lang: bash missing"; continue; } ;;
+            esac
             rm -rf "example-$lang"
             if ! "$OW" new "example-$lang" --lang "$lang"; then
               failed="$failed $lang(new)"; continue
@@ -190,6 +204,7 @@ jobs:
               failed="$failed $lang(compile)"; continue
             fi
             out=$("$OW" run "example-$lang.ow" -- ciao 2>/tmp/err-$lang) || true
+            out=${out//$'\r'/}
             expected=$'Hello, ciao!\nhello from data.txt'
             if [ "$out" != "$expected" ]; then
               failed="$failed $lang(run)"

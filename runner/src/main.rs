@@ -512,7 +512,10 @@ fn run_java_project(
         let source_list = classes_dir.join("sources.txt");
         let mut list = String::new();
         for source in &sources {
-            list.push_str(&format!("\"{}\"\n", source.display()));
+            // Java's @argfile treats backslashes as escapes, so use
+            // forward slashes on every platform.
+            let path = source.display().to_string().replace('\\', "/");
+            list.push_str(&format!("\"{}\"\n", path));
         }
         fs::write(&source_list, list)
             .map_err(|error| format!("could not write {}: {error}", source_list.display()))?;
