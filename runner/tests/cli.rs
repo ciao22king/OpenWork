@@ -38,8 +38,8 @@ fn tool_available(tool: &str, argument: &str) -> bool {
 
 #[test]
 fn compiles_and_runs_a_project_with_unicode_and_dollar_braces() {
-    if !tool_available("python3", "--version") {
-        eprintln!("skip: python3 missing");
+    if !tool_available("python3", "--version") && !tool_available("python", "--version") {
+        eprintln!("skip: python missing");
         return;
     }
     let directory = temporary("openwork-cli-odd-path");

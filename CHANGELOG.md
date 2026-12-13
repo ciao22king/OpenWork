@@ -43,6 +43,8 @@
 - Java: la classe con `public static void main` viene scelta anche quando il file dichiara prima una classe di supporto.
 - Il modello R e il suo test non stampano più una riga vuota in fondo: `cat(..., sep = "\n")` scrive già il ritorno a capo dopo l'ultima riga.
 - Il test Swift del codice di uscita importa `Foundation`, quindi `exit(7)` funziona anche su Linux.
+- I test R normalizzano le fine riga: su Windows R scrive `\r\n`, quindi la suite resta verde anche lì.
+- Il job CI `swift` usa `ubuntu-24.04` (la release per cui è costruito il pacchetto Swift) e installa `libncurses6` solo se manca.
 - Il test `compiles_with_force_flag_alone` non usa più `certificate.json` nella cartella temporanea condivisa: non cancella più file di altri processi e non fallisce quando un altro test lascia un certificato lì.
 
 ### Test e copertura

@@ -427,8 +427,11 @@ jobs:
   swift:
     # Swift on Linux needs a large toolchain download, so it runs in its own
     # job with actions/cache. The macOS runner in `test` also runs Swift, so a
-    # problem in this download never hides a Swift bug.
-    runs-on: ubuntu-latest
+    # problem in this download never hides a Swift bug. The runner is pinned to
+    # ubuntu-24.04 because the Swift tarball is built for that release.
+    # If download.swift.org becomes unreliable, add `continue-on-error: true`
+    # here: Swift still runs on macOS in the `test` job.
+    runs-on: ubuntu-24.04
     steps:
       - name: Checkout
         shell: bash
@@ -441,7 +444,13 @@ jobs:
         with:
           go-version: "1.21"
       - name: Install the Swift runtime libraries
-        run: sudo apt-get update && sudo apt-get install -y libcurl4t64 libxml2 libpython3.12 libncurses6
+        # Swift needs libncurses.so.6, which the runner image does not always
+        # have. Skip apt work when the library is already there.
+        run: |
+          if ! ldconfig -p | grep -q 'libncurses.so.6'; then
+            sudo apt-get update
+            sudo apt-get install -y libncurses6
+          fi
       - name: Cache Swift toolchain
         id: cache-swift
         uses: actions/cache@v4

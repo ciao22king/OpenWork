@@ -33,6 +33,12 @@ fn run_ow_env(args: &[&str], path_env: &str) -> std::process::Output {
         .unwrap()
 }
 
+/// Windows text mode writes `\r\n` for every newline. Compare lines, not raw
+/// bytes, so the same expected text holds on every platform.
+fn normalize_newlines(text: &str) -> String {
+    text.replace("\r\n", "\n")
+}
+
 /// A tool listed in `OW_REQUIRE_TOOLS` must be installed: CI sets it so a
 /// missing tool fails the build instead of quietly skipping a language test.
 fn required_tool(tool: &str) -> bool {
@@ -874,7 +880,10 @@ fn swift_args() {
     ]);
     let r = run_ow(&["run", &d.join("proj.ow").to_string_lossy(), "--", "x", "y"]);
     assert!(r.status.success(), "{}", String::from_utf8_lossy(&r.stderr));
-    assert_eq!(String::from_utf8_lossy(&r.stdout), "x\n");
+    assert_eq!(
+        normalize_newlines(&String::from_utf8_lossy(&r.stdout)),
+        "x\n"
+    );
     let _ = std::fs::remove_dir_all(&d);
 }
 
@@ -1013,7 +1022,7 @@ fn r_normal() {
     let r = run_ow(&["run", &d.join("proj.ow").to_string_lossy(), "--", "ciao"]);
     assert!(r.status.success(), "{}", String::from_utf8_lossy(&r.stderr));
     assert_eq!(
-        String::from_utf8_lossy(&r.stdout),
+        normalize_newlines(&String::from_utf8_lossy(&r.stdout)),
         "Hello, ciao!\nhello from data.txt\n"
     );
     let _ = std::fs::remove_dir_all(&d);
@@ -1038,7 +1047,10 @@ fn r_args() {
     ]);
     let r = run_ow(&["run", &d.join("proj.ow").to_string_lossy(), "--", "x", "y"]);
     assert!(r.status.success(), "{}", String::from_utf8_lossy(&r.stderr));
-    assert_eq!(String::from_utf8_lossy(&r.stdout), "x\n");
+    assert_eq!(
+        normalize_newlines(&String::from_utf8_lossy(&r.stdout)),
+        "x\n"
+    );
     let _ = std::fs::remove_dir_all(&d);
 }
 
@@ -1091,7 +1103,10 @@ fn r_stdin() {
         "{}",
         String::from_utf8_lossy(&out.stderr)
     );
-    assert_eq!(String::from_utf8_lossy(&out.stdout), "got=hello\n");
+    assert_eq!(
+        normalize_newlines(&String::from_utf8_lossy(&out.stdout)),
+        "got=hello\n"
+    );
     let _ = std::fs::remove_dir_all(&d);
 }
 
@@ -1111,7 +1126,10 @@ fn r_subdir_startup() {
     ]);
     let r = run_ow(&["run", &d.join("proj.ow").to_string_lossy()]);
     assert!(r.status.success(), "{}", String::from_utf8_lossy(&r.stderr));
-    assert_eq!(String::from_utf8_lossy(&r.stdout), "subdir ok\n");
+    assert_eq!(
+        normalize_newlines(&String::from_utf8_lossy(&r.stdout)),
+        "subdir ok\n"
+    );
     let _ = std::fs::remove_dir_all(&d);
 }
 
@@ -1200,7 +1218,10 @@ fn elixir_args() {
     ]);
     let r = run_ow(&["run", &d.join("proj.ow").to_string_lossy(), "--", "x", "y"]);
     assert!(r.status.success(), "{}", String::from_utf8_lossy(&r.stderr));
-    assert_eq!(String::from_utf8_lossy(&r.stdout), "x\n");
+    assert_eq!(
+        normalize_newlines(&String::from_utf8_lossy(&r.stdout)),
+        "x\n"
+    );
     let _ = std::fs::remove_dir_all(&d);
 }
 
