@@ -194,8 +194,8 @@ jobs:
             if [ "$out" != "$expected" ]; then
               failed="$failed $lang(run)"
               compact=$(printf '%s' "$out" | tr '\n' '|')
-              echo "::error::Failed $lang(run) stdout=[$compact]"
-              echo "stderr:"; cat /tmp/err-$lang
+              errcompact=$(tr '\n' '|' </tmp/err-$lang)
+              echo "::error::Failed $lang(run) stdout=[$compact] stderr=[$errcompact]"
             else
               echo "example OK $lang"
             fi
