@@ -535,12 +535,8 @@ fn run_java_project(
     let mut hasher = DefaultHasher::new();
     project_dir.hash(&mut hasher);
     let hash = hasher.finish();
-    let classes_dir = env::temp_dir()
-        .join("openwork")
-        .join(format!("{:x}", hash))
-        .join("java-app");
-    let _ = fs::create_dir_all(&classes_dir);
-    let _build_lock = acquire_build_lock(&classes_dir);
+    let classes_dir = cache_root().join(format!("{:x}", hash)).join("java-app");
+    let _build_lock = acquire_build_lock(&classes_dir)?;
     let marker = classes_dir.join(".compiled");
     let needs_compile = !marker.exists()
         || sources
@@ -577,7 +573,7 @@ fn run_java_project(
             }
         })?;
         if !status.success() {
-            std::process::exit(1);
+            return Ok(1);
         }
         let _ = fs::write(&marker, b"");
         eprintln!("compiled in {} ms", start.elapsed().as_millis());
@@ -621,29 +617,46 @@ fn java_main_class(path: &Path) -> Result<String, String> {
             }
         }
     }
-    let mut class_name = String::new();
-    for line in content.lines() {
+    // A file can declare helper classes before the class that holds `main`.
+    // Remember every class with its line, then use the last one declared at or
+    // before `static void main`.
+    let mut classes: Vec<(usize, String)> = Vec::new();
+    for (index, line) in content.lines().enumerate() {
         let trimmed = line.trim();
-        if let Some(rest) = trimmed
-            .strip_prefix("public class")
-            .or_else(|| trimmed.strip_prefix("class"))
-        {
-            let mut parts = rest.split_whitespace();
-            if let Some(name) = parts.next() {
-                let name = name.trim_matches('{').trim();
-                if !name.is_empty() {
-                    class_name = name.to_owned();
-                    break;
-                }
-            }
+        let rest = trimmed
+            .strip_prefix("public class ")
+            .or_else(|| trimmed.strip_prefix("public final class "))
+            .or_else(|| trimmed.strip_prefix("final class "))
+            .or_else(|| trimmed.strip_prefix("class "));
+        let Some(rest) = rest else { continue };
+        let name: String = rest
+            .chars()
+            .take_while(|character| {
+                character.is_alphanumeric() || *character == '_' || *character == '$'
+            })
+            .collect();
+        if !name.is_empty() {
+            classes.push((index, name));
         }
     }
-    if class_name.is_empty() {
+    if classes.is_empty() {
         return Err(format!(
             "could not find the main class in {}",
             path.display()
         ));
     }
+    let class_name = match content
+        .lines()
+        .position(|line| line.contains("static void main"))
+    {
+        Some(main_line) => classes
+            .iter()
+            .rev()
+            .find(|(start, _)| *start <= main_line)
+            .map(|(_, name)| name.clone())
+            .unwrap_or_else(|| classes[0].1.clone()),
+        None => classes[0].1.clone(),
+    };
     if package_name.is_empty() {
         Ok(class_name)
     } else {
@@ -711,10 +724,10 @@ fn run_kotlin_project(
         let mut hasher = DefaultHasher::new();
         project_dir.hash(&mut hasher);
         let hash = hasher.finish();
-        let cache_root = env::temp_dir().join("openwork").join(format!("{:x}", hash));
+        let cache_root = cache_root().join(format!("{:x}", hash));
         let _ = fs::create_dir_all(&cache_root);
         let jar = cache_root.join("kotlin-app.jar");
-        let _build_lock = acquire_build_lock(&cache_root);
+        let _build_lock = acquire_build_lock(&cache_root)?;
         let needs_compile = !jar.exists()
             || sources
                 .iter()
@@ -742,7 +755,7 @@ fn run_kotlin_project(
                 }
             })?;
             if !status.success() {
-                std::process::exit(1);
+                return Ok(1);
             }
             eprintln!("compiled in {} ms", start.elapsed().as_millis());
         }
@@ -894,10 +907,9 @@ fn run_csharp_project(
     let mut hasher = DefaultHasher::new();
     project_dir.hash(&mut hasher);
     let hash = hasher.finish();
-    let cache_dir = env::temp_dir().join("openwork").join(format!("{:x}", hash));
-    let _ = fs::create_dir_all(&cache_dir);
+    let cache_dir = cache_root().join(format!("{:x}", hash));
     let marker = cache_dir.join("csharp-built");
-    let _build_lock = acquire_build_lock(&cache_dir);
+    let _build_lock = acquire_build_lock(&cache_dir)?;
     let needs_build = !marker.exists()
         || inputs
             .iter()
@@ -923,7 +935,7 @@ fn run_csharp_project(
                 }
             })?;
         if !status.success() {
-            std::process::exit(1);
+            return Ok(1);
         }
         let _ = fs::write(&marker, b"");
         eprintln!("built in {} ms", start.elapsed().as_millis());
@@ -1541,11 +1553,11 @@ fn run_typescript_project(
     let mut hasher = DefaultHasher::new();
     project_dir.hash(&mut hasher);
     let hash = hasher.finish();
-    let cache_root = env::temp_dir().join("openwork").join(format!("{:x}", hash));
+    let cache_root = cache_root().join(format!("{:x}", hash));
     let _ = fs::create_dir_all(&cache_root);
     let out_dir = cache_root.join("ts-app");
     let marker = cache_root.join("ts-compiled");
-    let _build_lock = acquire_build_lock(&cache_root);
+    let _build_lock = acquire_build_lock(&cache_root)?;
     let needs_compile = !marker.exists()
         || sources
             .iter()
@@ -1583,7 +1595,7 @@ fn run_typescript_project(
             }
         })?;
         if !status.success() {
-            std::process::exit(1);
+            return Ok(1);
         }
         let _ = fs::write(&marker, b"");
         eprintln!("compiled in {} ms", start.elapsed().as_millis());
@@ -1653,7 +1665,7 @@ fn run_go_project(
         inputs.push(go_mod);
     }
     let binary = cache_binary(&project_dir, "go-app");
-    let _build_lock = acquire_build_lock(binary.parent().unwrap_or(&project_dir));
+    let _build_lock = acquire_build_lock(binary.parent().unwrap_or(&project_dir))?;
     let needs_build = !binary.exists()
         || inputs
             .iter()
@@ -1688,7 +1700,7 @@ fn run_go_project(
             }
         })?;
         if !status.success() {
-            std::process::exit(1);
+            return Ok(1);
         }
         eprintln!("compiled in {} ms", start.elapsed().as_millis());
     }
@@ -1748,6 +1760,28 @@ fn collect_sources(project_dir: &Path, extensions: &[&str]) -> Vec<std::path::Pa
     found
 }
 
+/// Root of the build cache inside the system temporary folder.
+///
+/// The folder is per user: a shared temporary folder can already hold an
+/// `openwork` folder made by another account, and that folder is not writable.
+fn cache_root() -> std::path::PathBuf {
+    let user = env::var("USER")
+        .or_else(|_| env::var("USERNAME"))
+        .or_else(|_| env::var("LOGNAME"))
+        .unwrap_or_else(|_| "user".to_owned());
+    let tag: String = user
+        .chars()
+        .map(|character| {
+            if character.is_ascii_alphanumeric() || character == '-' || character == '_' {
+                character
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    env::temp_dir().join("openwork").join(tag)
+}
+
 /// Return a stable cache path for a compiled binary of a project.
 fn cache_binary(project_dir: &Path, label: &str) -> std::path::PathBuf {
     use std::collections::hash_map::DefaultHasher;
@@ -1755,7 +1789,7 @@ fn cache_binary(project_dir: &Path, label: &str) -> std::path::PathBuf {
     let mut hasher = DefaultHasher::new();
     project_dir.hash(&mut hasher);
     let hash = hasher.finish();
-    let dir = env::temp_dir().join("openwork").join(format!("{:x}", hash));
+    let dir = cache_root().join(format!("{:x}", hash));
     let _ = fs::create_dir_all(&dir);
     let name = if cfg!(windows) {
         format!("{}.exe", label)
@@ -1776,9 +1810,14 @@ impl Drop for BuildLock {
     }
 }
 
-fn acquire_build_lock(dir: &Path) -> BuildLock {
+fn acquire_build_lock(dir: &Path) -> Result<BuildLock, String> {
     let path = dir.join(".build.lock");
-    let _ = fs::create_dir_all(dir);
+    fs::create_dir_all(dir).map_err(|error| {
+        format!(
+            "could not create the build cache {}: {error}",
+            dir.display()
+        )
+    })?;
     let mut waited = 0u64;
     loop {
         match fs::OpenOptions::new()
@@ -1786,7 +1825,16 @@ fn acquire_build_lock(dir: &Path) -> BuildLock {
             .create_new(true)
             .open(&path)
         {
-            Ok(_) => return BuildLock { path },
+            Ok(_) => return Ok(BuildLock { path }),
+            // A lock that already exists means another run holds it. Any other
+            // error, such as a folder without write permission, must fail at
+            // once: waiting cannot help.
+            Err(error) if error.kind() != std::io::ErrorKind::AlreadyExists => {
+                return Err(format!(
+                    "could not create the build lock {}: {error}",
+                    path.display()
+                ));
+            }
             Err(_) => {
                 // Remove a lock left behind by a killed process.
                 if let Ok(metadata) = fs::metadata(&path) {
@@ -1844,7 +1892,7 @@ fn run_c_project(
         Err(error) => return Err(format!("could not check for the C compiler: {error}")),
     }
     let binary = cache_binary(&project_dir, "c-app");
-    let _build_lock = acquire_build_lock(binary.parent().unwrap_or(&project_dir));
+    let _build_lock = acquire_build_lock(binary.parent().unwrap_or(&project_dir))?;
     let needs_compile = !binary.exists()
         || sources
             .iter()
@@ -1879,7 +1927,7 @@ fn run_c_project(
             }
         })?;
         if !status.success() {
-            std::process::exit(1);
+            return Ok(1);
         }
         eprintln!("compiled in {} ms", start.elapsed().as_millis());
     }
@@ -1935,7 +1983,7 @@ fn run_cpp_project(
         Err(error) => return Err(format!("could not check for the C++ compiler: {error}")),
     }
     let binary = cache_binary(&project_dir, "cpp-app");
-    let _build_lock = acquire_build_lock(binary.parent().unwrap_or(&project_dir));
+    let _build_lock = acquire_build_lock(binary.parent().unwrap_or(&project_dir))?;
     let needs_compile = !binary.exists()
         || sources
             .iter()
@@ -1971,7 +2019,7 @@ fn run_cpp_project(
             }
         })?;
         if !status.success() {
-            std::process::exit(1);
+            return Ok(1);
         }
         eprintln!("compiled in {} ms", start.elapsed().as_millis());
     }
@@ -2087,7 +2135,7 @@ fn run_rust_project(
                     }
                 })?;
             if !build_status.success() {
-                std::process::exit(1);
+                return Ok(1);
             }
             eprintln!("built in {} ms", start.elapsed().as_millis());
         }
@@ -2129,6 +2177,9 @@ fn run_rust_project(
         Err(error) => return Err(format!("could not check for rustc: {error}")),
     }
     let binary = cache_binary(&project_dir, "rs-app");
+    // Two `ow run` calls can compile the same file at the same time. The lock
+    // makes the second wait, so neither reads a half-written binary.
+    let _build_lock = acquire_build_lock(binary.parent().unwrap_or(&project_dir))?;
     let source = &sources[0];
     let needs_compile = !binary.exists() || is_newer(source, &binary).unwrap_or(true);
     if needs_compile {
@@ -2150,7 +2201,7 @@ fn run_rust_project(
                 }
             })?;
         if !status.success() {
-            std::process::exit(1);
+            return Ok(1);
         }
         eprintln!("compiled in {} ms", start.elapsed().as_millis());
     }
@@ -2215,31 +2266,23 @@ fn parse_let(line: &str, name: &str) -> Option<String> {
     if !rest.starts_with('"') {
         return None;
     }
-    let bytes = rest.as_bytes();
-    let mut index = 1;
+    // Read characters, not bytes: a project name can hold any UTF-8 text, and
+    // decoding a byte as a character turns `é` into two strange letters.
+    let mut characters = rest[1..].chars();
     let mut value = String::new();
-    while index < bytes.len() {
-        match bytes[index] {
-            b'\\' => {
-                if index + 1 < bytes.len() {
-                    match bytes[index + 1] {
-                        b'"' => value.push('"'),
-                        b'\\' => value.push('\\'),
-                        b'n' => value.push('\n'),
-                        b'r' => value.push('\r'),
-                        b't' => value.push('\t'),
-                        other => value.push(other as char),
-                    }
-                    index += 2;
-                    continue;
-                }
-                return None;
-            }
-            b'"' => return Some(value),
-            other => {
-                value.push(other as char);
-                index += 1;
-            }
+    while let Some(character) = characters.next() {
+        match character {
+            '\\' => match characters.next() {
+                Some('"') => value.push('"'),
+                Some('\\') => value.push('\\'),
+                Some('n') => value.push('\n'),
+                Some('r') => value.push('\r'),
+                Some('t') => value.push('\t'),
+                Some(other) => value.push(other),
+                None => return None,
+            },
+            '"' => return Some(value),
+            other => value.push(other),
         }
     }
     None
@@ -2629,11 +2672,13 @@ if f then io.write(f:read("*a")) f:close() end
         )),
         "r" => files.push((
             "main.R".to_owned(),
+            // `cat(..., sep = "\n")` writes the separator after every value,
+            // so it already ends the last line: a second `cat("\n")` would
+            // add an empty line.
             r#"args <- commandArgs(trailingOnly = TRUE)
 name <- if (length(args) > 0) args[1] else "world"
 cat(sprintf("Hello, %s!\n", name))
 cat(readLines("data.txt", warn = FALSE), sep = "\n")
-cat("\n")
 "#
             .to_owned(),
         )),
@@ -2814,13 +2859,20 @@ fn relative_project_path(from_file: &Path, to_dir: &Path) -> String {
 
 fn quote_wrapper(value: &str) -> String {
     let mut result = String::from("\"");
-    for character in value.chars() {
+    let mut characters = value.chars().peekable();
+    while let Some(character) = characters.next() {
         match character {
             '"' => result.push_str("\\\""),
             '\\' => result.push_str("\\\\"),
             '\n' => result.push_str("\\n"),
             '\r' => result.push_str("\\r"),
             '\t' => result.push_str("\\t"),
+            // `${` starts string interpolation in .ow. A folder name can hold
+            // it, so write the literal `$` and `{` instead.
+            '$' if characters.peek() == Some(&'{') => {
+                result.push_str("\\${");
+                characters.next();
+            }
             other => result.push(other),
         }
     }
@@ -3388,8 +3440,26 @@ mod tests {
             .unwrap();
         assert_eq!(framework_version, version);
     }
-    use super::{execute, format_source, project_name, report, validate_extension};
+    use super::{
+        execute, format_source, java_main_class, parse_let, project_name, quote_wrapper, report,
+        validate_extension,
+    };
     use std::path::Path;
+
+    #[test]
+    fn reads_wrapper_fields_with_unicode_and_interpolation_markers() {
+        // A project name is arbitrary UTF-8 and may contain `${`, which starts
+        // string interpolation in .ow.
+        let name = "café ${x} teoría";
+        let line = format!("let project = {}", quote_wrapper(name));
+
+        assert_eq!(parse_let(&line, "project").as_deref(), Some(name));
+        assert_eq!(
+            parse_let("let project = \"plain\"", "project").as_deref(),
+            Some("plain")
+        );
+        assert_eq!(parse_let("let project = 1", "project"), None);
+    }
 
     #[test]
     fn help_and_version_are_available() {
@@ -3737,29 +3807,44 @@ mod tests {
 
     #[test]
     fn compiles_with_force_flag_alone() {
-        let directory = std::env::temp_dir().join("openwork-compile-force-alone-test");
-        let _ = std::fs::remove_dir_all(&directory);
+        // The default output and its certificate live next to the project. Keep
+        // the project one level down, so the test never writes or removes
+        // `certificate.json` in the shared temporary folder.
+        let root = std::env::temp_dir().join("openwork-compile-force-alone-test");
+        let _ = std::fs::remove_dir_all(&root);
+        let directory = root.join("proj");
         std::fs::create_dir_all(&directory).unwrap();
         std::fs::write(directory.join("a.py"), "print('a')\n").unwrap();
-        let app = directory.with_file_name(format!(
-            "{}{}",
-            directory.file_name().unwrap().to_string_lossy(),
-            ".ow"
-        ));
-        let _ = std::fs::remove_file(&app);
-        let _ = std::fs::remove_file(std::env::temp_dir().join("certificate.json"));
+        let app = root.join("proj.ow");
         execute(&[
             "compile".to_owned(),
             directory.to_string_lossy().into_owned(),
         ])
         .unwrap();
+        assert!(app.exists());
+        assert!(root.join("certificate.json").exists());
         assert!(execute(&[
             "compile".to_owned(),
             directory.to_string_lossy().into_owned(),
             "--force".to_owned(),
         ])
         .is_ok());
-        let _ = std::fs::remove_file(&app);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn finds_the_java_class_that_holds_main() {
+        let directory = std::env::temp_dir().join("openwork-java-main-class-test");
+        let _ = std::fs::remove_dir_all(&directory);
+        std::fs::create_dir_all(&directory).unwrap();
+        let source = directory.join("App.java");
+        std::fs::write(
+            &source,
+            "package demo;\nclass Helper {\n}\npublic class App {\n  public static void main(String[] args) {}\n}\n",
+        )
+        .unwrap();
+
+        assert_eq!(java_main_class(&source).unwrap(), "demo.App");
         let _ = std::fs::remove_dir_all(&directory);
     }
 

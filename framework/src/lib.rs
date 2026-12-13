@@ -465,6 +465,22 @@ print total
     }
 
     #[test]
+    fn rejects_a_range_that_cannot_finish() {
+        let mut output = Vec::new();
+
+        let error = run("for i in 0..2000000 {\n}\n", &mut output).unwrap_err();
+        assert!(
+            error.message.contains("range is too large"),
+            "{}",
+            error.message
+        );
+
+        let mut output = Vec::new();
+        run("for i in 0..3 {\n  print i\n}\n", &mut output).unwrap();
+        assert_eq!(String::from_utf8(output).unwrap(), "0\n1\n2\n");
+    }
+
+    #[test]
     fn reports_syntax_errors_at_the_source_line() {
         let error = check("# heading\n\nprint \"unterminated").unwrap_err();
 

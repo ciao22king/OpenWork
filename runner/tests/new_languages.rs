@@ -33,6 +33,14 @@ fn run_ow_env(args: &[&str], path_env: &str) -> std::process::Output {
         .unwrap()
 }
 
+/// A tool listed in `OW_REQUIRE_TOOLS` must be installed: CI sets it so a
+/// missing tool fails the build instead of quietly skipping a language test.
+fn required_tool(tool: &str) -> bool {
+    std::env::var("OW_REQUIRE_TOOLS")
+        .map(|list| list.split(',').any(|item| item.trim() == tool))
+        .unwrap_or(false)
+}
+
 macro_rules! skip_if_missing {
     ($tool:expr, $arg:expr) => {
         let ok = Command::new($tool)
@@ -41,10 +49,36 @@ macro_rules! skip_if_missing {
             .map(|o| o.status.success())
             .unwrap_or(false);
         if !ok {
+            if required_tool($tool) {
+                panic!("{} is required by OW_REQUIRE_TOOLS but is missing", $tool);
+            }
             eprintln!("skip: {} missing", $tool);
             return;
         }
     };
+}
+
+#[test]
+fn swift_ignores_package_swift() {
+    // No Swift toolchain is needed: this checks the startup file choice.
+    let d = temp("nl-swift-package");
+    let p = d.join("proj");
+    std::fs::create_dir_all(&p).unwrap();
+    write_file(&p.join("Package.swift"), "// swift-tools-version:5.9\n");
+    write_file(&p.join("Sources/App/main.swift"), "print(\"hi\")\n");
+    let c = run_ow(&[
+        "compile",
+        &p.to_string_lossy(),
+        "-o",
+        &d.join("proj.ow").to_string_lossy(),
+    ]);
+    assert!(c.status.success(), "{}", String::from_utf8_lossy(&c.stderr));
+    let list = run_ow(&["run", "--list", &d.join("proj.ow").to_string_lossy()]);
+    assert!(list.status.success());
+    let text = String::from_utf8_lossy(&list.stdout);
+    assert!(text.contains("Sources/App/main.swift"), "{text}");
+    assert!(!text.contains("Package.swift"), "{text}");
+    let _ = std::fs::remove_dir_all(&d);
 }
 
 // ---------- Perl ----------
@@ -850,7 +884,9 @@ fn swift_exit_code() {
     let d = temp("nl-swift-exit");
     let p = d.join("proj");
     std::fs::create_dir_all(&p).unwrap();
-    write_file(&p.join("main.swift"), "exit(7)\n");
+    // `exit` needs Foundation on Linux, and Foundation also provides it on
+    // macOS.
+    write_file(&p.join("main.swift"), "import Foundation\nexit(7)\n");
     write_file(&p.join("data.txt"), "");
     let _ = run_ow(&[
         "compile",
@@ -964,7 +1000,7 @@ fn r_normal() {
     std::fs::create_dir_all(&p).unwrap();
     write_file(
         &p.join("main.R"),
-        "args <- commandArgs(trailingOnly = TRUE)\nname <- if (length(args) > 0) args[1] else \"world\"\ncat(sprintf(\"Hello, %s!\\n\", name))\ncat(readLines(\"data.txt\", warn = FALSE), sep = \"\\n\")\ncat(\"\\n\")\n",
+        "args <- commandArgs(trailingOnly = TRUE)\nname <- if (length(args) > 0) args[1] else \"world\"\ncat(sprintf(\"Hello, %s!\\n\", name))\ncat(readLines(\"data.txt\", warn = FALSE), sep = \"\\n\")\n",
     );
     write_file(&p.join("data.txt"), "hello from data.txt\n");
     let c = run_ow(&[

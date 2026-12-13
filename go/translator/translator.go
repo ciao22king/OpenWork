@@ -162,8 +162,9 @@ func LastSelectedLanguage() string { return lastSelectedLanguage }
 func LastIgnoredLanguages() string { return lastIgnoredLanguages }
 
 // decideStartup picks the startup file for a project, using the fixed order
-// Python, JavaScript, Go. It returns an empty string when no runnable language
-// is present.
+// Python, JavaScript, TypeScript, Ruby, Perl, PHP, Java, Kotlin, C#, Swift,
+// Dart, Go, C, C++, Rust, Lua, R, Elixir, Shell. It returns an empty string
+// when no runnable language is present.
 func decideStartup(root string, sources []Source) (string, error) {
 	for _, language := range []string{"python", "javascript", "typescript", "ruby", "perl", "php", "java", "kotlin", "csharp", "swift", "dart", "go", "c", "cpp", "rust", "lua", "r", "elixir", "shell"} {
 		var candidates []Source
@@ -562,6 +563,11 @@ func Scan(root string) ([]Source, error) {
 			if !entry.Type().IsRegular() {
 				continue
 			}
+			// A Swift package manifest is not a script: `swift Package.swift`
+			// does nothing useful, so the manifest is never a source.
+			if name == "Package.swift" {
+				continue
+			}
 			extension := strings.ToLower(filepath.Ext(name))
 			if !supportedExtensions[extension] {
 				continue
@@ -647,7 +653,9 @@ func sanitizeComment(value string) string {
 func quote(value string) string {
 	var quoted strings.Builder
 	quoted.WriteByte('"')
-	for _, character := range value {
+	runes := []rune(value)
+	for index := 0; index < len(runes); index++ {
+		character := runes[index]
 		switch character {
 		case '"':
 			quoted.WriteString("\\\"")
@@ -659,6 +667,15 @@ func quote(value string) string {
 			quoted.WriteString("\\r")
 		case '\t':
 			quoted.WriteString("\\t")
+		case '$':
+			// `${` starts string interpolation in .ow. A file or project name
+			// can contain it, so write the literal text `$` `{` instead.
+			if index+1 < len(runes) && runes[index+1] == '{' {
+				quoted.WriteString("\\${")
+				index++
+			} else {
+				quoted.WriteByte('$')
+			}
 		default:
 			quoted.WriteRune(character)
 		}

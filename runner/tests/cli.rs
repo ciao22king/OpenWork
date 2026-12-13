@@ -26,6 +26,168 @@ fn temporary(name: &str) -> std::path::PathBuf {
     directory
 }
 
+fn tool_available(tool: &str, argument: &str) -> bool {
+    Command::new(tool)
+        .arg(argument)
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .map(|status| status.success())
+        .unwrap_or(false)
+}
+
+#[test]
+fn compiles_and_runs_a_project_with_unicode_and_dollar_braces() {
+    if !tool_available("python3", "--version") {
+        eprintln!("skip: python3 missing");
+        return;
+    }
+    let directory = temporary("openwork-cli-odd-path");
+    // `${` starts string interpolation in .ow, and `é` is not ASCII.
+    let project = directory.join("café ${x}");
+    std::fs::create_dir_all(&project).unwrap();
+    std::fs::write(project.join("a${x}.py"), "print('odd path ok')\n").unwrap();
+    let app = directory.join("app.ow");
+
+    let compiled = ow(&[
+        "compile",
+        &project.to_string_lossy(),
+        "-o",
+        &app.to_string_lossy(),
+    ]);
+    assert!(compiled.status.success(), "{}", stderr(&compiled));
+
+    let run = ow(&["run", &app.to_string_lossy()]);
+    assert!(run.status.success(), "{}", stderr(&run));
+    assert_eq!(stdout(&run), "odd path ok\n");
+    let _ = std::fs::remove_dir_all(&directory);
+}
+
+#[test]
+fn a_failed_compile_does_not_hold_the_build_lock() {
+    if !tool_available("cc", "--version") {
+        eprintln!("skip: cc missing");
+        return;
+    }
+    let directory = temporary("openwork-cli-stale-lock");
+    let project = directory.join("broken");
+    std::fs::create_dir_all(&project).unwrap();
+    std::fs::write(project.join("main.c"), "int main(void) { this is not C }\n").unwrap();
+    let app = directory.join("broken.ow");
+    let compiled = ow(&[
+        "compile",
+        &project.to_string_lossy(),
+        "-o",
+        &app.to_string_lossy(),
+    ]);
+    assert!(compiled.status.success(), "{}", stderr(&compiled));
+
+    let first = ow(&["run", &app.to_string_lossy()]);
+    assert_eq!(first.status.code(), Some(1), "a broken C project must fail");
+
+    let start = std::time::Instant::now();
+    let second = ow(&["run", &app.to_string_lossy()]);
+    assert_eq!(second.status.code(), Some(1));
+    assert!(
+        start.elapsed().as_secs() < 20,
+        "the second run waited {} s for a lock left by the failed compile",
+        start.elapsed().as_secs()
+    );
+    let _ = std::fs::remove_dir_all(&directory);
+}
+
+#[test]
+fn reports_a_build_cache_that_cannot_be_created() {
+    if !tool_available("cc", "--version") {
+        eprintln!("skip: cc missing");
+        return;
+    }
+    let directory = temporary("openwork-cli-bad-cache");
+    let project = directory.join("proj");
+    std::fs::create_dir_all(&project).unwrap();
+    std::fs::write(
+        project.join("main.c"),
+        "#include <stdio.h>\nint main(void) { printf(\"hi\\n\"); return 0; }\n",
+    )
+    .unwrap();
+    let app = directory.join("proj.ow");
+    let compiled = ow(&[
+        "compile",
+        &project.to_string_lossy(),
+        "-o",
+        &app.to_string_lossy(),
+    ]);
+    assert!(compiled.status.success(), "{}", stderr(&compiled));
+
+    // A file where the temporary folder should be makes the build cache
+    // impossible. `ow` must say so at once instead of waiting for a lock.
+    let not_a_folder = directory.join("not-a-folder");
+    std::fs::write(&not_a_folder, b"x").unwrap();
+    let start = std::time::Instant::now();
+    let run = Command::new(env!("CARGO_BIN_EXE_ow"))
+        .args(["run", &app.to_string_lossy()])
+        .env("TMPDIR", &not_a_folder)
+        .env("TMP", &not_a_folder)
+        .env("TEMP", &not_a_folder)
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
+    assert!(!run.status.success());
+    assert!(
+        stderr(&run).contains("build cache") || stderr(&run).contains("build lock"),
+        "{}",
+        stderr(&run)
+    );
+    assert!(
+        start.elapsed().as_secs() < 20,
+        "ow waited {} s for an impossible build cache",
+        start.elapsed().as_secs()
+    );
+    let _ = std::fs::remove_dir_all(&directory);
+}
+
+#[test]
+fn compiles_one_rust_file_for_two_runs_at_the_same_time() {
+    if !tool_available("rustc", "--version") {
+        eprintln!("skip: rustc missing");
+        return;
+    }
+    let directory = temporary("openwork-cli-rust-concurrent");
+    let project = directory.join("proj");
+    std::fs::create_dir_all(&project).unwrap();
+    std::fs::write(
+        project.join("main.rs"),
+        "fn main() { println!(\"both ok\"); }\n",
+    )
+    .unwrap();
+    let app = directory.join("proj.ow");
+    let compiled = ow(&[
+        "compile",
+        &project.to_string_lossy(),
+        "-o",
+        &app.to_string_lossy(),
+    ]);
+    assert!(compiled.status.success(), "{}", stderr(&compiled));
+
+    let spawn = || {
+        Command::new(env!("CARGO_BIN_EXE_ow"))
+            .args(["run", &app.to_string_lossy()])
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap()
+    };
+    let first = spawn();
+    let second = spawn();
+    for child in [first, second] {
+        let output = child.wait_with_output().unwrap();
+        assert!(output.status.success(), "{}", stderr(&output));
+        assert_eq!(stdout(&output), "both ok\n");
+    }
+    let _ = std::fs::remove_dir_all(&directory);
+}
+
 #[test]
 fn no_arguments_shows_the_help_and_succeeds() {
     let output = ow(&[]);

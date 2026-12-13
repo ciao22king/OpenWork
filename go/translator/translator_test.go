@@ -189,3 +189,59 @@ func TestQuoteEscapesWhitespace(t *testing.T) {
 		t.Fatalf("got %s", got)
 	}
 }
+
+func TestQuoteEscapesStringInterpolation(t *testing.T) {
+	if got := quote("a${x}b"); got != `"a\${x}b"` {
+		t.Fatalf("got %s", got)
+	}
+	// A `$` alone is plain text, not an escape.
+	if got := quote("cost $5"); got != `"cost $5"` {
+		t.Fatalf("got %s", got)
+	}
+}
+
+func TestWrapperKeepsAFileNameWithInterpolation(t *testing.T) {
+	root := t.TempDir()
+	writeFile(t, root, "a${x}.py", "print('hi')\n")
+
+	wrapper, err := Generate(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if !strings.Contains(wrapper, `print "  a\${x}.py"`) {
+		t.Fatalf("wrapper does not escape ${ in a file name:\n%s", wrapper)
+	}
+	if strings.Contains(wrapper, `"  a${x}.py"`) {
+		t.Fatalf("wrapper leaves an interpolation in a file name:\n%s", wrapper)
+	}
+}
+
+func TestSwiftPackageManifestIsNotASource(t *testing.T) {
+	root := t.TempDir()
+	writeFile(t, root, "Package.swift", "// swift-tools-version:5.9\n")
+	writeFile(t, root, "Sources/App/main.swift", "print(\"hi\")\n")
+
+	wrapper, err := Generate(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if !strings.Contains(wrapper, "Entry: Sources/App/main.swift") {
+		t.Fatalf("wrapper does not choose the only source file:\n%s", wrapper)
+	}
+	if strings.Contains(wrapper, "Package.swift") {
+		t.Fatalf("wrapper lists the Swift package manifest as a source:\n%s", wrapper)
+	}
+}
+
+func TestAProjectWithOnlyASwiftPackageFailsClearly(t *testing.T) {
+	root := t.TempDir()
+	writeFile(t, root, "Package.swift", "// swift-tools-version:5.9\n")
+
+	_, err := Generate(root)
+
+	if err == nil || !strings.Contains(err.Error(), "no supported source files") {
+		t.Fatalf("got %v", err)
+	}
+}

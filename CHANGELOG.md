@@ -6,7 +6,7 @@
 
 - Nuovo `ow new <cartella> --lang <linguaggio>` crea un progetto minimo funzionante per uno dei diciannove linguaggi supportati (python, javascript, typescript, ruby, perl, php, java, kotlin, csharp, swift, dart, go, c, cpp, rust, lua, r, elixir, shell): stampa un saluto, legge un argomento e il file `data.txt` del progetto. Per C# genera anche `app.csproj`; per Rust genera `Cargo.toml`; per Java genera `Main.java` senza package. Linguaggio sconosciuto: elenco dei valori validi ed exit 1. Cartella esistente e non vuota: errore chiaro, nessuna scrittura. Aggiunto `docs/esempi.md` con esempi copiabili.
 
-- Nuovo comando `ow languages` (con `--json`, `--wide`) che elenca i sedici linguaggi supportati, le estensioni, il file di avvio, lo strumento necessario, se è presente e come installarlo; output a colonne larghe, a blocchi o TAB secondo il terminale.
+- Nuovo comando `ow languages` (con `--json`, `--wide`) che elenca i diciannove linguaggi supportati, le estensioni, il file di avvio, lo strumento necessario, se è presente e come installarlo; output a colonne larghe, a blocchi o TAB secondo il terminale.
 - `ow run --show-command` stampa su stderr la directory di lavoro e il comando esatto.
 - I messaggi di strumento mancante indicano il comando esatto che manca.
 - `ow compile` ora stampa il linguaggio scelto e le alternative ignorate quando il progetto contiene più linguaggi.
@@ -30,6 +30,20 @@
 - `for x in lista { ... }`: il `for` accetta anche una lista; `x` è il valore di ogni elemento, in ordine; su lista vuota il corpo non gira.
 - `split(testo, separatore)`: restituisce una lista di stringhe; senza separatore divide sulle spaziature; separatore vuoto è errore.
 - `join(lista, separatore)`: unisce una lista in una stringa; gli elementi non stringa usano `str()`.
+
+### Correzioni
+
+- Il wrapper non interpreta più `${` nei nomi dei file e delle cartelle come interpolazione di stringa: il traduttore e `ow compile` scrivono `\${`, quindi un progetto in una cartella `café ${x}` funziona.
+- I campi del wrapper con caratteri non ASCII (`let project = "café"`) vengono letti come UTF-8: prima ogni byte diventava un carattere separato e `ow run` non trovava più la cartella del progetto.
+- Un errore di compilazione non lascia più il file `.build.lock` nella cache: prima la `ow run` successiva poteva attendere fino a 60 secondi. Il lock viene rilasciato anche quando `cc`, `c++`, `rustc`, `go`, `tsc`, `javac`, `kotlinc` o `dotnet` falliscono.
+- La cache di compilazione è per utente (`<temp>/openwork/<utente>/...`). Un errore diverso da "lock già esistente", per esempio una cartella senza permesso di scrittura, ora fa fallire subito `ow run` con un messaggio chiaro invece di attendere per sempre.
+- La compilazione di un singolo file Rust prende il lock di build: due `ow run` insieme non scrivono più lo stesso binario.
+- `for i in 0..N` con N più grande del limite di esecuzione dà un errore (`range is too large`) invece di allocare una lista enorme e finire la memoria.
+- Swift: `Package.swift` è ignorato nella scansione, come documentato nel README. Un progetto con solo `Package.swift` dice chiaramente che non ci sono sorgenti supportati.
+- Java: la classe con `public static void main` viene scelta anche quando il file dichiara prima una classe di supporto.
+- Il modello R e il suo test non stampano più una riga vuota in fondo: `cat(..., sep = "\n")` scrive già il ritorno a capo dopo l'ultima riga.
+- Il test Swift del codice di uscita importa `Foundation`, quindi `exit(7)` funziona anche su Linux.
+- Il test `compiles_with_force_flag_alone` non usa più `certificate.json` nella cartella temporanea condivisa: non cancella più file di altri processi e non fallisce quando un altro test lascia un certificato lì.
 
 ### Test e copertura
 

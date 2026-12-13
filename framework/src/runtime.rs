@@ -214,6 +214,16 @@ impl<W: Write> Engine<'_, '_, W> {
                         ForSource::Range(start, end) => {
                             let start = self.evaluate(start)?.as_index(*line)?;
                             let end = self.evaluate(end)?.as_index(*line)?;
+                            // The range becomes a list before the loop starts, so
+                            // a huge range would take all memory before the
+                            // execution limit can stop the loop. A range longer
+                            // than the limit could never finish anyway.
+                            if end.saturating_sub(start) > self.execution_limit {
+                                return Err(Error::new(
+                                    *line,
+                                    "range is too large: it has more values than the execution limit allows",
+                                ));
+                            }
                             (start..end).map(|v| Value::Number(v as f64)).collect()
                         }
                         ForSource::Iterable(expr) => match self.evaluate(expr)? {
