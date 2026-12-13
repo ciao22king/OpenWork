@@ -62,6 +62,7 @@ folder, and `OW_REF` to pick a branch when the script downloads the source.
 
 ```sh
 ow new hello.ow
+ow new my-project --lang python
 ow check hello.ow
 ow check hello.ow arguments.ow
 cat app.ow | ow run - -- first-argument
@@ -79,6 +80,8 @@ ow info my-app.ow
 ow languages
 ow languages --json
 ```
+
+`ow new --lang <language>` creates a small runnable project for one of the twelve supported languages: python, javascript, ruby, php, java, csharp, go, c, cpp, rust, lua, shell. See [docs/esempi.md](docs/esempi.md) for copy-paste examples.
 
 `ow new` refuses to overwrite an existing file. Application arguments are
 available to the program by zero-based index: `arg(0)` returns the first value.

@@ -4,6 +4,8 @@
 
 ### Aggiunte
 
+- Nuovo `ow new <cartella> --lang <linguaggio>` crea un progetto minimo funzionante per uno dei dodici linguaggi supportati (python, javascript, ruby, php, java, csharp, go, c, cpp, rust, lua, shell): stampa un saluto, legge un argomento e il file `data.txt` del progetto. Per C# genera anche `app.csproj`; per Rust genera `Cargo.toml`; per Java genera `Main.java` senza package. Linguaggio sconosciuto: elenco dei valori validi ed exit 1. Cartella esistente e non vuota: errore chiaro, nessuna scrittura. Aggiunto `docs/esempi.md` con esempi copiabili.
+
 - Nuovo comando `ow languages` (con `--json`, `--wide`) che elenca i dodici linguaggi supportati, le estensioni, il file di avvio, lo strumento necessario, se è presente e come installarlo; output a colonne larghe, a blocchi o TAB secondo il terminale.
 - `ow run --show-command` stampa su stderr la directory di lavoro e il comando esatto.
 - I messaggi di strumento mancante indicano il comando esatto che manca.

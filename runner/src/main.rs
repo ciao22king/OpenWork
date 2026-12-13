@@ -174,6 +174,12 @@ fn execute(args: &[String]) -> Result<i32, String> {
         }
         [command, files @ ..] if command == "check" && !files.is_empty() => check_files(files),
         [command, path] if command == "new" => create_file(path, "hello"),
+        [command, path, flag, name] if command == "new" && (flag == "--lang" || flag == "-l") => {
+            create_project(path, name)
+        }
+        [command, flag, name, path] if command == "new" && (flag == "--lang" || flag == "-l") => {
+            create_project(path, name)
+        }
         [command, path, flag, name]
             if command == "new" && (flag == "--template" || flag == "-t") =>
         {
@@ -1701,6 +1707,244 @@ fn create_file(path: &str, template: &str) -> Result<i32, String> {
     Ok(0)
 }
 
+fn create_project(directory: &str, language: &str) -> Result<i32, String> {
+    let language = language.trim().to_lowercase();
+    let canonical = match language.as_str() {
+        "python" | "py" => "python",
+        "javascript" | "js" => "javascript",
+        "ruby" | "rb" => "ruby",
+        "php" => "php",
+        "java" => "java",
+        "csharp" | "cs" | "c#" => "csharp",
+        "go" => "go",
+        "c" => "c",
+        "cpp" | "c++" | "cxx" => "cpp",
+        "rust" | "rs" => "rust",
+        "lua" => "lua",
+        "shell" | "sh" | "bash" => "shell",
+        other => {
+            return Err(format!(
+                "unknown language `{other}` (use python, javascript, ruby, php, java, csharp, go, c, cpp, rust, lua, or shell)"
+            ));
+        }
+    };
+    let dir = Path::new(directory);
+    if dir.exists() {
+        let mut entries = fs::read_dir(dir)
+            .map_err(|error| format!("could not read {}: {error}", dir.display()))?;
+        if entries.next().is_some() {
+            return Err(format!(
+                "{} already exists and is not empty: choose another folder or remove it",
+                dir.display()
+            ));
+        }
+    } else {
+        fs::create_dir_all(dir)
+            .map_err(|error| format!("could not create {}: {error}", dir.display()))?;
+    }
+    let files = project_files(canonical)?;
+    for (relative, content) in &files {
+        let target = dir.join(relative);
+        if let Some(parent) = target.parent() {
+            fs::create_dir_all(parent)
+                .map_err(|error| format!("could not create {}: {error}", parent.display()))?;
+        }
+        fs::write(&target, content)
+            .map_err(|error| format!("could not write {}: {error}", target.display()))?;
+    }
+    out_line(format_args!(
+        "Created project {} ({})",
+        dir.display(),
+        canonical
+    ));
+    Ok(0)
+}
+
+fn project_files(language: &str) -> Result<Vec<(String, String)>, String> {
+    let data = "hello from data.txt\n".to_owned();
+    let mut files = Vec::new();
+    files.push(("data.txt".to_owned(), data));
+    match language {
+        "python" => files.push((
+            "main.py".to_owned(),
+            r#"import sys
+
+def main():
+    name = sys.argv[1] if len(sys.argv) > 1 else "world"
+    print(f"Hello, {name}!")
+    with open("data.txt", encoding="utf-8") as f:
+        print(f.read(), end="")
+
+if __name__ == "__main__":
+    main()
+"#
+            .to_owned(),
+        )),
+        "javascript" => files.push((
+            "main.js".to_owned(),
+            r#"const fs = require("fs");
+const name = process.argv[2] || "world";
+console.log(`Hello, ${name}!`);
+process.stdout.write(fs.readFileSync("data.txt", "utf8"));
+"#
+            .to_owned(),
+        )),
+        "ruby" => files.push((
+            "main.rb".to_owned(),
+            r#"name = ARGV[0] || "world"
+puts "Hello, #{name}!"
+print File.read("data.txt")
+"#
+            .to_owned(),
+        )),
+        "php" => files.push((
+            "main.php".to_owned(),
+            r#"<?php
+$name = $argv[1] ?? "world";
+echo "Hello, $name!\n";
+echo file_get_contents("data.txt");
+"#
+            .to_owned(),
+        )),
+        "java" => files.push((
+            "Main.java".to_owned(),
+            r#"import java.nio.file.*;
+
+public class Main {
+    public static void main(String[] args) throws Exception {
+        String name = args.length > 0 ? args[0] : "world";
+        System.out.println("Hello, " + name + "!");
+        System.out.print(Files.readString(Path.of("data.txt")));
+    }
+}
+"#
+            .to_owned(),
+        )),
+        "csharp" => {
+            files.push((
+                "Program.cs".to_owned(),
+                r#"using System;
+using System.IO;
+class Program {
+    static void Main(string[] args) {
+        string name = args.Length > 0 ? args[0] : "world";
+        Console.WriteLine($"Hello, {name}!");
+        Console.Write(File.ReadAllText("data.txt"));
+    }
+}
+"#
+                .to_owned(),
+            ));
+            files.push((
+                "app.csproj".to_owned(),
+                r#"<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0</TargetFramework>
+  </PropertyGroup>
+</Project>
+"#
+                .to_owned(),
+            ));
+        }
+        "go" => files.push((
+            "main.go".to_owned(),
+            r#"package main
+
+import (
+    "fmt"
+    "os"
+)
+
+func main() {
+    name := "world"
+    if len(os.Args) > 1 {
+        name = os.Args[1]
+    }
+    fmt.Printf("Hello, %s!\n", name)
+    data, _ := os.ReadFile("data.txt")
+    fmt.Print(string(data))
+}
+"#
+            .to_owned(),
+        )),
+        "c" => files.push((
+            "main.c".to_owned(),
+            r#"#include <stdio.h>
+int main(int argc, char** argv) {
+    const char* name = argc > 1 ? argv[1] : "world";
+    printf("Hello, %s!\n", name);
+    FILE* f = fopen("data.txt", "r");
+    if (f) { int c; while ((c = fgetc(f)) != EOF) putchar(c); fclose(f); }
+    return 0;
+}
+"#
+            .to_owned(),
+        )),
+        "cpp" => files.push((
+            "main.cpp".to_owned(),
+            r#"#include <fstream>
+#include <iostream>
+#include <string>
+int main(int argc, char** argv) {
+    std::string name = argc > 1 ? argv[1] : "world";
+    std::cout << "Hello, " << name << "!" << std::endl;
+    std::ifstream f("data.txt");
+    std::cout << f.rdbuf();
+    return 0;
+}
+"#
+            .to_owned(),
+        )),
+        "rust" => {
+            files.push((
+                "main.rs".to_owned(),
+                r#"use std::fs;
+fn main() {
+    let name = std::env::args().nth(1).unwrap_or_else(|| "world".to_owned());
+    println!("Hello, {}!", name);
+    print!("{}", fs::read_to_string("data.txt").unwrap_or_default());
+}
+"#
+                .to_owned(),
+            ));
+            files.push((
+                "Cargo.toml".to_owned(),
+                r#"[package]
+name = "app"
+version = "0.1.0"
+edition = "2021"
+
+[[bin]]
+name = "app"
+path = "main.rs"
+"#
+                .to_owned(),
+            ));
+        }
+        "lua" => files.push((
+            "main.lua".to_owned(),
+            r#"local name = arg[1] or "world"
+print("Hello, " .. name .. "!")
+local f = io.open("data.txt", "r")
+if f then io.write(f:read("*a")) f:close() end
+"#
+            .to_owned(),
+        )),
+        "shell" => files.push((
+            "main.sh".to_owned(),
+            r#"#!/usr/bin/env bash
+name="${1:-world}"
+echo "Hello, $name!"
+cat data.txt
+"#
+            .to_owned(),
+        )),
+        _ => return Err(format!("unknown language `{language}`")),
+    }
+    Ok(files)
+}
+
 fn starter_for(template: &str) -> Result<&'static str, String> {
     match template {
         "hello" => Ok(STARTER),
@@ -2266,6 +2510,7 @@ USAGE:\n\
   ow info <file.ow>...                   Show the certificate of one or more apps\n\
   ow languages [--json]                  List supported languages and tool availability\n\
   ow new <file.ow> [--template <name>]   Create a starter app (hello, loop, function, input)\n\
+  ow new <directory> --lang <language>   Create a minimal project for one language\n\
   ow compile <directory> [-o <file.ow>] [--force] Create the .ow wrapper and its certificate\n\
   ow fmt <file.ow> [-w]                      Format an app (write in place with -w)\n\
   ow --version                          Show version\n\
