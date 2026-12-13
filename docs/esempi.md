@@ -122,6 +122,21 @@ Hello, ciao!
 hello from data.txt
 ```
 
+## Dart
+
+```sh
+ow new esempio --lang dart
+ow compile esempio
+ow run esempio.ow -- ciao
+```
+
+Output atteso:
+
+```text
+Hello, ciao!
+hello from data.txt
+```
+
 ## Go
 
 ```sh

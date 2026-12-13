@@ -310,6 +310,7 @@ fn run_file(path: &str, args: &[String], timed: bool, list: bool) -> Result<i32,
             "perl" => run_perl_project(path, project, entry, args),
             "java" => run_java_project(path, project, entry, args),
             "csharp" => run_csharp_project(path, project, entry, args),
+            "dart" => run_dart_project(path, project, entry, args),
             "lua" => run_lua_project(path, project, entry, args),
             "shell" => run_shell_project(path, project, entry, args),
             "go" => run_go_project(path, project, entry, args),
@@ -879,6 +880,70 @@ fn find_lua_interpreter() -> Result<String, String> {
 
 fn missing_lua_message() -> String {
     "the `lua` command is missing. Install it with: brew install lua (macOS), apt-get install lua5.4 (Debian/Ubuntu), or download Lua from https://www.lua.org/ (Windows).".to_owned()
+}
+
+/// Run a Dart project: locate its directory, find Dart, and execute the startup
+/// file with the given arguments.
+fn run_dart_project(
+    ow_path: &Path,
+    project: &str,
+    entry: &str,
+    args: &[String],
+) -> Result<i32, String> {
+    let project_dir = find_project_dir(ow_path, project, entry);
+    if !project_dir.is_dir() {
+        return Err(format!(
+            "project directory not found: {}",
+            project_dir.display()
+        ));
+    }
+    if entry.is_empty() {
+        return Err(format!("no startup file for project `{}`", project));
+    }
+    let entry_path = project_dir.join(entry);
+    if !entry_path.is_file() {
+        return Err(format!("startup file not found: {}", entry_path.display()));
+    }
+    match std::process::Command::new("dart").arg("--version").output() {
+        Ok(output) if output.status.success() => {}
+        Ok(_) => return Err(missing_dart_message()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            return Err(missing_dart_message());
+        }
+        Err(error) => return Err(format!("could not check for Dart: {error}")),
+    }
+    let supports_run = std::process::Command::new("dart")
+        .arg("run")
+        .arg("--help")
+        .output()
+        .map(|output| output.status.success())
+        .unwrap_or(false);
+    let mut command = std::process::Command::new("dart");
+    if supports_run {
+        command.arg("run");
+    }
+    command.arg(&entry_path);
+    command.args(args);
+    command.current_dir(&project_dir);
+    command.stdin(std::process::Stdio::inherit());
+    command.stdout(std::process::Stdio::inherit());
+    command.stderr(std::process::Stdio::inherit());
+    if SHOW_COMMAND.load(Ordering::Relaxed) {
+        eprintln!("working directory: {}", project_dir.display());
+        eprintln!("command: {:?}", command);
+    }
+    let status = command.status().map_err(|error| {
+        if error.kind() == std::io::ErrorKind::NotFound {
+            missing_dart_message()
+        } else {
+            format!("could not run {}: {error}", entry_path.display())
+        }
+    })?;
+    Ok(status.code().unwrap_or(1))
+}
+
+fn missing_dart_message() -> String {
+    "the `dart` command is missing. Install it from https://dart.dev/get-dart (apt-get install dart is not enough).".to_owned()
 }
 
 /// Run a Ruby project: locate its directory, find Ruby, and execute the startup
@@ -1961,6 +2026,7 @@ fn create_project(directory: &str, language: &str) -> Result<i32, String> {
         "php" => "php",
         "java" => "java",
         "csharp" | "cs" | "c#" => "csharp",
+        "dart" => "dart",
         "go" => "go",
         "c" => "c",
         "cpp" | "c++" | "cxx" => "cpp",
@@ -2113,6 +2179,18 @@ class Program {
                 .to_owned(),
             ));
         }
+        "dart" => files.push((
+            "main.dart".to_owned(),
+            r#"import 'dart:io';
+
+void main(List<String> args) {
+  final name = args.isNotEmpty ? args[0] : 'world';
+  print('Hello, $name!');
+  stdout.write(File('data.txt').readAsStringSync());
+}
+"#
+            .to_owned(),
+        )),
         "go" => files.push((
             "main.go".to_owned(),
             r#"package main
@@ -2571,6 +2649,7 @@ fn language_row(language: &str) -> Option<&'static LanguageRow> {
         "php" => row.name == "PHP",
         "java" => row.name == "Java",
         "csharp" => row.name == "C#",
+        "dart" => row.name == "Dart",
         "go" => row.name == "Go",
         "c" => row.name == "C",
         "cpp" => row.name == "C++",
@@ -2662,6 +2741,15 @@ const LANGUAGES: &[LanguageRow] = &[
         tool: "dotnet",
         install: "brew install dotnet | apt-get install dotnet-sdk-8.0 | https://dotnet.microsoft.com/download",
         probes: &[&["dotnet", "--version"]],
+        all_probes: false,
+    },
+    LanguageRow {
+        name: "Dart",
+        extensions: ".dart",
+        startup: "main.dart, bin/main.dart, or the only .dart",
+        tool: "dart",
+        install: "https://dart.dev/get-dart (apt-get install dart is not enough)",
+        probes: &[&["dart", "--version"]],
         all_probes: false,
     },
     LanguageRow {

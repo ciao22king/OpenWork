@@ -27,6 +27,7 @@ var supportedExtensions = map[string]bool{
 	".php":  true,
 	".java": true,
 	".cs":   true,
+	".dart": true,
 	".lua":  true,
 	".sh":   true,
 	".rs":   true,
@@ -72,6 +73,8 @@ func languageForExtension(extension string) string {
 		return "shell"
 	case ".cs":
 		return "csharp"
+	case ".dart":
+		return "dart"
 	case ".lua":
 		return "lua"
 	case ".go":
@@ -109,7 +112,7 @@ func Generate(root string) (string, error) {
 	language := projectLanguage(sources, startup)
 	lastSelectedLanguage = language
 	present := []string{}
-	for _, candidate := range []string{"python", "javascript", "typescript", "ruby", "perl", "php", "java", "csharp", "go", "c", "cpp", "rust", "lua", "shell"} {
+	for _, candidate := range []string{"python", "javascript", "typescript", "ruby", "perl", "php", "java", "csharp", "dart", "go", "c", "cpp", "rust", "lua", "shell"} {
 		for _, source := range sources {
 			if source.Language == candidate {
 				present = append(present, candidate)
@@ -134,7 +137,7 @@ func LastIgnoredLanguages() string { return lastIgnoredLanguages }
 // Python, JavaScript, Go. It returns an empty string when no runnable language
 // is present.
 func decideStartup(root string, sources []Source) (string, error) {
-	for _, language := range []string{"python", "javascript", "typescript", "ruby", "perl", "php", "java", "csharp", "go", "c", "cpp", "rust", "lua", "shell"} {
+	for _, language := range []string{"python", "javascript", "typescript", "ruby", "perl", "php", "java", "csharp", "dart", "go", "c", "cpp", "rust", "lua", "shell"} {
 		var candidates []Source
 		for _, source := range sources {
 			if source.Language == language {
@@ -287,6 +290,23 @@ func decideForLanguage(root, language string, candidates []Source) (string, erro
 			)
 		}
 		return csprojFiles[0], nil
+	case "dart":
+		for _, source := range candidates {
+			if source.Relative == "main.dart" {
+				return source.Relative, nil
+			}
+		}
+		for _, source := range candidates {
+			if source.Relative == "bin/main.dart" {
+				return source.Relative, nil
+			}
+		}
+		if len(candidates) == 1 {
+			return candidates[0].Relative, nil
+		}
+		return "", fmt.Errorf(
+			"cannot determine the startup file: several .dart files and no main.dart or bin/main.dart",
+		)
 	case "go":
 		if len(candidates) == 1 {
 			return candidates[0].Relative, nil
