@@ -104,7 +104,7 @@ printf 'notes\n' >project/notes.txt
 "$OW" verify out/app.ow >/dev/null || fail "verify rejects a fresh app"
 "$OW" info out/app.ow | grep -q 'status:    OK,' || fail "info does not report OK"
 "$OW" run out/app.ow >wrapper.txt
-[ "$(cat wrapper.txt)" = "from python" ] ||
+[ "$(tr -d '\r' < wrapper.txt)" = "from python" ] ||
   fail "the compiled app does not run its Python entry"
 "$OW" run --list out/app.ow >list.txt
 [ "$(head -n 1 list.txt)" = "Project: project" ] ||
