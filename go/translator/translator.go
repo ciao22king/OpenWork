@@ -20,6 +20,7 @@ const Workers = 8
 
 var supportedExtensions = map[string]bool{
 	".py":  true,
+	".js":  true,
 	".rs":  true,
 	".go":  true,
 	".c":   true,
@@ -47,6 +48,8 @@ func languageForExtension(extension string) string {
 	switch strings.ToLower(extension) {
 	case ".py":
 		return "python"
+	case ".js":
+		return "javascript"
 	case ".rs":
 		return "rust"
 	case ".go":
@@ -68,11 +71,11 @@ func Generate(root string) (string, error) {
 	}
 	if len(sources) == 0 {
 		return "", fmt.Errorf(
-			"no supported source files found in %s (supported: .py, .rs, .go, .c, .cc, .cpp, .cxx)",
+			"no supported source files found in %s (supported: .py, .js, .rs, .go, .c, .cc, .cpp, .cxx)",
 			root,
 		)
 	}
-	startup, err := decideStartup(sources)
+	startup, err := decideStartup(root, sources)
 	if err != nil {
 		return "", err
 	}
@@ -80,40 +83,95 @@ func Generate(root string) (string, error) {
 	return Wrapper(root, sources, language, startup), nil
 }
 
-// decideStartup picks the Python entry file for a project, if any. It returns
-// an empty string when the project has no Python files.
-func decideStartup(sources []Source) (string, error) {
-	var pythonSources []Source
-	for _, source := range sources {
-		if source.Language == "python" {
-			pythonSources = append(pythonSources, source)
+// decideStartup picks the startup file for a project, using the fixed order
+// Python, JavaScript, Go. It returns an empty string when no runnable language
+// is present.
+func decideStartup(root string, sources []Source) (string, error) {
+	for _, language := range []string{"python", "javascript", "go"} {
+		var candidates []Source
+		for _, source := range sources {
+			if source.Language == language {
+				candidates = append(candidates, source)
+			}
+		}
+		if len(candidates) == 0 {
+			continue
+		}
+		startup, err := decideForLanguage(root, language, candidates)
+		if err != nil {
+			return "", err
+		}
+		if startup != "" {
+			return startup, nil
 		}
 	}
-	if len(pythonSources) == 0 {
-		return "", nil
-	}
-	for _, source := range sources {
-		if path.Base(source.Relative) == "main.py" {
-			return source.Relative, nil
+	return "", nil
+}
+
+func decideForLanguage(root, language string, candidates []Source) (string, error) {
+	switch language {
+	case "python":
+		for _, source := range candidates {
+			if path.Base(source.Relative) == "main.py" {
+				return source.Relative, nil
+			}
 		}
-	}
-	for _, source := range sources {
-		if path.Base(source.Relative) == "__main__.py" {
-			return source.Relative, nil
+		for _, source := range candidates {
+			if path.Base(source.Relative) == "__main__.py" {
+				return source.Relative, nil
+			}
 		}
+		if len(candidates) == 1 {
+			return candidates[0].Relative, nil
+		}
+		return "", fmt.Errorf(
+			"cannot determine the startup file: several .py files and no main.py or __main__.py",
+		)
+	case "javascript":
+		for _, name := range []string{"main.js", "index.js", "app.js"} {
+			for _, source := range candidates {
+				if path.Base(source.Relative) == name {
+					return source.Relative, nil
+				}
+			}
+		}
+		if len(candidates) == 1 {
+			return candidates[0].Relative, nil
+		}
+		return "", fmt.Errorf(
+			"cannot determine the startup file: several .js files and no main.js, index.js or app.js",
+		)
+	case "go":
+		if len(candidates) == 1 {
+			return candidates[0].Relative, nil
+		}
+		for _, source := range candidates {
+			if path.Base(source.Relative) == "main.go" {
+				content, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(source.Relative)))
+				if err != nil {
+					return "", err
+				}
+				if strings.HasPrefix(strings.TrimSpace(string(content)), "package main") {
+					if _, err := os.Stat(filepath.Join(root, "go.mod")); err != nil {
+						return "", fmt.Errorf(
+							"cannot determine the startup file: several .go files require a go.mod module",
+						)
+					}
+					return source.Relative, nil
+				}
+			}
+		}
+		return "", fmt.Errorf(
+			"cannot determine the startup file: several .go files without a main.go with `package main`",
+		)
 	}
-	if len(pythonSources) == 1 {
-		return pythonSources[0].Relative, nil
-	}
-	return "", fmt.Errorf(
-		"cannot determine the startup file: several .py files and no main.py or __main__.py",
-	)
+	return "", nil
 }
 
 // projectLanguage returns the language recorded for the whole project.
 func projectLanguage(sources []Source, startup string) string {
 	if startup != "" {
-		return "python"
+		return languageForExtension(path.Ext(startup))
 	}
 	languages := map[string]bool{}
 	for _, source := range sources {

@@ -4,8 +4,8 @@
 
 ### Aggiunte
 
-- `ow compile` registra linguaggio e file di avvio del progetto; il wrapper passa al formato 3, che aggiunge al formato 2 il blocco con linguaggio e file di avvio. Per i progetti Python sceglie `main.py`, poi `__main__.py`, poi l'unico `.py`; se non può decidere lo dice e non compila.
-- `ow run progetto.ow` esegue il progetto Python con il suo interprete, nella cartella del progetto, passando gli argomenti dopo `--`, collegando stdin/stdout/stderr e restituendo il codice di uscita del progetto. `ow run --list progetto.ow` mantiene il vecchio elenco. Gli altri linguaggi restano elencati e non eseguiti: `ow run` dice che non sono ancora eseguibili. Se l'interprete manca, messaggio chiaro con comando di installazione.
+- `ow compile` registra linguaggio e file di avvio del progetto; il wrapper passa al formato 3, che aggiunge al formato 2 il blocco con linguaggio e file di avvio. Per i progetti Python sceglie `main.py`, poi `__main__.py`, poi l'unico `.py`; per JavaScript sceglie `main.js`, poi `index.js`, poi `app.js`, poi l'unico `.js`; per Go usa `main.go` con `package main` (`go run .`) oppure l'unico `.go` (`go run <file>`). Se non può decidere lo dice e non compila. In un progetto con più linguaggi eseguibili vince, in ordine fisso, Python, JavaScript, Go, e il wrapper registra la scelta.
+- `ow run progetto.ow` esegue il progetto Python, JavaScript o Go con il suo interprete/toolchain, nella cartella del progetto, passando gli argomenti dopo `--`, collegando stdin/stdout/stderr e restituendo il codice di uscita del progetto. `ow run --list progetto.ow` mantiene il vecchio elenco. Gli altri linguaggi restano elencati e non eseguiti: `ow run` dice che non sono ancora eseguibili. Se l'interprete manca, messaggio chiaro con comando di installazione.
 
 - Interpolazione di stringhe: dentro una stringa, `${...}` vale il valore dell'espressione convertito in testo come `str()`. `$` non seguito da `{` resta `$`; `\${` scrive `${` letterale.
 

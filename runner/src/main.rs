@@ -251,19 +251,24 @@ fn run_file(path: &str, args: &[String], timed: bool, list: bool) -> Result<i32,
     let project_mode = meta.is_some() && !list;
     if project_mode {
         let (project, language, entry) = meta.unwrap();
-        if language != "python" {
-            return Err(format!(
-                "language `{}` is not runnable yet (only Python projects can be run)",
+        let run = |path: &Path, project: &str, entry: &str, args: &[String]| {
+            match language.as_str() {
+            "python" => run_python_project(path, project, entry, args),
+            "javascript" => run_javascript_project(path, project, entry, args),
+            "go" => run_go_project(path, project, entry, args),
+            _ => Err(format!(
+                "language `{}` is not runnable yet (only Python, JavaScript and Go projects can be run)",
                 language
-            ));
+            )),
         }
+        };
         if timed {
             let start = Instant::now();
-            let result = run_python_project(path, &project, &entry, args);
+            let result = run(path, &project, &entry, args);
             eprintln!("elapsed: {} ms", start.elapsed().as_millis());
             result
         } else {
-            run_python_project(path, &project, &entry, args)
+            run(path, &project, &entry, args)
         }
     } else if timed {
         let start = Instant::now();
@@ -294,6 +299,13 @@ fn run_standard_input(args: &[String], timed: bool) -> Result<i32, String> {
 /// wrapper next to the project by default, but `-o` can place it elsewhere, so
 /// the current directory and the parents of the wrapper are also checked.
 fn find_project_dir(ow_path: &Path, project: &str) -> std::path::PathBuf {
+    let ow_path = if ow_path.is_absolute() {
+        ow_path.to_path_buf()
+    } else {
+        env::current_dir()
+            .map(|current| current.join(ow_path))
+            .unwrap_or_else(|_| ow_path.to_path_buf())
+    };
     let base = ow_path.parent().unwrap_or_else(|| Path::new("."));
     let candidate = base.join(project);
     if candidate.is_dir() {
@@ -376,6 +388,157 @@ fn find_python_interpreter() -> Result<String, String> {
 
 fn missing_interpreter_message() -> String {
     "Python is not installed. Install it with: apt-get install python3 (Debian/Ubuntu), brew install python (macOS), or download Python from https://www.python.org/downloads/ (Windows).".to_owned()
+}
+
+/// Run a JavaScript project: locate its directory, find Node.js, and execute the
+/// startup file with the given arguments.
+fn run_javascript_project(
+    ow_path: &Path,
+    project: &str,
+    entry: &str,
+    args: &[String],
+) -> Result<i32, String> {
+    let project_dir = find_project_dir(ow_path, project);
+    if !project_dir.is_dir() {
+        return Err(format!(
+            "project directory not found: {}",
+            project_dir.display()
+        ));
+    }
+    if entry.is_empty() {
+        return Err(format!("no startup file for project `{}`", project));
+    }
+    let entry_path = project_dir.join(entry);
+    if !entry_path.is_file() {
+        return Err(format!("startup file not found: {}", entry_path.display()));
+    }
+    let interpreter = find_node_interpreter()?;
+    let mut command = std::process::Command::new(&interpreter);
+    command.arg(&entry_path);
+    command.args(args);
+    command.current_dir(&project_dir);
+    command.stdin(std::process::Stdio::inherit());
+    command.stdout(std::process::Stdio::inherit());
+    command.stderr(std::process::Stdio::inherit());
+    let status = command.status().map_err(|error| {
+        if error.kind() == std::io::ErrorKind::NotFound {
+            missing_node_message()
+        } else {
+            format!("could not run {}: {error}", entry_path.display())
+        }
+    })?;
+    Ok(status.code().unwrap_or(1))
+}
+
+/// Find a usable Node.js interpreter on PATH.
+fn find_node_interpreter() -> Result<String, String> {
+    match std::process::Command::new("node").arg("--version").output() {
+        Ok(output) if output.status.success() => Ok("node".to_owned()),
+        Ok(_) => Err(missing_node_message()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Err(missing_node_message()),
+        Err(error) => Err(format!("could not check for Node.js: {error}")),
+    }
+}
+
+fn missing_node_message() -> String {
+    "Node.js is not installed. Install it with: brew install node (macOS), or download Node.js from https://nodejs.org/ (Windows, Linux).".to_owned()
+}
+
+/// Run a Go project: locate its directory and run it with `go run`.
+fn run_go_project(
+    ow_path: &Path,
+    project: &str,
+    entry: &str,
+    args: &[String],
+) -> Result<i32, String> {
+    let project_dir = find_project_dir(ow_path, project);
+    if !project_dir.is_dir() {
+        return Err(format!(
+            "project directory not found: {}",
+            project_dir.display()
+        ));
+    }
+    if entry.is_empty() {
+        return Err(format!("no startup file for project `{}`", project));
+    }
+    let _ = find_go_interpreter()?;
+    let mut command = std::process::Command::new("go");
+    command.arg("run");
+    if entry == "main.go" {
+        let go_files = std::fs::read_dir(&project_dir)
+            .ok()
+            .map(|entries| {
+                entries
+                    .filter_map(|entry| entry.ok())
+                    .filter(|entry| {
+                        entry.path().extension().and_then(|ext| ext.to_str()) == Some("go")
+                    })
+                    .count()
+            })
+            .unwrap_or(0);
+        if go_files > 1 {
+            command.arg(".");
+        } else {
+            command.arg(entry);
+        }
+    } else {
+        let entry_path = project_dir.join(entry);
+        if !entry_path.is_file() {
+            return Err(format!("startup file not found: {}", entry_path.display()));
+        }
+        command.arg(entry);
+    }
+    command.args(args);
+    command.current_dir(&project_dir);
+    command.stdin(std::process::Stdio::inherit());
+    command.stdout(std::process::Stdio::inherit());
+    command.stderr(std::process::Stdio::piped());
+    let mut child = command.spawn().map_err(|error| {
+        if error.kind() == std::io::ErrorKind::NotFound {
+            missing_go_message()
+        } else {
+            format!("could not run Go project: {error}")
+        }
+    })?;
+    let stderr_pipe = child.stderr.take();
+    let stderr_thread = std::thread::spawn(move || {
+        let mut collected = Vec::new();
+        if let Some(mut pipe) = stderr_pipe {
+            let _ = std::io::Read::read_to_end(&mut pipe, &mut collected);
+        }
+        collected
+    });
+    let status = child
+        .wait()
+        .map_err(|error| format!("could not run Go project: {error}"))?;
+    let stderr_bytes = stderr_thread.join().unwrap_or_default();
+    let _ = std::io::Write::write_all(&mut std::io::stderr(), &stderr_bytes);
+    if status.success() {
+        return Ok(0);
+    }
+    let text = String::from_utf8_lossy(&stderr_bytes);
+    for line in text.lines().rev() {
+        if let Some(rest) = line.trim().strip_prefix("exit status ") {
+            if let Ok(code) = rest.trim().parse::<i32>() {
+                return Ok(code);
+            }
+        }
+    }
+    Ok(status.code().unwrap_or(1))
+}
+
+/// Find a usable Go toolchain on PATH.
+fn find_go_interpreter() -> Result<String, String> {
+    match std::process::Command::new("go").arg("version").output() {
+        Ok(output) if output.status.success() => Ok("go".to_owned()),
+        Ok(_) => Err(missing_go_message()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Err(missing_go_message()),
+        Err(error) => Err(format!("could not check for Go: {error}")),
+    }
+}
+
+fn missing_go_message() -> String {
+    "Go is not installed. Install it from https://go.dev/dl/ or with your package manager (brew install go).".to_owned()
 }
 
 /// Read the project name, language and entry file from a generated wrapper.
