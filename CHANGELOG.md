@@ -17,6 +17,13 @@
 - `split(testo, separatore)`: restituisce una lista di stringhe; senza separatore divide sulle spaziature; separatore vuoto è errore.
 - `join(lista, separatore)`: unisce una lista in una stringa; gli elementi non stringa usano `str()`.
 
+### Correzioni
+
+- Go: `ow run` compila con `go build` in una cache e poi esegue il binario; il codice di uscita arriva senza la riga `exit status N` su stderr, e la ricompilazione avviene solo se un sorgente o `go.mod` è più nuovo.
+- Rust/Cargo: `ow run` controlla le date prima di chiamare `cargo build`, quindi non stampa `building Rust project...` quando non ricompila.
+- `ow compile`: quando `-o` punta a una cartella con un `certificate.json` di un'altra app, si ferma con un messaggio che nomina il file in conflitto e suggerisce `--force` o un'altra cartella; con `--force` sovrascrive e lo dice.
+- Documentata in README la directory di lavoro: i progetti eseguibili usano la cartella del progetto, mentre un `.ow` eseguito con `ow run file.ow` usa la cartella corrente.
+
 ### Modifiche di comportamento
 
 - `input(prompt)`: il prompt viene scritto su stderr invece che su stdout.
