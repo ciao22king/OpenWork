@@ -33,9 +33,23 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version: "1.21"
-      - name: Install Ruby and PHP (Ubuntu only)
+      - name: Install Ruby, PHP and JDK (Ubuntu only)
         if: matrix.os == 'ubuntu-latest'
         run: sudo apt-get update && sudo apt-get install -y ruby php-cli default-jdk
+      - name: Print tool versions (Ubuntu only)
+        if: matrix.os == 'ubuntu-latest'
+        run: |
+          python3 --version
+          node --version
+          ruby --version
+          php --version | head -1
+          javac -version
+          go version
+          cc --version | head -1
+          c++ --version | head -1
+          rustc --version
+          cargo --version
+          bash --version | head -1
       - name: Install MinGW (Windows only)
         if: matrix.os == 'windows-latest'
         uses: msys2/setup-msys2@v2
@@ -61,6 +75,46 @@ jobs:
             cargo test --workspace
             cargo build --workspace --release
           fi
+      - name: Smoke test one project per language (Ubuntu only)
+        # Java, Ruby and PHP are not available on every runner, so this smoke
+        # test runs only on Ubuntu, where the tools are installed above.
+        if: matrix.os == 'ubuntu-latest'
+        shell: bash
+        run: |
+          set -e
+          tmp=$(mktemp -d)
+          OW=target/release/ow
+          check() {
+            local lang=$1 expected=$2
+            local dir=$tmp/$lang
+            mkdir -p "$dir"
+            case "$lang" in
+              python) printf 'print("py ok")\n' > "$dir/main.py" ;;
+              javascript) printf 'console.log("js ok");\n' > "$dir/main.js" ;;
+              ruby) printf 'puts "rb ok"\n' > "$dir/main.rb" ;;
+              php) printf '<?php echo "php ok\\n";\n' > "$dir/main.php" ;;
+              java) printf 'public class Main { public static void main(String[] args){ System.out.println("java ok"); } }\n' > "$dir/Main.java" ;;
+              go) printf 'package main\nimport "fmt"\nfunc main(){ fmt.Println("go ok") }\n' > "$dir/main.go" ;;
+              c) printf '#include <stdio.h>\nint main(){ printf("c ok\\n"); return 0; }\n' > "$dir/main.c" ;;
+              cpp) printf '#include <iostream>\nint main(){ std::cout << "cpp ok" << std::endl; }\n' > "$dir/main.cpp" ;;
+              rust) printf 'fn main(){ println!("rs ok"); }\n' > "$dir/main.rs" ;;
+              shell) printf 'echo "sh ok"\n' > "$dir/main.sh" ;;
+            esac
+            "$OW" compile "$dir" -o "$dir/project.ow" >/dev/null
+            out=$("$OW" run "$dir/project.ow")
+            test "$out" = "$expected"
+            echo "smoke OK $lang: $out"
+          }
+          check python "py ok"
+          check javascript "js ok"
+          check ruby "rb ok"
+          check php "php ok"
+          check java "java ok"
+          check go "go ok"
+          check c "c ok"
+          check cpp "cpp ok"
+          check rust "rs ok"
+          check shell "sh ok"
       - name: Test every command (end to end)
         shell: bash
         run: |
@@ -180,9 +234,23 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version: "1.21"
-      - name: Install Ruby and PHP (Ubuntu only)
+      - name: Install Ruby, PHP and JDK (Ubuntu only)
         if: matrix.os == 'ubuntu-latest'
         run: sudo apt-get update && sudo apt-get install -y ruby php-cli default-jdk
+      - name: Print tool versions (Ubuntu only)
+        if: matrix.os == 'ubuntu-latest'
+        run: |
+          python3 --version
+          node --version
+          ruby --version
+          php --version | head -1
+          javac -version
+          go version
+          cc --version | head -1
+          c++ --version | head -1
+          rustc --version
+          cargo --version
+          bash --version | head -1
       - name: Install MinGW (Windows only)
         if: matrix.os == 'windows-latest'
         uses: msys2/setup-msys2@v2
