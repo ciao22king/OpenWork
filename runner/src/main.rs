@@ -258,13 +258,15 @@ fn run_file(path: &str, args: &[String], timed: bool, list: bool) -> Result<i32,
             "ruby" => run_ruby_project(path, project, entry, args),
             "php" => run_php_project(path, project, entry, args),
             "java" => run_java_project(path, project, entry, args),
+            "csharp" => run_csharp_project(path, project, entry, args),
+            "lua" => run_lua_project(path, project, entry, args),
             "shell" => run_shell_project(path, project, entry, args),
             "go" => run_go_project(path, project, entry, args),
             "c" => run_c_project(path, project, entry, args),
             "cpp" => run_cpp_project(path, project, entry, args),
             "rust" => run_rust_project(path, project, entry, args),
             _ => Err(format!(
-                "language `{}` is not runnable yet (only Python, JavaScript, Ruby, PHP, Java, Go, C, C++, Rust and Shell projects can be run)",
+                "language `{}` is not runnable yet (only Python, JavaScript, Ruby, PHP, Java, C#, Go, C, C++, Lua, Rust and Shell projects can be run)",
                 language
             )),
         }
@@ -594,6 +596,162 @@ fn find_bash_interpreter() -> Result<String, String> {
 
 fn missing_bash_message() -> String {
     "Bash is not installed. Install it with your package manager or use a Unix-like environment (Windows: Git Bash or WSL).".to_owned()
+}
+
+/// Run a C# project: build it with dotnet if needed, then run it.
+fn run_csharp_project(
+    ow_path: &Path,
+    project: &str,
+    entry: &str,
+    args: &[String],
+) -> Result<i32, String> {
+    let project_dir = find_project_dir(ow_path, project);
+    if !project_dir.is_dir() {
+        return Err(format!(
+            "project directory not found: {}",
+            project_dir.display()
+        ));
+    }
+    if entry.is_empty() {
+        return Err(format!("no startup file for project `{}`", project));
+    }
+    let csproj_path = project_dir.join(entry);
+    if !csproj_path.is_file() {
+        return Err(format!("startup file not found: {}", csproj_path.display()));
+    }
+    match std::process::Command::new("dotnet")
+        .arg("--version")
+        .output()
+    {
+        Ok(output) if output.status.success() => {}
+        Ok(_) => return Err(missing_dotnet_message()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            return Err(missing_dotnet_message());
+        }
+        Err(error) => return Err(format!("could not check for dotnet: {error}")),
+    }
+
+    let mut inputs = collect_sources(&project_dir, &["cs"]);
+    inputs.push(csproj_path.clone());
+    use std::collections::hash_map::DefaultHasher;
+    use std::hash::{Hash, Hasher};
+    let mut hasher = DefaultHasher::new();
+    project_dir.hash(&mut hasher);
+    let hash = hasher.finish();
+    let cache_dir = env::temp_dir().join("openwork").join(format!("{:x}", hash));
+    let _ = fs::create_dir_all(&cache_dir);
+    let marker = cache_dir.join("csharp-built");
+    let needs_build = !marker.exists()
+        || inputs
+            .iter()
+            .any(|source| is_newer(source, &marker).unwrap_or(true));
+    if needs_build {
+        eprintln!("building C# project...");
+        let start = Instant::now();
+        let status = std::process::Command::new("dotnet")
+            .arg("build")
+            .arg(&csproj_path)
+            .current_dir(&project_dir)
+            .stdout(std::process::Stdio::inherit())
+            .stderr(std::process::Stdio::inherit())
+            .status()
+            .map_err(|error| {
+                if error.kind() == std::io::ErrorKind::NotFound {
+                    missing_dotnet_message()
+                } else {
+                    format!("could not run dotnet: {error}")
+                }
+            })?;
+        if !status.success() {
+            std::process::exit(1);
+        }
+        let _ = fs::write(&marker, b"");
+        eprintln!("built in {} ms", start.elapsed().as_millis());
+    }
+
+    let mut command = std::process::Command::new("dotnet");
+    command
+        .arg("run")
+        .arg("--project")
+        .arg(&csproj_path)
+        .arg("--no-build")
+        .arg("--");
+    command.args(args);
+    command.current_dir(&project_dir);
+    command.stdin(std::process::Stdio::inherit());
+    command.stdout(std::process::Stdio::inherit());
+    command.stderr(std::process::Stdio::inherit());
+    let status = command.status().map_err(|error| {
+        if error.kind() == std::io::ErrorKind::NotFound {
+            missing_dotnet_message()
+        } else {
+            format!("could not run C# project: {error}")
+        }
+    })?;
+    Ok(status.code().unwrap_or(1))
+}
+
+fn missing_dotnet_message() -> String {
+    "dotnet is not installed. Install it with: brew install dotnet (macOS), apt-get install dotnet-sdk-8.0 (Debian/Ubuntu), or download it from https://dotnet.microsoft.com/download (Windows).".to_owned()
+}
+
+/// Run a Lua project: locate its directory, find Lua, and execute the startup
+/// file with the given arguments.
+fn run_lua_project(
+    ow_path: &Path,
+    project: &str,
+    entry: &str,
+    args: &[String],
+) -> Result<i32, String> {
+    let project_dir = find_project_dir(ow_path, project);
+    if !project_dir.is_dir() {
+        return Err(format!(
+            "project directory not found: {}",
+            project_dir.display()
+        ));
+    }
+    if entry.is_empty() {
+        return Err(format!("no startup file for project `{}`", project));
+    }
+    let entry_path = project_dir.join(entry);
+    if !entry_path.is_file() {
+        return Err(format!("startup file not found: {}", entry_path.display()));
+    }
+    let interpreter = find_lua_interpreter()?;
+    let mut command = std::process::Command::new(&interpreter);
+    command.arg(&entry_path);
+    command.args(args);
+    command.current_dir(&project_dir);
+    command.stdin(std::process::Stdio::inherit());
+    command.stdout(std::process::Stdio::inherit());
+    command.stderr(std::process::Stdio::inherit());
+    let status = command.status().map_err(|error| {
+        if error.kind() == std::io::ErrorKind::NotFound {
+            missing_lua_message()
+        } else {
+            format!("could not run {}: {error}", entry_path.display())
+        }
+    })?;
+    Ok(status.code().unwrap_or(1))
+}
+
+/// Find a usable Lua interpreter on PATH.
+fn find_lua_interpreter() -> Result<String, String> {
+    for candidate in ["lua", "lua5.4", "lua5.3"] {
+        match std::process::Command::new(candidate).arg("-v").output() {
+            Ok(output) if output.status.success() => return Ok(candidate.to_owned()),
+            Ok(_) => continue,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(error) => {
+                return Err(format!("could not check for Lua: {error}"));
+            }
+        }
+    }
+    Err(missing_lua_message())
+}
+
+fn missing_lua_message() -> String {
+    "Lua is not installed. Install it with: brew install lua (macOS), apt-get install lua5.4 (Debian/Ubuntu), or download Lua from https://www.lua.org/ (Windows).".to_owned()
 }
 
 /// Run a Ruby project: locate its directory, find Ruby, and execute the startup

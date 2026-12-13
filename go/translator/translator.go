@@ -24,6 +24,8 @@ var supportedExtensions = map[string]bool{
 	".rb":   true,
 	".php":  true,
 	".java": true,
+	".cs":   true,
+	".lua":  true,
 	".sh":   true,
 	".rs":   true,
 	".go":  true,
@@ -62,6 +64,10 @@ func languageForExtension(extension string) string {
 		return "java"
 	case ".sh":
 		return "shell"
+	case ".cs":
+		return "csharp"
+	case ".lua":
+		return "lua"
 	case ".go":
 		return "go"
 	case ".c":
@@ -83,7 +89,7 @@ func Generate(root string) (string, error) {
 	}
 	if len(sources) == 0 {
 		return "", fmt.Errorf(
-			"no supported source files found in %s (supported: .py, .js, .rb, .php, .java, .sh, .rs, .go, .c, .cc, .cpp, .cxx)",
+			"no supported source files found in %s (supported: .py, .js, .rb, .php, .java, .cs, .lua, .sh, .rs, .go, .c, .cc, .cpp, .cxx)",
 			root,
 		)
 	}
@@ -99,7 +105,7 @@ func Generate(root string) (string, error) {
 // Python, JavaScript, Go. It returns an empty string when no runnable language
 // is present.
 func decideStartup(root string, sources []Source) (string, error) {
-	for _, language := range []string{"python", "javascript", "ruby", "php", "java", "go", "c", "cpp", "rust", "shell"} {
+	for _, language := range []string{"python", "javascript", "ruby", "php", "java", "csharp", "go", "c", "cpp", "rust", "lua", "shell"} {
 		var candidates []Source
 		for _, source := range sources {
 			if source.Language == language {
@@ -208,6 +214,22 @@ func decideForLanguage(root, language string, candidates []Source) (string, erro
 		return "", fmt.Errorf(
 			"cannot determine the startup file: several .java files declare `public static void main`",
 		)
+	case "csharp":
+		csprojFiles := []string{}
+		entries, err := os.ReadDir(root)
+		if err == nil {
+			for _, entry := range entries {
+				if !entry.IsDir() && strings.HasSuffix(entry.Name(), ".csproj") {
+					csprojFiles = append(csprojFiles, entry.Name())
+				}
+			}
+		}
+		if len(csprojFiles) == 0 {
+			return "", fmt.Errorf(
+				"cannot determine the startup file: C# projects require a .csproj file",
+			)
+		}
+		return csprojFiles[0], nil
 	case "go":
 		if len(candidates) == 1 {
 			return candidates[0].Relative, nil
@@ -267,6 +289,20 @@ func decideForLanguage(root, language string, candidates []Source) (string, erro
 		return "", fmt.Errorf(
 			"cannot determine the startup file: several .rs files and no Cargo.toml",
 		)
+	case "lua":
+		for _, name := range []string{"main.lua", "init.lua"} {
+			for _, source := range candidates {
+				if path.Base(source.Relative) == name {
+					return source.Relative, nil
+				}
+			}
+		}
+		if len(candidates) == 1 {
+			return candidates[0].Relative, nil
+		}
+		return "", fmt.Errorf(
+			"cannot determine the startup file: several .lua files and no main.lua or init.lua",
+		)
 	case "shell":
 		for _, name := range []string{"main.sh", "run.sh"} {
 			for _, source := range candidates {
@@ -290,6 +326,9 @@ func projectLanguage(sources []Source, startup string) string {
 	if startup != "" {
 		if path.Base(startup) == "Cargo.toml" {
 			return "rust"
+		}
+		if strings.HasSuffix(startup, ".csproj") {
+			return "csharp"
 		}
 		return languageForExtension(path.Ext(startup))
 	}

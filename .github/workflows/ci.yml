@@ -35,7 +35,7 @@ jobs:
           go-version: "1.21"
       - name: Install Ruby, PHP and JDK (Ubuntu only)
         if: matrix.os == 'ubuntu-latest'
-        run: sudo apt-get update && sudo apt-get install -y ruby php-cli default-jdk
+        run: sudo apt-get update && sudo apt-get install -y ruby php-cli default-jdk dotnet-sdk-8.0 lua5.4
       - name: Print tool versions (Ubuntu only)
         if: matrix.os == 'ubuntu-latest'
         run: |
@@ -44,6 +44,8 @@ jobs:
           ruby --version
           php --version | head -1
           javac -version
+          dotnet --version
+          lua -v
           go version
           cc --version | head -1
           c++ --version | head -1
@@ -95,10 +97,12 @@ jobs:
               ruby) printf 'puts "rb ok"\n' > "$dir/main.rb" ;;
               php) printf '<?php echo "php ok\\n";\n' > "$dir/main.php" ;;
               java) printf 'public class Main { public static void main(String[] args){ System.out.println("java ok"); } }\n' > "$dir/Main.java" ;;
+              csharp) mkdir -p "$dir"; printf '<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><OutputType>Exe</OutputType><TargetFramework>net8.0</TargetFramework></PropertyGroup></Project>\n' > "$dir/app.csproj"; printf 'using System; class Program { static void Main(string[] args){ Console.WriteLine("cs ok"); } }\n' > "$dir/Program.cs" ;;
               go) printf 'package main\nimport "fmt"\nfunc main(){ fmt.Println("go ok") }\n' > "$dir/main.go" ;;
               c) printf '#include <stdio.h>\nint main(){ printf("c ok\\n"); return 0; }\n' > "$dir/main.c" ;;
               cpp) printf '#include <iostream>\nint main(){ std::cout << "cpp ok" << std::endl; }\n' > "$dir/main.cpp" ;;
               rust) printf 'fn main(){ println!("rs ok"); }\n' > "$dir/main.rs" ;;
+              lua) printf 'print("lua ok")\n' > "$dir/main.lua" ;;
               shell) printf 'echo "sh ok"\n' > "$dir/main.sh" ;;
             esac
             "$OW" compile "$dir" -o "$dir/project.ow" >/dev/null
@@ -111,10 +115,12 @@ jobs:
           check ruby "rb ok"
           check php "php ok"
           check java "java ok"
+          check csharp "cs ok"
           check go "go ok"
           check c "c ok"
           check cpp "cpp ok"
           check rust "rs ok"
+          check lua "lua ok"
           check shell "sh ok"
       - name: Fail if a language test was skipped on Ubuntu
         if: matrix.os == 'ubuntu-latest'
@@ -246,7 +252,7 @@ jobs:
           go-version: "1.21"
       - name: Install Ruby, PHP and JDK (Ubuntu only)
         if: matrix.os == 'ubuntu-latest'
-        run: sudo apt-get update && sudo apt-get install -y ruby php-cli default-jdk
+        run: sudo apt-get update && sudo apt-get install -y ruby php-cli default-jdk dotnet-sdk-8.0 lua5.4
       - name: Print tool versions (Ubuntu only)
         if: matrix.os == 'ubuntu-latest'
         run: |
@@ -255,6 +261,8 @@ jobs:
           ruby --version
           php --version | head -1
           javac -version
+          dotnet --version
+          lua -v
           go version
           cc --version | head -1
           c++ --version | head -1
