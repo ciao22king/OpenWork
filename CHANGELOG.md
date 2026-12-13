@@ -11,6 +11,8 @@
 - I messaggi di strumento mancante indicano il comando esatto che manca.
 - `ow compile` ora stampa il linguaggio scelto e le alternative ignorate quando il progetto contiene più linguaggi.
 - `ow info` stampa il linguaggio registrato nel wrapper e lo strumento necessario con stato `found`/`missing`.
+- `ow info` stampa anche la cartella del progetto a cui punta il wrapper (`project dir`).
+- Il wrapper passa al formato 4: aggiunge `let project_dir` con il percorso relativo alla cartella del wrapper; la lettura dei formati 2 e 3 resta supportata.
 
 - `ow compile` registra linguaggio e file di avvio del progetto; il wrapper passa al formato 3, che aggiunge al formato 2 il blocco con linguaggio e file di avvio. Per i progetti Python sceglie `main.py`, poi `__main__.py`, poi l'unico `.py`; per JavaScript sceglie `main.js`, poi `index.js`, poi `app.js`, poi l'unico `.js`; per Ruby sceglie `main.rb`, poi `app.rb`, poi l'unico `.rb`; per PHP sceglie `main.php`, poi `index.php`, poi l'unico `.php`; per Java sceglie `Main.java` con `public static void main`, poi l'unico `.java` con `main`; per C# richiede un file `.csproj`; per Lua sceglie `main.lua`, poi `init.lua`, poi l'unico `.lua`; per Shell sceglie `main.sh`, poi `run.sh`, poi l'unico `.sh`; per Go usa `main.go` con `package main` (`go run .`) oppure l'unico `.go` (`go run <file>`); per C usa `main.c` oppure l'unico `.c`; per C++ usa `main.cpp`, `main.cc` o `main.cxx`, oppure l'unico sorgente C++; per Rust usa `Cargo.toml` (`cargo run --quiet`) oppure l'unico `.rs` (`rustc`). Se non può decidere lo dice e non compila. In un progetto con più linguaggi eseguibili vince, in ordine fisso, Python, JavaScript, Ruby, PHP, Java, C#, Go, C, C++, Lua, Rust, Shell, e il wrapper registra la scelta.
 - `ow run progetto.ow` esegue il progetto Python, JavaScript, Ruby, PHP, Java, C#, Go, C, C++, Lua, Rust o Shell con il suo interprete/toolchain, compilando prima C, C++ e Rust se necessario, nella cartella del progetto, passando gli argomenti dopo `--`, collegando stdin/stdout/stderr e restituendo il codice di uscita del progetto. `ow run --list progetto.ow` mantiene il vecchio elenco. Se l'interprete o il compilatore manca, messaggio chiaro con istruzioni di installazione.
@@ -37,6 +39,7 @@
 - Rust/Cargo: `ow run` controlla le date prima di chiamare `cargo build`, quindi non stampa `building Rust project...` quando non ricompila.
 - `ow compile`: quando `-o` punta a una cartella con un `certificate.json` di un'altra app, si ferma con un messaggio che nomina il file in conflitto e suggerisce `--force` o un'altra cartella; con `--force` sovrascrive e lo dice.
 - Documentata in README la directory di lavoro: i progetti eseguibili usano la cartella del progetto, mentre un `.ow` eseguito con `ow run file.ow` usa la cartella corrente.
+- Un wrapper `.ow` può essere spostato insieme alla sua cartella di progetto: `ow run` trova la cartella anche se è stata rinominata, usa il file di avvio come indizio e ricompila la cache quando cambia il percorso reale del progetto. Se la cartella viene cancellata, `ow run` stampa `project directory not found` e chiede di ricompilare. I wrapper vecchi con percorsi assoluti continuano a funzionare se la cartella esiste.
 
 ### Modifiche di comportamento
 

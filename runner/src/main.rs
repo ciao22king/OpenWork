@@ -1,7 +1,7 @@
 use std::env;
 use std::fs::{self, OpenOptions};
 use std::io::{self, Read, Write};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::Instant;
 
@@ -299,7 +299,7 @@ fn run_file(path: &str, args: &[String], timed: bool, list: bool) -> Result<i32,
     // Format 2 wrappers and plain .ow apps keep the old behaviour.
     let project_mode = meta.is_some() && !list;
     if project_mode {
-        let (project, language, entry) = meta.unwrap();
+        let (_project, language, entry, project_dir) = meta.unwrap();
         let run = |path: &Path, project: &str, entry: &str, args: &[String]| {
             match language.as_str() {
             "python" => run_python_project(path, project, entry, args),
@@ -322,11 +322,11 @@ fn run_file(path: &str, args: &[String], timed: bool, list: bool) -> Result<i32,
         };
         if timed {
             let start = Instant::now();
-            let result = run(path, &project, &entry, args);
+            let result = run(path, &project_dir, &entry, args);
             eprintln!("elapsed: {} ms", start.elapsed().as_millis());
             result
         } else {
-            run(path, &project, &entry, args)
+            run(path, &project_dir, &entry, args)
         }
     } else if timed {
         let start = Instant::now();
@@ -356,7 +356,7 @@ fn run_standard_input(args: &[String], timed: bool) -> Result<i32, String> {
 /// Find the directory that holds the project's sources. `ow compile` puts the
 /// wrapper next to the project by default, but `-o` can place it elsewhere, so
 /// the current directory and the parents of the wrapper are also checked.
-fn find_project_dir(ow_path: &Path, project: &str) -> std::path::PathBuf {
+fn find_project_dir(ow_path: &Path, project: &str, entry: &str) -> std::path::PathBuf {
     let ow_path = if ow_path.is_absolute() {
         ow_path.to_path_buf()
     } else {
@@ -383,6 +383,39 @@ fn find_project_dir(ow_path: &Path, project: &str) -> std::path::PathBuf {
         }
         directory = parent.to_path_buf();
     }
+    // Fallback for a project folder that was renamed or moved without its
+    // wrapper: look for a directory that contains the entry file.
+    if !entry.is_empty() {
+        let mut candidates: Vec<PathBuf> = Vec::new();
+        if let Ok(read) = fs::read_dir(base) {
+            for item in read.flatten() {
+                let path = item.path();
+                if path.is_dir() && path.join(entry).is_file() {
+                    candidates.push(path);
+                }
+            }
+        }
+        if candidates.len() == 1 {
+            return candidates.remove(0);
+        }
+        let current = env::current_dir().ok();
+        if let Some(current) = current {
+            if current != base {
+                let mut current_candidates: Vec<PathBuf> = Vec::new();
+                if let Ok(read) = fs::read_dir(&current) {
+                    for item in read.flatten() {
+                        let path = item.path();
+                        if path.is_dir() && path.join(entry).is_file() {
+                            current_candidates.push(path);
+                        }
+                    }
+                }
+                if current_candidates.len() == 1 {
+                    return current_candidates.remove(0);
+                }
+            }
+        }
+    }
     base.join(project)
 }
 
@@ -394,7 +427,7 @@ fn run_python_project(
     entry: &str,
     args: &[String],
 ) -> Result<i32, String> {
-    let project_dir = find_project_dir(ow_path, project);
+    let project_dir = find_project_dir(ow_path, project, entry);
     if !project_dir.is_dir() {
         return Err(format!(
             "project directory not found: {}",
@@ -459,7 +492,7 @@ fn run_java_project(
     entry: &str,
     args: &[String],
 ) -> Result<i32, String> {
-    let project_dir = find_project_dir(ow_path, project);
+    let project_dir = find_project_dir(ow_path, project, entry);
     if !project_dir.is_dir() {
         return Err(format!(
             "project directory not found: {}",
@@ -622,7 +655,7 @@ fn run_shell_project(
     entry: &str,
     args: &[String],
 ) -> Result<i32, String> {
-    let project_dir = find_project_dir(ow_path, project);
+    let project_dir = find_project_dir(ow_path, project, entry);
     if !project_dir.is_dir() {
         return Err(format!(
             "project directory not found: {}",
@@ -679,7 +712,7 @@ fn run_csharp_project(
     entry: &str,
     args: &[String],
 ) -> Result<i32, String> {
-    let project_dir = find_project_dir(ow_path, project);
+    let project_dir = find_project_dir(ow_path, project, entry);
     if !project_dir.is_dir() {
         return Err(format!(
             "project directory not found: {}",
@@ -791,7 +824,7 @@ fn run_lua_project(
     entry: &str,
     args: &[String],
 ) -> Result<i32, String> {
-    let project_dir = find_project_dir(ow_path, project);
+    let project_dir = find_project_dir(ow_path, project, entry);
     if !project_dir.is_dir() {
         return Err(format!(
             "project directory not found: {}",
@@ -854,7 +887,7 @@ fn run_ruby_project(
     entry: &str,
     args: &[String],
 ) -> Result<i32, String> {
-    let project_dir = find_project_dir(ow_path, project);
+    let project_dir = find_project_dir(ow_path, project, entry);
     if !project_dir.is_dir() {
         return Err(format!(
             "project directory not found: {}",
@@ -912,7 +945,7 @@ fn run_php_project(
     entry: &str,
     args: &[String],
 ) -> Result<i32, String> {
-    let project_dir = find_project_dir(ow_path, project);
+    let project_dir = find_project_dir(ow_path, project, entry);
     if !project_dir.is_dir() {
         return Err(format!(
             "project directory not found: {}",
@@ -970,7 +1003,7 @@ fn run_javascript_project(
     entry: &str,
     args: &[String],
 ) -> Result<i32, String> {
-    let project_dir = find_project_dir(ow_path, project);
+    let project_dir = find_project_dir(ow_path, project, entry);
     if !project_dir.is_dir() {
         return Err(format!(
             "project directory not found: {}",
@@ -1027,7 +1060,7 @@ fn run_go_project(
     entry: &str,
     args: &[String],
 ) -> Result<i32, String> {
-    let project_dir = find_project_dir(ow_path, project);
+    let project_dir = find_project_dir(ow_path, project, entry);
     if !project_dir.is_dir() {
         return Err(format!(
             "project directory not found: {}",
@@ -1212,10 +1245,10 @@ fn acquire_build_lock(dir: &Path) -> BuildLock {
 fn run_c_project(
     ow_path: &Path,
     project: &str,
-    _entry: &str,
+    entry: &str,
     args: &[String],
 ) -> Result<i32, String> {
-    let project_dir = find_project_dir(ow_path, project);
+    let project_dir = find_project_dir(ow_path, project, entry);
     if !project_dir.is_dir() {
         return Err(format!(
             "project directory not found: {}",
@@ -1303,10 +1336,10 @@ fn run_c_project(
 fn run_cpp_project(
     ow_path: &Path,
     project: &str,
-    _entry: &str,
+    entry: &str,
     args: &[String],
 ) -> Result<i32, String> {
-    let project_dir = find_project_dir(ow_path, project);
+    let project_dir = find_project_dir(ow_path, project, entry);
     if !project_dir.is_dir() {
         return Err(format!(
             "project directory not found: {}",
@@ -1426,10 +1459,10 @@ fn cargo_binary_path(project_dir: &Path) -> Option<std::path::PathBuf> {
 fn run_rust_project(
     ow_path: &Path,
     project: &str,
-    _entry: &str,
+    entry: &str,
     args: &[String],
 ) -> Result<i32, String> {
-    let project_dir = find_project_dir(ow_path, project);
+    let project_dir = find_project_dir(ow_path, project, entry);
     if !project_dir.is_dir() {
         return Err(format!(
             "project directory not found: {}",
@@ -1578,14 +1611,17 @@ fn is_newer(source: &Path, binary: &Path) -> Option<bool> {
 }
 
 /// Read the project name, language and entry file from a generated wrapper.
-fn parse_wrapper_meta(source: &str) -> Option<(String, String, String)> {
+fn parse_wrapper_meta(source: &str) -> Option<(String, String, String, String)> {
     let mut project = None;
     let mut language = None;
     let mut entry = None;
+    let mut project_dir = None;
     for line in source.lines() {
         let trimmed = line.trim();
         if let Some(value) = parse_let(trimmed, "project") {
             project = Some(value);
+        } else if let Some(value) = parse_let(trimmed, "project_dir") {
+            project_dir = Some(value);
         } else if let Some(value) = parse_let(trimmed, "language") {
             language = Some(value);
         } else if let Some(value) = parse_let(trimmed, "entry") {
@@ -1593,7 +1629,12 @@ fn parse_wrapper_meta(source: &str) -> Option<(String, String, String)> {
         }
     }
     match (project, language) {
-        (Some(project), Some(language)) => Some((project, language, entry.unwrap_or_default())),
+        (Some(project), Some(language)) => Some((
+            project.clone(),
+            language,
+            entry.unwrap_or_default(),
+            project_dir.unwrap_or(project),
+        )),
         _ => None,
     }
 }
@@ -2078,18 +2119,79 @@ fn brace_delta(text: &str) -> i32 {
     delta
 }
 
+fn relative_project_path(from_file: &Path, to_dir: &Path) -> String {
+    let current = env::current_dir().unwrap_or_else(|_| Path::new(".").to_path_buf());
+    let from_dir = if from_file.is_absolute() {
+        from_file.parent().unwrap_or(from_file).to_path_buf()
+    } else {
+        current
+            .join(from_file)
+            .parent()
+            .unwrap_or(&current)
+            .to_path_buf()
+    };
+    let to_dir = if to_dir.is_absolute() {
+        to_dir.to_path_buf()
+    } else {
+        current.join(to_dir)
+    };
+    let from_parts: Vec<_> = from_dir.components().collect();
+    let to_parts: Vec<_> = to_dir.components().collect();
+    let mut common = 0;
+    while common < from_parts.len()
+        && common < to_parts.len()
+        && from_parts[common] == to_parts[common]
+    {
+        common += 1;
+    }
+    let mut result = PathBuf::new();
+    for _ in common..from_parts.len() {
+        result.push("..");
+    }
+    for part in &to_parts[common..] {
+        result.push(part);
+    }
+    if result.as_os_str().is_empty() {
+        result.push(".");
+    }
+    result.to_string_lossy().into_owned()
+}
+
+fn quote_wrapper(value: &str) -> String {
+    let mut result = String::from("\"");
+    for character in value.chars() {
+        match character {
+            '"' => result.push_str("\\\""),
+            '\\' => result.push_str("\\\\"),
+            '\n' => result.push_str("\\n"),
+            '\r' => result.push_str("\\r"),
+            '\t' => result.push_str("\\t"),
+            other => result.push(other),
+        }
+    }
+    result.push('"');
+    result
+}
+
 fn compile_directory(directory: &str, output: Option<&str>, force: bool) -> Result<i32, String> {
     let directory = Path::new(directory);
-    let generated = translator::create_wrapper(directory)
-        .map_err(|error| format!("could not compile {}: {error}", directory.display()))?;
-    openwork_framework::check(&generated)
-        .map_err(|error| format!("generated wrapper is not valid .ow: {error}"))?;
-
     let project = project_name(directory)?.to_string_lossy().into_owned();
     let output_path = match output {
         Some(path) => Path::new(path).to_owned(),
         None => directory.with_file_name(format!("{project}.ow")),
     };
+    let mut generated = translator::create_wrapper(directory)
+        .map_err(|error| format!("could not compile {}: {error}", directory.display()))?;
+    let project_locator = relative_project_path(&output_path, directory);
+    if let Some(position) = generated.find("let project = ") {
+        if let Some(line_end) = generated[position..].find('\n') {
+            let insert_at = position + line_end + 1;
+            let locator_line = format!("let project_dir = {}\n", quote_wrapper(&project_locator));
+            generated.insert_str(insert_at, &locator_line);
+        }
+    }
+    openwork_framework::check(&generated)
+        .map_err(|error| format!("generated wrapper is not valid .ow: {error}"))?;
     validate_extension(&output_path)?;
     let app = output_path
         .file_name()
@@ -2225,8 +2327,11 @@ fn info_one(path: &str) -> Result<String, String> {
     text.push_str(&format!("app:       {}\n", certificate.app));
     text.push_str(&format!("project:   {}\n", certificate.project));
     if let Ok(source) = fs::read_to_string(path) {
-        if let Some((_, language, _)) = parse_wrapper_meta(&source) {
+        if let Some((project, language, _, project_dir)) = parse_wrapper_meta(&source) {
+            let resolved = find_project_dir(path, &project_dir, "");
             text.push_str(&format!("language:  {}\n", language));
+            text.push_str(&format!("project dir: {}\n", resolved.display()));
+            let _ = project;
             if let Some(row) = language_row(&language) {
                 let found = probe_found(row);
                 text.push_str(&format!(

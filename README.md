@@ -229,6 +229,27 @@ A Rust host can give `input()` its own reader with
 The current runtime focuses on portable console apps. Native GUI toolkits,
 networking, filesystem APIs, and sandboxing are not included.
 
+## Consegnare un progetto
+
+Per consegnare un progetto a un'altra persona, spedisci insieme:
+
+- la cartella del progetto (con i sorgenti e i file di progetto);
+- il file `.ow` creato da `ow compile`.
+
+Non serve spedire la cache: `ow` la ricrea da solo nella cartella temporanea
+(`temp/openwork/<hash>`). Il hash della cache dipende dal percorso reale del
+progetto, quindi il primo avvio dopo uno spostamento ricompila e lo dice.
+
+Chi riceve deve avere installati gli strumenti del linguaggio (compilatore o
+interprete) indicati da `ow info`. Il comando `ow info app.ow` stampa anche la
+cartella del progetto a cui punta il wrapper, il linguaggio e lo strumento
+necessario.
+
+Se il wrapper viene spostato da solo o la cartella del progetto viene
+cancellata, `ow run` stampa un messaggio chiaro e chiede di ricompilare.
+I wrapper vecchi (formato 3) con percorsi assoluti continuano a funzionare se
+la cartella esiste ancora.
+
 ## Portable bundles (GitHub Actions)
 
 The release workflow (`.github/workflows/release.yml`) builds `ow` and
