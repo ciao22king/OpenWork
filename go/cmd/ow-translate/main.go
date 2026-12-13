@@ -47,6 +47,16 @@ func FreeString(value *C.char) {
 	}
 }
 
+//export LastSelectedLanguage
+func LastSelectedLanguage() *C.char {
+	return C.CString(translator.LastSelectedLanguage())
+}
+
+//export LastIgnoredLanguages
+func LastIgnoredLanguages() *C.char {
+	return C.CString(translator.LastIgnoredLanguages())
+}
+
 func usage(w *os.File) {
 	fmt.Fprintln(w, "usage: ow-translate <directory>")
 	fmt.Fprintln(w)

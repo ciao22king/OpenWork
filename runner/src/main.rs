@@ -88,7 +88,7 @@ fn execute(args: &[String]) -> Result<i32, String> {
             if (flag == "--help" || flag == "-h")
                 && matches!(
                     command.as_str(),
-                    "run" | "check" | "verify" | "info" | "new" | "compile" | "fmt"
+                    "run" | "check" | "verify" | "info" | "new" | "compile" | "fmt" | "languages"
                 ) =>
         {
             print_help();
@@ -168,6 +168,8 @@ fn execute(args: &[String]) -> Result<i32, String> {
         }
         [command, files @ ..] if command == "verify" && !files.is_empty() => verify_files(files),
         [command, files @ ..] if command == "info" && !files.is_empty() => info_files(files),
+        [command] if command == "languages" => languages_command(false),
+        [command, flag] if command == "languages" && flag == "--json" => languages_command(true),
         [command, directory] if command == "compile" => compile_directory(directory, None, false),
         [command, directory, flag]
             if command == "compile" && (flag == "--force" || flag == "-f") =>
@@ -193,6 +195,7 @@ fn execute(args: &[String]) -> Result<i32, String> {
              \u{20}      ow check <file.ow>...\n\
              \u{20}      ow verify <file.ow>...\n\
              \u{20}      ow info <file.ow>...\n\
+             \u{20}      ow languages [--json]\n\
              \u{20}      ow compile <directory> [-o <output.ow>]"
                 .to_owned(),
         ),
@@ -1726,6 +1729,16 @@ fn compile_directory(directory: &str, output: Option<&str>, force: bool) -> Resu
         ));
     }
 
+    if let Some(language) = translator::selected_language() {
+        if let Some(ignored) = translator::ignored_languages() {
+            if !ignored.is_empty() {
+                out_line(format_args!(
+                    "Selected language: {} (ignored alternatives: {})",
+                    language, ignored
+                ));
+            }
+        }
+    }
     if let Some(owner) = previous_owner {
         out_line(format_args!(
             "Overwrote {} (was `{}`)",
@@ -1784,6 +1797,22 @@ fn info_one(path: &str) -> Result<String, String> {
     let mut text = String::new();
     text.push_str(&format!("app:       {}\n", certificate.app));
     text.push_str(&format!("project:   {}\n", certificate.project));
+    if let Ok(source) = fs::read_to_string(path) {
+        if let Some((_, language, _)) = parse_wrapper_meta(&source) {
+            text.push_str(&format!("language:  {}\n", language));
+            if let Some(row) = language_row(&language) {
+                let found = probe_found(row);
+                text.push_str(&format!(
+                    "tool:      {} ({})\n",
+                    row.tool,
+                    if found { "found" } else { "missing" }
+                ));
+                if !found {
+                    text.push_str(&format!("install:   {}\n", row.install));
+                }
+            }
+        }
+    }
     text.push_str(&format!("size:      {} bytes\n", certificate.size));
     text.push_str(&format!("sha256:    {}\n", certificate.sha256));
     text.push_str(&format!("created:   {}\n", certificate.created));
@@ -1796,6 +1825,230 @@ fn info_one(path: &str) -> Result<String, String> {
     Ok(text)
 }
 
+fn language_row(language: &str) -> Option<&'static LanguageRow> {
+    LANGUAGES.iter().find(|row| match language {
+        "python" => row.name == "Python",
+        "javascript" => row.name == "JavaScript",
+        "ruby" => row.name == "Ruby",
+        "php" => row.name == "PHP",
+        "java" => row.name == "Java",
+        "csharp" => row.name == "C#",
+        "go" => row.name == "Go",
+        "c" => row.name == "C",
+        "cpp" => row.name == "C++",
+        "rust" => row.name == "Rust",
+        "lua" => row.name == "Lua",
+        "shell" => row.name == "Shell",
+        _ => false,
+    })
+}
+
+struct LanguageRow {
+    name: &'static str,
+    extensions: &'static str,
+    startup: &'static str,
+    tool: &'static str,
+    install: &'static str,
+    probes: &'static [&'static [&'static str]],
+    all_probes: bool,
+}
+
+const LANGUAGES: &[LanguageRow] = &[
+    LanguageRow {
+        name: "Python",
+        extensions: ".py",
+        startup: "main.py, __main__.py, or the only .py",
+        tool: "python3",
+        install: "brew install python | apt-get install python3 | https://python.org",
+        probes: &[&["python3", "--version"]],
+        all_probes: false,
+    },
+    LanguageRow {
+        name: "JavaScript",
+        extensions: ".js",
+        startup: "main.js, index.js, app.js, or the only .js",
+        tool: "node",
+        install: "brew install node | apt-get install nodejs | https://nodejs.org",
+        probes: &[&["node", "--version"]],
+        all_probes: false,
+    },
+    LanguageRow {
+        name: "Ruby",
+        extensions: ".rb",
+        startup: "main.rb, app.rb, or the only .rb",
+        tool: "ruby",
+        install: "brew install ruby | apt-get install ruby | https://ruby-lang.org",
+        probes: &[&["ruby", "--version"]],
+        all_probes: false,
+    },
+    LanguageRow {
+        name: "PHP",
+        extensions: ".php",
+        startup: "main.php, index.php, or the only .php",
+        tool: "php",
+        install: "brew install php | apt-get install php-cli | https://php.net",
+        probes: &[&["php", "--version"]],
+        all_probes: false,
+    },
+    LanguageRow {
+        name: "Java",
+        extensions: ".java",
+        startup: "Main.java with public static void main, or the only .java with main",
+        tool: "java (javac)",
+        install: "brew install openjdk | apt-get install default-jdk | https://adoptium.net",
+        probes: &[&["java", "-version"], &["javac", "-version"]],
+        all_probes: true,
+    },
+    LanguageRow {
+        name: "C#",
+        extensions: ".cs (+ .csproj)",
+        startup: "a .csproj file (required)",
+        tool: "dotnet",
+        install: "brew install dotnet | apt-get install dotnet-sdk-8.0 | https://dotnet.microsoft.com/download",
+        probes: &[&["dotnet", "--version"]],
+        all_probes: false,
+    },
+    LanguageRow {
+        name: "Go",
+        extensions: ".go",
+        startup: "main.go with package main, or the only .go with package main",
+        tool: "go",
+        install: "brew install go | apt-get install golang | https://go.dev/dl",
+        probes: &[&["go", "version"]],
+        all_probes: false,
+    },
+    LanguageRow {
+        name: "C",
+        extensions: ".c",
+        startup: "main.c, or the only .c",
+        tool: "cc",
+        install: "install a C compiler (cc/gcc/clang) via your package manager",
+        probes: &[&["cc", "--version"]],
+        all_probes: false,
+    },
+    LanguageRow {
+        name: "C++",
+        extensions: ".cc .cpp .cxx",
+        startup: "main.cpp, or the only C++ source",
+        tool: "c++",
+        install: "install a C++ compiler (c++/g++/clang++) via your package manager",
+        probes: &[&["c++", "--version"]],
+        all_probes: false,
+    },
+    LanguageRow {
+        name: "Rust",
+        extensions: ".rs (+ Cargo.toml)",
+        startup: "Cargo.toml with a [[bin]] target, or a single .rs",
+        tool: "rustc (cargo)",
+        install: "curl https://sh.rustup.rs | sh | https://rustup.rs",
+        probes: &[&["rustc", "--version"], &["cargo", "--version"]],
+        all_probes: true,
+    },
+    LanguageRow {
+        name: "Lua",
+        extensions: ".lua",
+        startup: "main.lua, init.lua, or the only .lua",
+        tool: "lua",
+        install: "brew install lua | apt-get install lua5.4 | https://www.lua.org",
+        probes: &[&["lua", "-v"], &["lua5.4", "-v"]],
+        all_probes: false,
+    },
+    LanguageRow {
+        name: "Shell",
+        extensions: ".sh",
+        startup: "main.sh, run.sh, or the only .sh",
+        tool: "bash",
+        install: "bash is usually already installed",
+        probes: &[&["bash", "--version"]],
+        all_probes: false,
+    },
+];
+
+fn probe_found(row: &LanguageRow) -> bool {
+    if row.all_probes {
+        row.probes.iter().all(|probe| run_probe(probe))
+    } else {
+        row.probes.iter().any(|probe| run_probe(probe))
+    }
+}
+
+fn run_probe(probe: &[&str]) -> bool {
+    if probe.is_empty() {
+        return false;
+    }
+    std::process::Command::new(probe[0])
+        .args(&probe[1..])
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status()
+        .map(|status| status.success())
+        .unwrap_or(false)
+}
+
+fn languages_command(json: bool) -> Result<i32, String> {
+    let mut missing = Vec::new();
+    if json {
+        let mut body = String::from("{\"languages\":[");
+        for (index, row) in LANGUAGES.iter().enumerate() {
+            let found = probe_found(row);
+            if !found {
+                missing.push(row.name);
+            }
+            if index > 0 {
+                body.push(',');
+            }
+            body.push_str(&format!(
+                "{{\"language\":\"{}\",\"extensions\":\"{}\",\"startup\":\"{}\",\"tool\":\"{}\",\"status\":\"{}\",\"install\":\"{}\"}}",
+                row.name,
+                row.extensions,
+                escape_json(row.startup),
+                row.tool,
+                if found { "found" } else { "missing" },
+                escape_json(row.install)
+            ));
+        }
+        body.push_str("],\"missing\":[");
+        for (index, name) in missing.iter().enumerate() {
+            if index > 0 {
+                body.push(',');
+            }
+            body.push_str(&format!("\"{}\"", name));
+        }
+        body.push_str("]}");
+        out_line(format_args!("{}", body));
+    } else {
+        out_line(format_args!(
+            "{:<12} {:<20} {:<46} {:<16} {:<8} {}",
+            "LANGUAGE", "EXTENSIONS", "STARTUP FILE", "TOOL", "STATUS", "INSTALL IF MISSING"
+        ));
+        for row in LANGUAGES {
+            let found = probe_found(row);
+            if !found {
+                missing.push(row.name);
+            }
+            out_line(format_args!(
+                "{:<12} {:<20} {:<46} {:<16} {:<8} {}",
+                row.name,
+                row.extensions,
+                row.startup,
+                row.tool,
+                if found { "found" } else { "missing" },
+                if found { "-" } else { row.install }
+            ));
+        }
+        if missing.is_empty() {
+            out_line(format_args!("All supported language tools are available."));
+        } else {
+            out_line(format_args!("Missing tools: {}", missing.join(", ")));
+        }
+    }
+    Ok(0)
+}
+
+fn escape_json(value: &str) -> String {
+    value.replace('\\', "\\\\").replace('"', "\\\"")
+}
+
 fn print_help() {
     out_text(format!(
         "OpenWork {} - cross-platform .ow app runner\n\
@@ -1806,6 +2059,7 @@ USAGE:\n\
   ow check <file.ow>...                 Validate one or more apps\n\
   ow verify <file.ow>...                 Check apps against their certificate.json\n\
   ow info <file.ow>...                   Show the certificate of one or more apps\n\
+  ow languages [--json]                  List supported languages and tool availability\n\
   ow new <file.ow> [--template <name>]   Create a starter app (hello, loop, function, input)\n\
   ow compile <directory> [-o <file.ow>] [--force] Create the .ow wrapper and its certificate\n\
   ow fmt <file.ow> [-w]                      Format an app (write in place with -w)\n\

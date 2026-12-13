@@ -5,6 +5,42 @@ extern "C" {
     fn TranslateProject(dir: *const c_char) -> *mut c_char;
     fn LastError() -> *mut c_char;
     fn FreeString(value: *mut c_char);
+    fn LastSelectedLanguage() -> *mut c_char;
+    fn LastIgnoredLanguages() -> *mut c_char;
+}
+
+/// Return the language selected by the most recent translation.
+pub(super) fn selected_language() -> Option<String> {
+    unsafe {
+        let ptr = LastSelectedLanguage();
+        if ptr.is_null() {
+            return None;
+        }
+        let text = CStr::from_ptr(ptr).to_string_lossy().into_owned();
+        FreeString(ptr);
+        if text.is_empty() {
+            None
+        } else {
+            Some(text)
+        }
+    }
+}
+
+/// Return the languages that were present but not selected.
+pub(super) fn ignored_languages() -> Option<String> {
+    unsafe {
+        let ptr = LastIgnoredLanguages();
+        if ptr.is_null() {
+            return None;
+        }
+        let text = CStr::from_ptr(ptr).to_string_lossy().into_owned();
+        FreeString(ptr);
+        if text.is_empty() {
+            None
+        } else {
+            Some(text)
+        }
+    }
 }
 
 /// Create the `.ow` wrapper for a project by calling the Go translator

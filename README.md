@@ -76,6 +76,8 @@ ow compile ./my-project -o my-app.ow
 ow compile ./my-project --force
 ow verify my-app.ow
 ow info my-app.ow
+ow languages
+ow languages --json
 ```
 
 `ow new` refuses to overwrite an existing file. Application arguments are
@@ -156,9 +158,12 @@ changed, when the certificate itself was edited, when the format is not
 supported, or when a certificate field is missing or invalid. A renamed `.ow` file no
 longer matches its certificate: run `ow compile` again.
 
-`ow info app.ow` prints the fields of the certificate, then says if the app
-still matches. Use it to read the digest and the build time of an app, even
-when the app changed.
+`ow info app.ow` prints the fields of the certificate, the language recorded in
+the wrapper and the tool it needs, then says if the app still matches. Use it to
+read the digest and the build time of an app, even when the app changed.
+`ow languages` lists every supported language, its extensions and startup file,
+the tool it needs, whether that tool is installed, and how to install it.
+`ow languages --json` prints the same data as JSON.
 
 `ow run app.ow` prints a warning on standard error when its `certificate.json`
 no longer matches the app. It still runs the app; use `ow verify` when you want

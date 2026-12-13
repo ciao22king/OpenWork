@@ -82,6 +82,9 @@ func languageForExtension(extension string) string {
 }
 
 // Generate scans root and returns the text of the `.ow` wrapper.
+var lastSelectedLanguage string
+var lastIgnoredLanguages string
+
 func Generate(root string) (string, error) {
 	sources, err := Scan(root)
 	if err != nil {
@@ -98,8 +101,28 @@ func Generate(root string) (string, error) {
 		return "", err
 	}
 	language := projectLanguage(sources, startup)
+	lastSelectedLanguage = language
+	present := []string{}
+	for _, candidate := range []string{"python", "javascript", "ruby", "php", "java", "csharp", "go", "c", "cpp", "rust", "lua", "shell"} {
+		for _, source := range sources {
+			if source.Language == candidate {
+				present = append(present, candidate)
+				break
+			}
+		}
+	}
+	ignored := []string{}
+	for _, item := range present {
+		if item != language {
+			ignored = append(ignored, item)
+		}
+	}
+	lastIgnoredLanguages = strings.Join(ignored, ", ")
 	return Wrapper(root, sources, language, startup), nil
 }
+
+func LastSelectedLanguage() string { return lastSelectedLanguage }
+func LastIgnoredLanguages() string { return lastIgnoredLanguages }
 
 // decideStartup picks the startup file for a project, using the fixed order
 // Python, JavaScript, Go. It returns an empty string when no runnable language
