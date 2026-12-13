@@ -1437,7 +1437,8 @@ fn run_typescript_project(
 }
 
 fn missing_tsc_message() -> String {
-    "the `tsc` command is missing. Install it with: npm install -g typescript (provides tsc).".to_owned()
+    "the `tsc` command is missing. Install it with: npm install -g typescript (provides tsc)."
+        .to_owned()
 }
 
 /// Run a Go project: locate its directory and run it with `go run`.
