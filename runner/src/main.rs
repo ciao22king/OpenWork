@@ -732,6 +732,37 @@ fn run_cpp_project(
     Ok(status.code().unwrap_or(1))
 }
 
+/// Guess the debug binary path produced by Cargo for a project.
+fn cargo_binary_path(project_dir: &Path) -> Option<std::path::PathBuf> {
+    let cargo_toml = fs::read_to_string(project_dir.join("Cargo.toml")).ok()?;
+    for line in cargo_toml.lines() {
+        let trimmed = line.trim();
+        let Some(rest) = trimmed.strip_prefix("name") else {
+            continue;
+        };
+        let rest = rest.trim();
+        let Some(rest) = rest.strip_prefix('=') else {
+            continue;
+        };
+        let name = rest.trim().trim_matches('"').trim_matches('\'');
+        if name.is_empty() {
+            continue;
+        }
+        let binary_name = name.replace('-', "_");
+        return Some(
+            project_dir
+                .join("target")
+                .join("debug")
+                .join(if cfg!(windows) {
+                    format!("{}.exe", binary_name)
+                } else {
+                    binary_name
+                }),
+        );
+    }
+    None
+}
+
 /// Run a Rust project: build it if needed, then run it.
 fn run_rust_project(
     ow_path: &Path,
@@ -759,26 +790,47 @@ fn run_rust_project(
             }
             Err(error) => return Err(format!("could not check for Cargo: {error}")),
         }
-        eprintln!("building Rust project...");
-        let start = Instant::now();
-        let build_status = std::process::Command::new("cargo")
-            .arg("build")
-            .arg("--quiet")
-            .current_dir(&project_dir)
-            .stdout(std::process::Stdio::inherit())
-            .stderr(std::process::Stdio::inherit())
-            .status()
-            .map_err(|error| {
-                if error.kind() == std::io::ErrorKind::NotFound {
-                    "Rust is not installed. Install it with rustup: https://rustup.rs/".to_owned()
-                } else {
-                    format!("could not run Cargo: {error}")
-                }
-            })?;
-        if !build_status.success() {
-            std::process::exit(1);
+        let mut inputs = collect_sources(&project_dir, &["rs"]);
+        let cargo_toml = project_dir.join("Cargo.toml");
+        if cargo_toml.is_file() {
+            inputs.push(cargo_toml);
         }
-        eprintln!("built in {} ms", start.elapsed().as_millis());
+        let cargo_lock = project_dir.join("Cargo.lock");
+        if cargo_lock.is_file() {
+            inputs.push(cargo_lock);
+        }
+        let binary = cargo_binary_path(&project_dir);
+        let needs_build = binary
+            .as_ref()
+            .map(|path| {
+                !path.exists()
+                    || inputs
+                        .iter()
+                        .any(|source| is_newer(source, path).unwrap_or(true))
+            })
+            .unwrap_or(true);
+        if needs_build {
+            eprintln!("building Rust project...");
+            let start = Instant::now();
+            let build_status = std::process::Command::new("cargo")
+                .arg("build")
+                .arg("--quiet")
+                .current_dir(&project_dir)
+                .stdout(std::process::Stdio::inherit())
+                .stderr(std::process::Stdio::inherit())
+                .status()
+                .map_err(|error| {
+                    if error.kind() == std::io::ErrorKind::NotFound {
+                        "Rust is not installed. Install it with rustup: https://rustup.rs/".to_owned()
+                    } else {
+                        format!("could not run Cargo: {error}")
+                    }
+                })?;
+            if !build_status.success() {
+                std::process::exit(1);
+            }
+            eprintln!("built in {} ms", start.elapsed().as_millis());
+        }
         let mut command = std::process::Command::new("cargo");
         command.arg("run").arg("--quiet").arg("--");
         command.args(args);
