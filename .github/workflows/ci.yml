@@ -193,8 +193,8 @@ jobs:
             expected=$'Hello, ciao!\nhello from data.txt'
             if [ "$out" != "$expected" ]; then
               failed="$failed $lang(run)"
-              echo "FAIL $lang"
-              echo "stdout: $out"
+              compact=$(printf '%s' "$out" | tr '\n' '|')
+              echo "::error::Failed $lang(run) stdout=[$compact]"
               echo "stderr:"; cat /tmp/err-$lang
             else
               echo "example OK $lang"
