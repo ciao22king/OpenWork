@@ -171,6 +171,20 @@ jobs:
             [ -f target/release/ow.exe ] && OW="target/release/ow.exe"
           fi
           bash scripts/test-cli.sh "$OW"
+      - name: Run example projects for all languages
+        shell: bash
+        run: |
+          set -e
+          for lang in python javascript ruby php java csharp go c cpp rust lua shell; do
+            rm -rf example-$lang
+            target/release/ow new example-$lang --lang $lang
+            target/release/ow compile example-$lang
+            out=$(target/release/ow run example-$lang.ow -- ciao)
+            expected=$'Hello, ciao!\nhello from data.txt'
+            test "$out" = "$expected"
+            echo "example OK $lang"
+          done
+
       - name: Vet and test the Go translator
         working-directory: go
         run: |
@@ -236,55 +250,6 @@ jobs:
             [ -f target/release/ow.exe ] && OW="target/release/ow.exe"
             "$OW" run "${RUNNER_TEMP}/sample.ow"
           fi
-
-  examples:
-    name: examples (${{ matrix.lang }})
-    runs-on: ubuntu-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        lang: [python, javascript, ruby, php, java, csharp, go, c, cpp, rust, lua, shell]
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-      - name: Run dtolnay/rust-toolchain@stable
-        uses: dtolnay/rust-toolchain@stable
-      - name: Run actions/setup-go@v5
-        uses: actions/setup-go@v5
-        with:
-          go-version: '1.22'
-      - name: Install tools (Ubuntu only)
-        run: sudo apt-get update && sudo apt-get install -y ruby php-cli default-jdk lua5.4
-      - name: Set up .NET 8
-        uses: actions/setup-dotnet@v4
-        with:
-          dotnet-version: '8.0.x'
-      - name: Build release binary
-        run: cargo build --workspace --release
-      - name: Run example for ${{ matrix.lang }}
-        run: |
-          set -e
-          case "${{ matrix.lang }}" in
-            python) command -v python3 >/dev/null || { echo "skip: python3 missing"; exit 0; } ;;
-            javascript) command -v node >/dev/null || { echo "skip: node missing"; exit 0; } ;;
-            ruby) command -v ruby >/dev/null || { echo "skip: ruby missing"; exit 0; } ;;
-            php) command -v php >/dev/null || { echo "skip: php missing"; exit 0; } ;;
-            java) command -v java >/dev/null && command -v javac >/dev/null || { echo "skip: java missing"; exit 0; } ;;
-            csharp) command -v dotnet >/dev/null || { echo "skip: dotnet missing"; exit 0; } ;;
-            go) command -v go >/dev/null || { echo "skip: go missing"; exit 0; } ;;
-            c) command -v cc >/dev/null || { echo "skip: cc missing"; exit 0; } ;;
-            cpp) command -v c++ >/dev/null || { echo "skip: c++ missing"; exit 0; } ;;
-            rust) command -v rustc >/dev/null && command -v cargo >/dev/null || { echo "skip: rust missing"; exit 0; } ;;
-            lua) (command -v lua >/dev/null || command -v lua5.4 >/dev/null || command -v lua5.3 >/dev/null) || { echo "skip: lua missing"; exit 0; } ;;
-            shell) command -v bash >/dev/null || { echo "skip: bash missing"; exit 0; } ;;
-          esac
-          rm -rf example
-          target/release/ow new example --lang ${{ matrix.lang }}
-          target/release/ow compile example
-          out=$(target/release/ow run example.ow -- ciao)
-          expected=$'Hello, ciao!\nhello from data.txt'
-          test "$out" = "$expected"
-          echo "example OK ${{ matrix.lang }}: $out"
 
   lint:
     runs-on: ubuntu-latest
