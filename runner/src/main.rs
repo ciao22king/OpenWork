@@ -309,6 +309,7 @@ fn run_file(path: &str, args: &[String], timed: bool, list: bool) -> Result<i32,
             "php" => run_php_project(path, project, entry, args),
             "perl" => run_perl_project(path, project, entry, args),
             "java" => run_java_project(path, project, entry, args),
+            "kotlin" => run_kotlin_project(path, project, entry, args),
             "csharp" => run_csharp_project(path, project, entry, args),
             "dart" => run_dart_project(path, project, entry, args),
             "lua" => run_lua_project(path, project, entry, args),
@@ -649,6 +650,145 @@ fn java_main_class(path: &Path) -> Result<String, String> {
 
 fn missing_java_message() -> String {
     "the `java`/`javac` commands are missing. Install a JDK with: brew install openjdk (macOS), apt-get install default-jdk (Debian/Ubuntu), or download one from https://adoptium.net/.".to_owned()
+}
+
+/// Run a Kotlin project: compile it with kotlinc if available, otherwise run
+/// the startup file with the `kotlin` command.
+fn run_kotlin_project(
+    ow_path: &Path,
+    project: &str,
+    entry: &str,
+    args: &[String],
+) -> Result<i32, String> {
+    let project_dir = find_project_dir(ow_path, project, entry);
+    if !project_dir.is_dir() {
+        return Err(format!(
+            "project directory not found: {}",
+            project_dir.display()
+        ));
+    }
+    if entry.is_empty() {
+        return Err(format!("no startup file for project `{}`", project));
+    }
+    let entry_path = project_dir.join(entry);
+    if !entry_path.is_file() {
+        return Err(format!("startup file not found: {}", entry_path.display()));
+    }
+
+    let has_kotlinc = std::process::Command::new("kotlinc")
+        .arg("-version")
+        .output()
+        .map(|output| output.status.success())
+        .unwrap_or(false);
+    let has_kotlin = std::process::Command::new("kotlin")
+        .arg("-version")
+        .output()
+        .map(|output| output.status.success())
+        .unwrap_or(false);
+    let has_java = std::process::Command::new("java")
+        .arg("-version")
+        .output()
+        .map(|output| output.status.success())
+        .unwrap_or(false);
+
+    if !has_kotlinc && !has_kotlin {
+        return Err(missing_kotlin_message());
+    }
+
+    if has_kotlinc {
+        if !has_java {
+            return Err(missing_java_message());
+        }
+        let sources = collect_sources(&project_dir, &["kt"]);
+        if sources.is_empty() {
+            return Err(format!("no Kotlin sources for project `{}`", project));
+        }
+        use std::collections::hash_map::DefaultHasher;
+        use std::hash::{Hash, Hasher};
+        let mut hasher = DefaultHasher::new();
+        project_dir.hash(&mut hasher);
+        let hash = hasher.finish();
+        let cache_root = env::temp_dir().join("openwork").join(format!("{:x}", hash));
+        let _ = fs::create_dir_all(&cache_root);
+        let jar = cache_root.join("kotlin-app.jar");
+        let _build_lock = acquire_build_lock(&cache_root);
+        let needs_compile = !jar.exists()
+            || sources
+                .iter()
+                .any(|source| is_newer(source, &jar).unwrap_or(true));
+        if needs_compile {
+            eprintln!("compiling Kotlin project...");
+            let start = Instant::now();
+            let mut command = std::process::Command::new("kotlinc");
+            command.arg("-include-runtime").arg("-d").arg(&jar);
+            for source in &sources {
+                command.arg(source);
+            }
+            command.current_dir(&project_dir);
+            command.stdout(std::process::Stdio::inherit());
+            command.stderr(std::process::Stdio::inherit());
+            if SHOW_COMMAND.load(Ordering::Relaxed) {
+                eprintln!("working directory: {}", project_dir.display());
+                eprintln!("command: {:?}", command);
+            }
+            let status = command.status().map_err(|error| {
+                if error.kind() == std::io::ErrorKind::NotFound {
+                    missing_kotlin_message()
+                } else {
+                    format!("could not run kotlinc: {error}")
+                }
+            })?;
+            if !status.success() {
+                std::process::exit(1);
+            }
+            eprintln!("compiled in {} ms", start.elapsed().as_millis());
+        }
+
+        let mut command = std::process::Command::new("java");
+        command.arg("-jar").arg(&jar);
+        command.args(args);
+        command.current_dir(&project_dir);
+        command.stdin(std::process::Stdio::inherit());
+        command.stdout(std::process::Stdio::inherit());
+        command.stderr(std::process::Stdio::inherit());
+        if SHOW_COMMAND.load(Ordering::Relaxed) {
+            eprintln!("working directory: {}", project_dir.display());
+            eprintln!("command: {:?}", command);
+        }
+        let status = command.status().map_err(|error| {
+            if error.kind() == std::io::ErrorKind::NotFound {
+                missing_java_message()
+            } else {
+                format!("could not run Kotlin project: {error}")
+            }
+        })?;
+        Ok(status.code().unwrap_or(1))
+    } else {
+        // Old kotlin runner: execute the startup file directly.
+        let mut command = std::process::Command::new("kotlin");
+        command.arg(&entry_path);
+        command.args(args);
+        command.current_dir(&project_dir);
+        command.stdin(std::process::Stdio::inherit());
+        command.stdout(std::process::Stdio::inherit());
+        command.stderr(std::process::Stdio::inherit());
+        if SHOW_COMMAND.load(Ordering::Relaxed) {
+            eprintln!("working directory: {}", project_dir.display());
+            eprintln!("command: {:?}", command);
+        }
+        let status = command.status().map_err(|error| {
+            if error.kind() == std::io::ErrorKind::NotFound {
+                missing_kotlin_message()
+            } else {
+                format!("could not run {}: {error}", entry_path.display())
+            }
+        })?;
+        Ok(status.code().unwrap_or(1))
+    }
+}
+
+fn missing_kotlin_message() -> String {
+    "the `kotlin`/`kotlinc` commands are missing. Install Kotlin with: brew install kotlin (macOS), SDKMAN, or see https://kotlinlang.org/docs/command-line.html.".to_owned()
 }
 
 /// Run a Shell project: execute the startup file with bash.
@@ -2025,6 +2165,7 @@ fn create_project(directory: &str, language: &str) -> Result<i32, String> {
         "perl" | "pl" => "perl",
         "php" => "php",
         "java" => "java",
+        "kotlin" | "kt" => "kotlin",
         "csharp" | "cs" | "c#" => "csharp",
         "dart" => "dart",
         "go" => "go",
@@ -2151,6 +2292,20 @@ public class Main {
 "#
             .to_owned(),
         )),
+        "kotlin" => {
+            files.push((
+                "Main.kt".to_owned(),
+                r#"import java.io.File
+
+fun main(args: Array<String>) {
+    val name = if (args.isNotEmpty()) args[0] else "world"
+    println("Hello, $name!")
+    print(File("data.txt").readText())
+}
+"#
+                .to_owned(),
+            ));
+        }
         "csharp" => {
             files.push((
                 "Program.cs".to_owned(),
@@ -2648,6 +2803,7 @@ fn language_row(language: &str) -> Option<&'static LanguageRow> {
         "perl" => row.name == "Perl",
         "php" => row.name == "PHP",
         "java" => row.name == "Java",
+        "kotlin" => row.name == "Kotlin",
         "csharp" => row.name == "C#",
         "dart" => row.name == "Dart",
         "go" => row.name == "Go",
@@ -2733,6 +2889,15 @@ const LANGUAGES: &[LanguageRow] = &[
         install: "brew install openjdk | apt-get install default-jdk | https://adoptium.net",
         probes: &[&["java", "-version"], &["javac", "-version"]],
         all_probes: true,
+    },
+    LanguageRow {
+        name: "Kotlin",
+        extensions: ".kt",
+        startup: "Main.kt, main.kt, or the only .kt",
+        tool: "kotlinc (kotlin)",
+        install: "brew install kotlin | SDKMAN | https://kotlinlang.org/docs/command-line.html",
+        probes: &[&["kotlinc", "-version"], &["kotlin", "-version"]],
+        all_probes: false,
     },
     LanguageRow {
         name: "C#",

@@ -107,6 +107,21 @@ Hello, ciao!
 hello from data.txt
 ```
 
+## Kotlin
+
+```sh
+ow new esempio --lang kotlin
+ow compile esempio
+ow run esempio.ow -- ciao
+```
+
+Output atteso:
+
+```text
+Hello, ciao!
+hello from data.txt
+```
+
 ## C#
 
 ```sh
