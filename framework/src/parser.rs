@@ -330,21 +330,35 @@ fn validate_statements(
             }
             Statement::Function {
                 params,
-                defaults: _,
+                defaults,
                 body,
                 line,
                 ..
             } => {
                 scopes.push(HashSet::new());
-                let current = scopes.last_mut().expect("root scope always exists");
-                for param in params {
+                let mut result = Ok(());
+                // A default value can use the parameters before it, so each one
+                // is checked with the earlier parameters already in scope. It
+                // also runs on every call, so a bad one must fail here rather
+                // than in the middle of a program.
+                for (param, default) in params.iter().zip(defaults.iter()) {
+                    if let Some(expression) = default {
+                        result = validate_expression(expression, scopes, functions);
+                        if result.is_err() {
+                            break;
+                        }
+                    }
+                    let current = scopes.last_mut().expect("root scope always exists");
                     if !current.insert(param.clone()) {
-                        return Err(Error::new(*line, format!("duplicate parameter `{param}`")));
+                        result = Err(Error::new(*line, format!("duplicate parameter `{param}`")));
+                        break;
                     }
                 }
-                let body_result = validate_statements(body, scopes, functions);
+                if result.is_ok() {
+                    result = validate_statements(body, scopes, functions);
+                }
                 scopes.pop();
-                body_result?;
+                result?;
             }
             Statement::Return { value, .. } => {
                 if let Some(value) = value {
@@ -490,15 +504,18 @@ impl Parser {
 
         while !self.is_at_end() && !(in_block && self.check(&TokenKind::RightBrace)) {
             if self.check(&TokenKind::RightBrace) {
-                return Err(Error::new(self.peek().line, "unexpected `}`"));
+                let token = self.peek();
+                return Err(Error::at(token.line, token.column, "unexpected `}`"));
             }
             statements.push(self.parse_statement()?);
             if !self.is_at_end()
                 && !(in_block && self.check(&TokenKind::RightBrace))
                 && !self.is_separator()
             {
-                return Err(Error::new(
-                    self.peek().line,
+                let token = self.peek();
+                return Err(Error::at(
+                    token.line,
+                    token.column,
                     "expected a newline or `;` between statements",
                 ));
             }
@@ -515,7 +532,7 @@ impl Parser {
         let token = self.advance().clone();
         let keyword = match token.kind {
             TokenKind::Identifier(keyword) => keyword,
-            _ => return Err(Error::new(token.line, "expected a statement")),
+            _ => return Err(Error::at(token.line, token.column, "expected a statement")),
         };
 
         match keyword.as_str() {
@@ -530,14 +547,16 @@ impl Parser {
             "for" => self.parse_for(token.line),
             "fn" => self.parse_function(token.line),
             "try" => self.parse_try(token.line),
-            "catch" => Err(Error::new(
+            "catch" => Err(Error::at(
                 token.line,
+                token.column,
                 "`catch` must follow a `try { ... }` block: try { ... } catch name { ... }",
             )),
             "return" => {
                 if self.function_depth == 0 {
-                    return Err(Error::new(
+                    return Err(Error::at(
                         token.line,
+                        token.column,
                         "`return` is only allowed inside a function",
                     ));
                 }
@@ -545,8 +564,9 @@ impl Parser {
             }
             "break" => {
                 if self.loop_depth == 0 {
-                    return Err(Error::new(
+                    return Err(Error::at(
                         token.line,
+                        token.column,
                         "`break` is only allowed inside a loop",
                     ));
                 }
@@ -554,15 +574,17 @@ impl Parser {
             }
             "continue" => {
                 if self.loop_depth == 0 {
-                    return Err(Error::new(
+                    return Err(Error::at(
                         token.line,
+                        token.column,
                         "`continue` is only allowed inside a loop",
                     ));
                 }
                 Ok(Statement::Continue { line: token.line })
             }
-            _ => Err(Error::new(
+            _ => Err(Error::at(
                 token.line,
+                token.column,
                 format!("unknown statement `{keyword}`"),
             )),
         }
@@ -572,7 +594,13 @@ impl Parser {
         let name_token = self.advance().clone();
         let name = match name_token.kind {
             TokenKind::Identifier(name) if !is_keyword(&name) => name,
-            _ => return Err(Error::new(name_token.line, "expected a variable name")),
+            _ => {
+                return Err(Error::at(
+                    name_token.line,
+                    name_token.column,
+                    "expected a variable name",
+                ))
+            }
         };
         self.consume(TokenKind::Equal, "expected `=` after variable name")?;
         let value = self.parse_expression()?;
@@ -637,14 +665,21 @@ impl Parser {
         let name_token = self.advance().clone();
         let name = match name_token.kind {
             TokenKind::Identifier(name) if !is_keyword(&name) => name,
-            _ => return Err(Error::new(name_token.line, "expected a loop variable")),
+            _ => {
+                return Err(Error::at(
+                    name_token.line,
+                    name_token.column,
+                    "expected a loop variable",
+                ))
+            }
         };
         let in_token = self.advance().clone();
         match in_token.kind {
             TokenKind::Identifier(keyword) if keyword == "in" => {}
             _ => {
-                return Err(Error::new(
+                return Err(Error::at(
                     in_token.line,
+                    in_token.column,
                     "expected `in` after the loop variable",
                 ));
             }
@@ -671,7 +706,13 @@ impl Parser {
         let name_token = self.advance().clone();
         let name = match name_token.kind {
             TokenKind::Identifier(name) if !is_keyword(&name) => name,
-            _ => return Err(Error::new(name_token.line, "expected a function name")),
+            _ => {
+                return Err(Error::at(
+                    name_token.line,
+                    name_token.column,
+                    "expected a function name",
+                ))
+            }
         };
         self.consume(TokenKind::LeftParen, "expected `(` after the function name")?;
         let mut params = Vec::new();
@@ -683,12 +724,17 @@ impl Parser {
                 let param = match param_token.kind {
                     TokenKind::Identifier(param) if !is_keyword(&param) => param,
                     _ => {
-                        return Err(Error::new(param_token.line, "expected a parameter name"));
+                        return Err(Error::at(
+                            param_token.line,
+                            param_token.column,
+                            "expected a parameter name",
+                        ));
                     }
                 };
                 if params.contains(&param) {
-                    return Err(Error::new(
+                    return Err(Error::at(
                         param_token.line,
+                        param_token.column,
                         format!("duplicate parameter `{param}`"),
                     ));
                 }
@@ -698,8 +744,9 @@ impl Parser {
                     Some(self.parse_expression()?)
                 } else {
                     if seen_default {
-                        return Err(Error::new(
+                        return Err(Error::at(
                             param_token.line,
+                            param_token.column,
                             format!(
                                 "parameter `{param}` without a default cannot follow one with a default"
                             ),
@@ -742,8 +789,9 @@ impl Parser {
         let catch_kw = match &catch_token.kind {
             TokenKind::Identifier(k) if k == "catch" => k.clone(),
             _ => {
-                return Err(Error::new(
+                return Err(Error::at(
                     catch_token.line,
+                    catch_token.column,
                     "missing `catch` block after `try`: try { ... } catch name { ... }",
                 ))
             }
@@ -754,8 +802,9 @@ impl Parser {
         let catch_name = match name_token.kind {
             TokenKind::Identifier(name) if !is_keyword(&name) => name,
             _ => {
-                return Err(Error::new(
+                return Err(Error::at(
                     name_token.line,
+                    name_token.column,
                     "expected a variable name after `catch`",
                 ))
             }
@@ -789,7 +838,12 @@ impl Parser {
         self.block_depth += 1;
         if self.block_depth > 128 {
             self.block_depth -= 1;
-            return Err(Error::new(self.peek().line, "block nesting limit exceeded"));
+            let token = self.peek();
+            return Err(Error::at(
+                token.line,
+                token.column,
+                "block nesting limit exceeded",
+            ));
         }
         let result = self.parse_statements(true);
         self.block_depth -= 1;
@@ -802,8 +856,10 @@ impl Parser {
 
     fn parse_precedence(&mut self, minimum_precedence: u8) -> Result<Expression, Error> {
         if self.expression_depth >= MAX_EXPRESSION_NESTING {
-            return Err(Error::new(
-                self.peek().line,
+            let token = self.peek();
+            return Err(Error::at(
+                token.line,
+                token.column,
                 "expression nesting limit exceeded",
             ));
         }
@@ -822,8 +878,10 @@ impl Parser {
                 break;
             }
             if operator_count >= MAX_EXPRESSION_NESTING {
-                return Err(Error::new(
-                    self.peek().line,
+                let token = self.peek();
+                return Err(Error::at(
+                    token.line,
+                    token.column,
                     "expression nesting limit exceeded",
                 ));
             }
@@ -846,8 +904,10 @@ impl Parser {
 
     fn parse_unary(&mut self) -> Result<Expression, Error> {
         if self.expression_depth >= MAX_EXPRESSION_NESTING {
-            return Err(Error::new(
-                self.peek().line,
+            let token = self.peek();
+            return Err(Error::at(
+                token.line,
+                token.column,
                 "expression nesting limit exceeded",
             ));
         }
@@ -983,7 +1043,11 @@ impl Parser {
             }
             _ => {
                 let token = self.advance().clone();
-                return Err(Error::new(token.line, "expected an expression"));
+                return Err(Error::at(
+                    token.line,
+                    token.column,
+                    "expected an expression",
+                ));
             }
         };
 
@@ -1053,7 +1117,8 @@ impl Parser {
             self.advance();
             Ok(())
         } else {
-            Err(Error::new(self.peek().line, message))
+            let token = self.peek();
+            Err(Error::at(token.line, token.column, message))
         }
     }
 

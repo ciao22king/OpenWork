@@ -104,16 +104,18 @@ impl Certificate {
         }
         let json = fs::read_to_string(path)
             .map_err(|error| format!("could not read {}: {error}", path.display()))?;
+        let fields = parse_object(&json)
+            .map_err(|message| format!("{}: {message}; run `ow compile` again", path.display()))?;
         let name =
-            string_field(&json, "certificate").ok_or_else(|| missing(path, "certificate"))?;
+            text_field(&fields, "certificate").ok_or_else(|| missing(path, "certificate"))?;
         if name != NAME {
             return Err(format!(
                 "{} is not an OpenWork certificate: expected the file written by `ow compile`",
                 path.display()
             ));
         }
-        let version =
-            number_field(&json, "format_version").ok_or_else(|| missing(path, "format_version"))?;
+        let version = number_field(&fields, "format_version")
+            .ok_or_else(|| missing(path, "format_version"))?;
         if !(MIN_FORMAT_VERSION..=FORMAT_VERSION).contains(&version) {
             return Err(format!(
                 "{} has format {version}, but this ow supports {MIN_FORMAT_VERSION} to {FORMAT_VERSION}: run `ow compile` again",
@@ -122,13 +124,13 @@ impl Certificate {
         }
         let certificate = Self {
             format_version: version,
-            app: string_field(&json, "app").ok_or_else(|| missing(path, "app"))?,
-            project: string_field(&json, "project").ok_or_else(|| missing(path, "project"))?,
-            size: number_field(&json, "size").ok_or_else(|| missing(path, "size"))?,
-            sha256: string_field(&json, "sha256").ok_or_else(|| missing(path, "sha256"))?,
-            created: string_field(&json, "created").ok_or_else(|| missing(path, "created"))?,
-            built_by: string_field(&json, "built_by").ok_or_else(|| missing(path, "built_by"))?,
-            signature: string_field(&json, "signature")
+            app: text_field(&fields, "app").ok_or_else(|| missing(path, "app"))?,
+            project: text_field(&fields, "project").ok_or_else(|| missing(path, "project"))?,
+            size: number_field(&fields, "size").ok_or_else(|| missing(path, "size"))?,
+            sha256: text_field(&fields, "sha256").ok_or_else(|| missing(path, "sha256"))?,
+            created: text_field(&fields, "created").ok_or_else(|| missing(path, "created"))?,
+            built_by: text_field(&fields, "built_by").ok_or_else(|| missing(path, "built_by"))?,
+            signature: text_field(&fields, "signature")
                 .ok_or_else(|| missing(path, "signature"))?,
         };
         if certificate.sha256.len() != 64
@@ -292,50 +294,187 @@ fn quote(value: &str) -> String {
     quoted
 }
 
-/// The text after `"key":` in the flat JSON object we write.
-fn field_start<'a>(json: &'a str, key: &str) -> Option<&'a str> {
-    let needle = format!("\"{key}\":");
-    let start = json.find(&needle)? + needle.len();
-    json.get(start..).map(str::trim_start)
+/// One value of the certificate object: text or a non-negative whole number.
+enum Field {
+    Text(String),
+    Number(u64),
 }
 
-/// Read a string field from the flat JSON object we write.
-fn string_field(json: &str, key: &str) -> Option<String> {
-    let rest = field_start(json, key)?;
-    let mut characters = rest.char_indices();
-    if characters.next()?.1 != '"' {
-        return None;
-    }
-    let mut value = String::new();
-    let mut escaped = false;
-    for (_, character) in characters {
-        if escaped {
-            value.push(match character {
-                'n' => '\n',
-                'r' => '\r',
-                't' => '\t',
-                other => other,
-            });
-            escaped = false;
-        } else if character == '\\' {
-            escaped = true;
-        } else if character == '"' {
-            return Some(value);
-        } else {
-            value.push(character);
+/// Read a text field. A field of another type counts as missing.
+fn text_field(fields: &[(String, Field)], key: &str) -> Option<String> {
+    fields.iter().find_map(|(name, value)| {
+        if name != key {
+            return None;
+        }
+        match value {
+            Field::Text(text) => Some(text.clone()),
+            Field::Number(_) => None,
+        }
+    })
+}
+
+/// Read a whole number field. A field of another type counts as missing.
+fn number_field(fields: &[(String, Field)], key: &str) -> Option<u64> {
+    fields.iter().find_map(|(name, value)| {
+        if name != key {
+            return None;
+        }
+        match value {
+            Field::Number(number) => Some(*number),
+            Field::Text(_) => None,
+        }
+    })
+}
+
+type Characters<'a> = std::iter::Peekable<std::str::CharIndices<'a>>;
+
+/// Parse the flat JSON object written by `to_json`.
+///
+/// The reader is strict on purpose: a duplicate key, a bad escape, a wrong
+/// value type or text after the object is refused, because a certificate that
+/// two programs read in two ways cannot protect anything.
+fn parse_object(json: &str) -> Result<Vec<(String, Field)>, String> {
+    let mut characters = json.char_indices().peekable();
+    skip_space(&mut characters);
+    expect(&mut characters, '{')?;
+    skip_space(&mut characters);
+    let mut fields: Vec<(String, Field)> = Vec::new();
+    if peek(&characters) == Some('}') {
+        characters.next();
+    } else {
+        loop {
+            skip_space(&mut characters);
+            let key = parse_string(&mut characters)?;
+            skip_space(&mut characters);
+            expect(&mut characters, ':')?;
+            skip_space(&mut characters);
+            let value = match peek(&characters) {
+                Some('"') => Field::Text(parse_string(&mut characters)?),
+                Some(character) if character.is_ascii_digit() => {
+                    Field::Number(parse_number(&mut characters)?)
+                }
+                _ => {
+                    return Err(format!(
+                        "`{key}` is not a string or a non-negative whole number"
+                    ))
+                }
+            };
+            if fields.iter().any(|(name, _)| name == &key) {
+                return Err(format!("`{key}` appears more than once"));
+            }
+            fields.push((key, value));
+            skip_space(&mut characters);
+            match characters.next().map(|(_, character)| character) {
+                Some(',') => continue,
+                Some('}') => break,
+                _ => return Err("expected `,` or `}` in the certificate".to_owned()),
+            }
         }
     }
-    None
+    skip_space(&mut characters);
+    if characters.next().is_some() {
+        return Err("unexpected text after the certificate object".to_owned());
+    }
+    Ok(fields)
 }
 
-/// Read a number field from the flat JSON object we write.
-fn number_field(json: &str, key: &str) -> Option<u64> {
-    let rest = field_start(json, key)?;
-    let digits: String = rest
-        .chars()
-        .take_while(|character| character.is_ascii_digit())
-        .collect();
-    digits.parse().ok()
+fn peek(characters: &Characters<'_>) -> Option<char> {
+    characters.clone().next().map(|(_, character)| character)
+}
+
+fn skip_space(characters: &mut Characters<'_>) {
+    while matches!(peek(characters), Some(' ' | '\t' | '\n' | '\r')) {
+        characters.next();
+    }
+}
+
+fn expect(characters: &mut Characters<'_>, wanted: char) -> Result<(), String> {
+    match characters.next().map(|(_, character)| character) {
+        Some(found) if found == wanted => Ok(()),
+        Some(found) => Err(format!("expected `{wanted}`, found `{found}`")),
+        None => Err(format!("expected `{wanted}`, found the end of the file")),
+    }
+}
+
+fn parse_string(characters: &mut Characters<'_>) -> Result<String, String> {
+    expect(characters, '"')?;
+    let mut value = String::new();
+    while let Some((_, character)) = characters.next() {
+        match character {
+            '"' => return Ok(value),
+            '\\' => {
+                let Some((_, escape)) = characters.next() else {
+                    return Err("unterminated escape in a string".to_owned());
+                };
+                match escape {
+                    '"' => value.push('"'),
+                    '\\' => value.push('\\'),
+                    '/' => value.push('/'),
+                    'b' => value.push('\u{8}'),
+                    'f' => value.push('\u{c}'),
+                    'n' => value.push('\n'),
+                    'r' => value.push('\r'),
+                    't' => value.push('\t'),
+                    'u' => value.push(parse_unicode_escape(characters)?),
+                    other => return Err(format!("unsupported escape `\\{other}`")),
+                }
+            }
+            control if (control as u32) < 0x20 => {
+                return Err("control character inside a string".to_owned())
+            }
+            other => value.push(other),
+        }
+    }
+    Err("unterminated string".to_owned())
+}
+
+/// Read the four hex digits of a `\u` escape, and a following low surrogate
+/// when the first code is a high surrogate.
+fn parse_unicode_escape(characters: &mut Characters<'_>) -> Result<char, String> {
+    let code = parse_hex4(characters)?;
+    let code = if (0xd800..=0xdbff).contains(&code) {
+        expect(characters, '\\')?;
+        expect(characters, 'u')?;
+        let low = parse_hex4(characters)?;
+        if !(0xdc00..=0xdfff).contains(&low) {
+            return Err(format!("`\\u{low:04x}` is not a low surrogate"));
+        }
+        0x10000 + ((code - 0xd800) << 10) + (low - 0xdc00)
+    } else {
+        code
+    };
+    char::from_u32(code).ok_or_else(|| format!("`\\u{code:04x}` is not a character"))
+}
+
+fn parse_hex4(characters: &mut Characters<'_>) -> Result<u32, String> {
+    let mut code = 0u32;
+    for _ in 0..4 {
+        let Some((_, digit)) = characters.next() else {
+            return Err("short `\\u` escape".to_owned());
+        };
+        let Some(value) = digit.to_digit(16) else {
+            return Err(format!("`{digit}` is not a hex digit in a `\\u` escape"));
+        };
+        code = code * 16 + value;
+    }
+    Ok(code)
+}
+
+fn parse_number(characters: &mut Characters<'_>) -> Result<u64, String> {
+    let mut digits = String::new();
+    while let Some((_, character)) = characters.clone().next() {
+        if !character.is_ascii_digit() {
+            break;
+        }
+        digits.push(character);
+        characters.next();
+    }
+    if digits.len() > 1 && digits.starts_with('0') {
+        return Err(format!("`{digits}` has a leading zero"));
+    }
+    digits
+        .parse()
+        .map_err(|_| format!("`{digits}` is not a whole number this ow can hold"))
 }
 
 /// The current time as `YYYY-MM-DDTHH:MM:SSZ`.
@@ -378,7 +517,7 @@ fn civil_from_days(days: i64) -> (i64, u32, u32) {
     (if month <= 2 { year + 1 } else { year }, month, day)
 }
 
-fn hex(bytes: &[u8]) -> String {
+pub(super) fn hex(bytes: &[u8]) -> String {
     const DIGITS: &[u8; 16] = b"0123456789abcdef";
     let mut text = String::with_capacity(bytes.len() * 2);
     for byte in bytes {
@@ -389,7 +528,7 @@ fn hex(bytes: &[u8]) -> String {
 }
 
 /// SHA-256 of the given bytes.
-fn digest(data: &[u8]) -> [u8; 32] {
+pub(super) fn digest(data: &[u8]) -> [u8; 32] {
     const ROUND: [u32; 64] = [
         0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4,
         0xab1c5ed5, 0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe,
@@ -632,7 +771,7 @@ mod tests {
         std::fs::write(&certificate_path, "{ this is not json").unwrap();
         let error = super::Certificate::read(&certificate_path).unwrap_err();
         assert!(
-            error.contains("missing or invalid `certificate`"),
+            error.contains("expected `\"`, found `t`") && error.contains("run `ow compile` again"),
             "{error}"
         );
 
@@ -776,15 +915,68 @@ mod tests {
         let app = directory.join("app.ow");
         std::fs::write(&app, b"print 1\n").unwrap();
         let certificate = Certificate::new("app.ow", "demo", b"print 1\n");
-        let json = certificate
-            .to_json()
-            .lines()
-            .filter(|line| !line.contains("\"signature\":"))
-            .collect::<Vec<_>>()
-            .join("\n");
-        std::fs::write(path_for(&app), json).unwrap();
+        let mut lines: Vec<String> = certificate.to_json().lines().map(str::to_owned).collect();
+        lines.retain(|line| !line.contains("\"signature\":"));
+        if lines.len() >= 2 {
+            let previous = lines.len() - 2;
+            lines[previous] = lines[previous].trim_end_matches(',').to_owned();
+        }
+        std::fs::write(path_for(&app), lines.join("\n")).unwrap();
         let error = super::Certificate::read(&path_for(&app)).unwrap_err();
-        assert!(error.contains("signature"), "{error}");
+        assert!(error.contains("missing or invalid `signature`"), "{error}");
+        let _ = std::fs::remove_dir_all(&directory);
+    }
+
+    #[test]
+    fn reads_unicode_escapes_in_a_certificate() {
+        let directory = new_directory("openwork-certificate-unicode-test");
+        let app = directory.join("app.ow");
+        std::fs::write(&app, b"print 1\n").unwrap();
+        let certificate = Certificate::new("app.ow", "caf\u{e9}", b"print 1\n");
+        // Write the project name as a JSON escape, as another writer may.
+        let escaped = certificate
+            .to_json()
+            .replace("\"project\": \"caf\u{e9}\"", "\"project\": \"caf\\u00e9\"");
+        std::fs::write(path_for(&app), escaped).unwrap();
+
+        let read = super::Certificate::read(&path_for(&app)).unwrap();
+
+        assert_eq!(read.project, "caf\u{e9}");
+        let _ = std::fs::remove_dir_all(&directory);
+    }
+
+    #[test]
+    fn rejects_duplicate_keys_and_trailing_text() {
+        let directory = new_directory("openwork-certificate-strict-json-test");
+        let app = directory.join("app.ow");
+        std::fs::write(&app, b"print 1\n").unwrap();
+        let certificate = Certificate::new("app.ow", "demo", b"print 1\n");
+        let json = certificate.to_json();
+
+        let duplicate = json.replace(
+            "\"project\": \"demo\",",
+            "\"project\": \"demo\", \"project\": \"other\",",
+        );
+        std::fs::write(path_for(&app), duplicate).unwrap();
+        let error = super::Certificate::read(&path_for(&app)).unwrap_err();
+        assert!(
+            error.contains("`project` appears more than once"),
+            "{error}"
+        );
+
+        let trailing = format!("{json}{{}}");
+        std::fs::write(path_for(&app), trailing).unwrap();
+        let error = super::Certificate::read(&path_for(&app)).unwrap_err();
+        assert!(
+            error.contains("unexpected text after the certificate object"),
+            "{error}"
+        );
+
+        let bad_escape = json.replace("\"demo\"", "\"de\\qmo\"");
+        std::fs::write(path_for(&app), bad_escape).unwrap();
+        let error = super::Certificate::read(&path_for(&app)).unwrap_err();
+        assert!(error.contains("unsupported escape"), "{error}");
+
         let _ = std::fs::remove_dir_all(&directory);
     }
 

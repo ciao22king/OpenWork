@@ -42,6 +42,14 @@ pub(crate) enum TokenKind {
 pub(crate) struct Token {
     pub(crate) kind: TokenKind,
     pub(crate) line: usize,
+    pub(crate) column: usize,
+}
+
+/// Column of a byte index, counted in characters from the start of its line.
+fn column_at(source: &str, index: usize) -> usize {
+    let index = index.min(source.len());
+    let line_start = source[..index].rfind('\n').map(|at| at + 1).unwrap_or(0);
+    source[line_start..index].chars().count() + 1
 }
 
 pub(crate) fn lex(source: &str) -> Result<Vec<Token>, Error> {
@@ -51,6 +59,8 @@ pub(crate) fn lex(source: &str) -> Result<Vec<Token>, Error> {
     let mut line = 1;
 
     while index < bytes.len() {
+        let start = index;
+        let column = column_at(source, start);
         match bytes[index] {
             b' ' | b'\t' => index += 1,
             b'\r' | b'\n' => {
@@ -60,6 +70,7 @@ pub(crate) fn lex(source: &str) -> Result<Vec<Token>, Error> {
                 tokens.push(Token {
                     kind: TokenKind::Newline,
                     line,
+                    column,
                 });
                 line += 1;
                 index += 1;
@@ -71,7 +82,7 @@ pub(crate) fn lex(source: &str) -> Result<Vec<Token>, Error> {
             }
             b'"' => {
                 let (kind, next_index) = lex_string(source, index, line)?;
-                tokens.push(Token { kind, line });
+                tokens.push(Token { kind, line, column });
                 index = next_index;
             }
             b'0'..=b'9' => {
@@ -89,13 +100,18 @@ pub(crate) fn lex(source: &str) -> Result<Vec<Token>, Error> {
                 }
                 let number = source[start..index]
                     .parse::<f64>()
-                    .map_err(|_| Error::new(line, "invalid number"))?;
+                    .map_err(|_| Error::at(line, column, "invalid number"))?;
                 if !number.is_finite() {
-                    return Err(Error::new(line, "number is outside the supported range"));
+                    return Err(Error::at(
+                        line,
+                        column,
+                        "number is outside the supported range",
+                    ));
                 }
                 tokens.push(Token {
                     kind: TokenKind::Number(number),
                     line,
+                    column,
                 });
             }
             b'a'..=b'z' | b'A'..=b'Z' | b'_' => {
@@ -109,21 +125,34 @@ pub(crate) fn lex(source: &str) -> Result<Vec<Token>, Error> {
                 tokens.push(Token {
                     kind: TokenKind::Identifier(source[start..index].to_owned()),
                     line,
+                    column,
                 });
             }
-            b'+' => push(&mut tokens, TokenKind::Plus, line, &mut index),
-            b'-' => push(&mut tokens, TokenKind::Minus, line, &mut index),
-            b'*' => push(&mut tokens, TokenKind::Star, line, &mut index),
-            b'/' => push(&mut tokens, TokenKind::Slash, line, &mut index),
-            b'%' => push(&mut tokens, TokenKind::Percent, line, &mut index),
-            b'(' => push(&mut tokens, TokenKind::LeftParen, line, &mut index),
-            b')' => push(&mut tokens, TokenKind::RightParen, line, &mut index),
-            b'[' => push(&mut tokens, TokenKind::LeftBracket, line, &mut index),
-            b']' => push(&mut tokens, TokenKind::RightBracket, line, &mut index),
-            b'{' => push(&mut tokens, TokenKind::LeftBrace, line, &mut index),
-            b'}' => push(&mut tokens, TokenKind::RightBrace, line, &mut index),
-            b',' => push(&mut tokens, TokenKind::Comma, line, &mut index),
-            b';' => push(&mut tokens, TokenKind::Semicolon, line, &mut index),
+            b'+' => push(&mut tokens, TokenKind::Plus, line, column, &mut index),
+            b'-' => push(&mut tokens, TokenKind::Minus, line, column, &mut index),
+            b'*' => push(&mut tokens, TokenKind::Star, line, column, &mut index),
+            b'/' => push(&mut tokens, TokenKind::Slash, line, column, &mut index),
+            b'%' => push(&mut tokens, TokenKind::Percent, line, column, &mut index),
+            b'(' => push(&mut tokens, TokenKind::LeftParen, line, column, &mut index),
+            b')' => push(&mut tokens, TokenKind::RightParen, line, column, &mut index),
+            b'[' => push(
+                &mut tokens,
+                TokenKind::LeftBracket,
+                line,
+                column,
+                &mut index,
+            ),
+            b']' => push(
+                &mut tokens,
+                TokenKind::RightBracket,
+                line,
+                column,
+                &mut index,
+            ),
+            b'{' => push(&mut tokens, TokenKind::LeftBrace, line, column, &mut index),
+            b'}' => push(&mut tokens, TokenKind::RightBrace, line, column, &mut index),
+            b',' => push(&mut tokens, TokenKind::Comma, line, column, &mut index),
+            b';' => push(&mut tokens, TokenKind::Semicolon, line, column, &mut index),
             b'=' => {
                 let kind = if bytes.get(index + 1) == Some(&b'=') {
                     index += 1;
@@ -131,7 +160,7 @@ pub(crate) fn lex(source: &str) -> Result<Vec<Token>, Error> {
                 } else {
                     TokenKind::Equal
                 };
-                push(&mut tokens, kind, line, &mut index);
+                push(&mut tokens, kind, line, column, &mut index);
             }
             b'!' => {
                 let kind = if bytes.get(index + 1) == Some(&b'=') {
@@ -140,7 +169,7 @@ pub(crate) fn lex(source: &str) -> Result<Vec<Token>, Error> {
                 } else {
                     TokenKind::Bang
                 };
-                push(&mut tokens, kind, line, &mut index);
+                push(&mut tokens, kind, line, column, &mut index);
             }
             b'<' => {
                 let kind = if bytes.get(index + 1) == Some(&b'=') {
@@ -149,7 +178,7 @@ pub(crate) fn lex(source: &str) -> Result<Vec<Token>, Error> {
                 } else {
                     TokenKind::Less
                 };
-                push(&mut tokens, kind, line, &mut index);
+                push(&mut tokens, kind, line, column, &mut index);
             }
             b'>' => {
                 let kind = if bytes.get(index + 1) == Some(&b'=') {
@@ -158,12 +187,13 @@ pub(crate) fn lex(source: &str) -> Result<Vec<Token>, Error> {
                 } else {
                     TokenKind::Greater
                 };
-                push(&mut tokens, kind, line, &mut index);
+                push(&mut tokens, kind, line, column, &mut index);
             }
             b'.' if bytes.get(index + 1) == Some(&b'.') => {
                 tokens.push(Token {
                     kind: TokenKind::DotDot,
                     line,
+                    column,
                 });
                 index += 2;
             }
@@ -172,8 +202,9 @@ pub(crate) fn lex(source: &str) -> Result<Vec<Token>, Error> {
                     .chars()
                     .next()
                     .expect("valid UTF-8 boundary");
-                return Err(Error::new(
+                return Err(Error::at(
                     line,
+                    column,
                     format!("unexpected character `{character}`"),
                 ));
             }
@@ -182,8 +213,9 @@ pub(crate) fn lex(source: &str) -> Result<Vec<Token>, Error> {
                     .chars()
                     .next()
                     .expect("valid UTF-8 boundary");
-                return Err(Error::new(
+                return Err(Error::at(
                     line,
+                    column,
                     format!("unexpected character `{character}`"),
                 ));
             }
@@ -193,12 +225,13 @@ pub(crate) fn lex(source: &str) -> Result<Vec<Token>, Error> {
     tokens.push(Token {
         kind: TokenKind::Eof,
         line,
+        column: column_at(source, source.len()),
     });
     Ok(tokens)
 }
 
-fn push(tokens: &mut Vec<Token>, kind: TokenKind, line: usize, index: &mut usize) {
-    tokens.push(Token { kind, line });
+fn push(tokens: &mut Vec<Token>, kind: TokenKind, line: usize, column: usize, index: &mut usize) {
+    tokens.push(Token { kind, line, column });
     *index += 1;
 }
 
@@ -224,13 +257,21 @@ fn lex_string(source: &str, start: usize, line: usize) -> Result<(TokenKind, usi
             return Ok((TokenKind::String(current), i + 1));
         }
         if ch == '\n' || ch == '\r' {
-            return Err(Error::new(line, "string cannot contain a raw newline"));
+            return Err(Error::at(
+                line,
+                column_at(source, i),
+                "string cannot contain a raw newline",
+            ));
         }
         if ch == '\\' {
             // escape
             let next_start = i + ch.len_utf8();
             if next_start >= n {
-                return Err(Error::new(line, "unterminated string escape"));
+                return Err(Error::at(
+                    line,
+                    column_at(source, i),
+                    "unterminated string escape",
+                ));
             }
             let next = source[next_start..].chars().next().unwrap();
             match next {
@@ -262,10 +303,20 @@ fn lex_string(source: &str, start: usize, line: usize) -> Result<(TokenKind, usi
                         current.push('{');
                         i = after_dollar + 1;
                     } else {
-                        return Err(Error::new(line, "unsupported string escape"));
+                        return Err(Error::at(
+                            line,
+                            column_at(source, i),
+                            "unsupported string escape",
+                        ));
                     }
                 }
-                _ => return Err(Error::new(line, "unsupported string escape")),
+                _ => {
+                    return Err(Error::at(
+                        line,
+                        column_at(source, i),
+                        "unsupported string escape",
+                    ))
+                }
             }
             continue;
         }
@@ -301,8 +352,9 @@ fn lex_string(source: &str, start: usize, line: usize) -> Result<(TokenKind, usi
                             } else if c3 == '"' {
                                 break;
                             } else if c3 == '\n' || c3 == '\r' {
-                                return Err(Error::new(
+                                return Err(Error::at(
                                     line,
+                                    column_at(source, i),
                                     "string cannot contain a raw newline",
                                 ));
                             }
@@ -321,7 +373,11 @@ fn lex_string(source: &str, start: usize, line: usize) -> Result<(TokenKind, usi
                             i += c2.len_utf8();
                         }
                     } else if c2 == '\n' || c2 == '\r' {
-                        return Err(Error::new(line, "string cannot contain a raw newline"));
+                        return Err(Error::at(
+                            line,
+                            column_at(source, i),
+                            "string cannot contain a raw newline",
+                        ));
                     } else {
                         inner.push(c2);
                         i += c2.len_utf8();
@@ -336,7 +392,11 @@ fn lex_string(source: &str, start: usize, line: usize) -> Result<(TokenKind, usi
                 let toks = inner_tokens;
                 // ensure there is at least an expression before Eof
                 if toks.iter().all(|t| t.kind == TokenKind::Eof) {
-                    return Err(Error::new(line, "expected an expression"));
+                    return Err(Error::at(
+                        line,
+                        column_at(source, start + 2),
+                        "expected an expression",
+                    ));
                 }
                 segments.push(StringSegment::Expr(toks));
                 continue;
@@ -349,7 +409,11 @@ fn lex_string(source: &str, start: usize, line: usize) -> Result<(TokenKind, usi
         current.push(ch);
         i += ch.len_utf8();
     }
-    Err(Error::new(line, "unterminated string"))
+    Err(Error::at(
+        line,
+        column_at(source, start),
+        "unterminated string",
+    ))
 }
 
 #[cfg(test)]
@@ -442,13 +506,7 @@ mod tests {
     #[test]
     fn reports_a_bad_character_with_its_line() {
         let error = lex("print 1\n  @").unwrap_err();
-        assert_eq!(
-            error,
-            Error {
-                line: 2,
-                message: "unexpected character `@`".to_owned(),
-            }
-        );
+        assert_eq!(error, Error::at(2, 3, "unexpected character `@`"));
     }
 
     #[test]

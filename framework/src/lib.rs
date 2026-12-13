@@ -11,6 +11,9 @@ pub use runtime::{Runtime, Value, DEFAULT_EXECUTION_LIMIT};
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Error {
     pub line: usize,
+    /// Column of the error, counted in characters. Zero when the error has no
+    /// position inside a line, such as a runtime error.
+    pub column: usize,
     pub message: String,
 }
 
@@ -18,6 +21,15 @@ impl Error {
     pub(crate) fn new(line: usize, message: impl Into<String>) -> Self {
         Self {
             line,
+            column: 0,
+            message: message.into(),
+        }
+    }
+
+    pub(crate) fn at(line: usize, column: usize, message: impl Into<String>) -> Self {
+        Self {
+            line,
+            column,
             message: message.into(),
         }
     }
@@ -25,7 +37,15 @@ impl Error {
 
 impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "line {}: {}", self.line, self.message)
+        if self.column == 0 {
+            write!(f, "line {}: {}", self.line, self.message)
+        } else {
+            write!(
+                f,
+                "line {}, column {}: {}",
+                self.line, self.column, self.message
+            )
+        }
     }
 }
 
@@ -484,13 +504,7 @@ print total
     fn reports_syntax_errors_at_the_source_line() {
         let error = check("# heading\n\nprint \"unterminated").unwrap_err();
 
-        assert_eq!(
-            error,
-            Error {
-                line: 3,
-                message: "unterminated string".to_owned()
-            }
-        );
+        assert_eq!(error, Error::at(3, 7, "unterminated string"));
     }
 
     #[test]
@@ -621,10 +635,15 @@ if n == 1 {
     }
 
     #[test]
-    fn shows_error_and_value_text() {
+    fn error_text_shows_the_column_when_it_is_known() {
         let error = Error::new(3, "bad input");
         assert_eq!(error.to_string(), "line 3: bad input");
+        let error = Error::at(3, 5, "bad input");
+        assert_eq!(error.to_string(), "line 3, column 5: bad input");
+    }
 
+    #[test]
+    fn shows_error_and_value_text() {
         let value = Value::List(vec![
             Value::Number(1.0),
             Value::String("a".to_owned()),
@@ -1028,6 +1047,20 @@ if n == 1 {
             ),
             "102\n102\n"
         );
+    }
+
+    #[test]
+    fn validates_default_parameter_values() {
+        // A default value is checked like any other expression, so a bad call
+        // inside it fails before the program runs and cannot panic.
+        let error = check("fn f(a = len()) { return a }").unwrap_err();
+        assert!(error.message.contains("expects 1 argument"), "{}", error);
+
+        let error = check("fn f(a = missing) { return a }").unwrap_err();
+        assert!(error.message.contains("not defined"), "{}", error);
+
+        assert!(check("fn f(a = 1) { return a }").is_ok());
+        assert!(check("fn f(a, b = a + 1) { return b }").is_ok());
     }
 
     #[test]

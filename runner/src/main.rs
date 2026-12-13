@@ -43,12 +43,33 @@ fn main() -> ExitCode {
         }
     };
     match execute(&args) {
-        Ok(code) => ExitCode::from(code as u8),
+        Ok(code) => exit_code(code),
         Err(message) => {
             eprintln!("ow: {message}");
             ExitCode::FAILURE
         }
     }
+}
+
+/// Turn the exit code of an app into the exit code of `ow`.
+fn exit_code(code: i32) -> ExitCode {
+    match checked_exit_code(code) {
+        Ok(code) => ExitCode::from(code),
+        Err(message) => {
+            eprintln!("ow: {message}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+/// A process exit code holds one byte. A larger or negative code would wrap
+/// around and look like a completely different result, so it is refused.
+fn checked_exit_code(code: i32) -> Result<u8, String> {
+    u8::try_from(code).map_err(|_| {
+        format!(
+            "the app exited with code {code}, but a process exit code must be 0 to 255; exiting with 1 instead"
+        )
+    })
 }
 
 /// Read the arguments as text. `std::env::args` panics on a byte that is not
@@ -171,6 +192,38 @@ fn execute(args: &[String]) -> Result<i32, String> {
             if command == "run" && flag == "--list" && separator == "--" =>
         {
             run_file(path, program_args, false, true)
+        }
+        // `--list` and `--time` do not interfere: the listing is a normal run
+        // that also reports how long it took.
+        [command, first, second, path]
+            if command == "run"
+                && ((first == "--list" && second == "--time")
+                    || (first == "--time" && second == "--list")) =>
+        {
+            run_file(path, &[], true, true)
+        }
+        [command, path, first, second]
+            if command == "run"
+                && ((first == "--list" && second == "--time")
+                    || (first == "--time" && second == "--list")) =>
+        {
+            run_file(path, &[], true, true)
+        }
+        [command, first, second, path, separator, program_args @ ..]
+            if command == "run"
+                && ((first == "--list" && second == "--time")
+                    || (first == "--time" && second == "--list"))
+                && separator == "--" =>
+        {
+            run_file(path, program_args, true, true)
+        }
+        [command, path, first, second, separator, program_args @ ..]
+            if command == "run"
+                && ((first == "--list" && second == "--time")
+                    || (first == "--time" && second == "--list"))
+                && separator == "--" =>
+        {
+            run_file(path, program_args, true, true)
         }
         [command, files @ ..] if command == "check" && !files.is_empty() => check_files(files),
         [command, path] if command == "new" => create_file(path, "hello"),
@@ -403,7 +456,14 @@ fn find_project_dir(ow_path: &Path, project: &str, entry: &str) -> std::path::Pa
             }
         }
         if candidates.len() == 1 {
-            return candidates.remove(0);
+            let found = candidates.remove(0);
+            // Running a different folder than the one the wrapper names is
+            // surprising, so say which folder was used.
+            eprintln!(
+                "ow: warning: project folder `{project}` not found; using {}",
+                found.display()
+            );
+            return found;
         }
         let current = env::current_dir().ok();
         if let Some(current) = current {
@@ -418,7 +478,12 @@ fn find_project_dir(ow_path: &Path, project: &str, entry: &str) -> std::path::Pa
                     }
                 }
                 if current_candidates.len() == 1 {
-                    return current_candidates.remove(0);
+                    let found = current_candidates.remove(0);
+                    eprintln!(
+                        "ow: warning: project folder `{project}` not found; using {}",
+                        found.display()
+                    );
+                    return found;
                 }
             }
         }
@@ -538,10 +603,7 @@ fn run_java_project(
     let classes_dir = cache_root().join(format!("{:x}", hash)).join("java-app");
     let _build_lock = acquire_build_lock(&classes_dir)?;
     let marker = classes_dir.join(".compiled");
-    let needs_compile = !marker.exists()
-        || sources
-            .iter()
-            .any(|source| is_newer(source, &marker).unwrap_or(true));
+    let needs_compile = build_needed(&marker, &sources);
     if needs_compile {
         eprintln!("compiling Java project...");
         let start = Instant::now();
@@ -576,6 +638,7 @@ fn run_java_project(
             return Ok(1);
         }
         let _ = fs::write(&marker, b"");
+        write_build_stamp(&marker, &sources);
         eprintln!("compiled in {} ms", start.elapsed().as_millis());
     }
 
@@ -727,11 +790,9 @@ fn run_kotlin_project(
         let cache_root = cache_root().join(format!("{:x}", hash));
         let _ = fs::create_dir_all(&cache_root);
         let jar = cache_root.join("kotlin-app.jar");
+        note_project(&cache_root, &project_dir);
         let _build_lock = acquire_build_lock(&cache_root)?;
-        let needs_compile = !jar.exists()
-            || sources
-                .iter()
-                .any(|source| is_newer(source, &jar).unwrap_or(true));
+        let needs_compile = build_needed(&jar, &sources);
         if needs_compile {
             eprintln!("compiling Kotlin project...");
             let start = Instant::now();
@@ -757,6 +818,7 @@ fn run_kotlin_project(
             if !status.success() {
                 return Ok(1);
             }
+            write_build_stamp(&jar, &sources);
             eprintln!("compiled in {} ms", start.elapsed().as_millis());
         }
 
@@ -909,12 +971,9 @@ fn run_csharp_project(
     let hash = hasher.finish();
     let cache_dir = cache_root().join(format!("{:x}", hash));
     let marker = cache_dir.join("csharp-built");
+    note_project(&cache_dir, &project_dir);
     let _build_lock = acquire_build_lock(&cache_dir)?;
-    let needs_build = !marker.exists()
-        || inputs
-            .iter()
-            .any(|source| is_newer(source, &marker).unwrap_or(true));
-    if needs_build {
+    if build_needed(&marker, &inputs) {
         eprintln!("building C# project...");
         let start = Instant::now();
         let status = std::process::Command::new("dotnet")
@@ -938,6 +997,7 @@ fn run_csharp_project(
             return Ok(1);
         }
         let _ = fs::write(&marker, b"");
+        write_build_stamp(&marker, &inputs);
         eprintln!("built in {} ms", start.elapsed().as_millis());
     }
 
@@ -1557,11 +1617,9 @@ fn run_typescript_project(
     let _ = fs::create_dir_all(&cache_root);
     let out_dir = cache_root.join("ts-app");
     let marker = cache_root.join("ts-compiled");
+    note_project(&cache_root, &project_dir);
     let _build_lock = acquire_build_lock(&cache_root)?;
-    let needs_compile = !marker.exists()
-        || sources
-            .iter()
-            .any(|source| is_newer(source, &marker).unwrap_or(true));
+    let needs_compile = build_needed(&marker, &sources);
     if needs_compile {
         eprintln!("compiling TypeScript project...");
         let start = Instant::now();
@@ -1598,6 +1656,7 @@ fn run_typescript_project(
             return Ok(1);
         }
         let _ = fs::write(&marker, b"");
+        write_build_stamp(&marker, &sources);
         eprintln!("compiled in {} ms", start.elapsed().as_millis());
     }
 
@@ -1666,11 +1725,7 @@ fn run_go_project(
     }
     let binary = cache_binary(&project_dir, "go-app");
     let _build_lock = acquire_build_lock(binary.parent().unwrap_or(&project_dir))?;
-    let needs_build = !binary.exists()
-        || inputs
-            .iter()
-            .any(|source| is_newer(source, &binary).unwrap_or(true));
-    if needs_build {
+    if build_needed(&binary, &inputs) {
         eprintln!("compiling Go project...");
         let start = Instant::now();
         let mut command = std::process::Command::new("go");
@@ -1702,6 +1757,7 @@ fn run_go_project(
         if !status.success() {
             return Ok(1);
         }
+        write_build_stamp(&binary, &inputs);
         eprintln!("compiled in {} ms", start.elapsed().as_millis());
     }
 
@@ -1734,7 +1790,12 @@ fn collect_sources(project_dir: &Path, extensions: &[&str]) -> Vec<std::path::Pa
         };
         for entry in entries.flatten() {
             let path = entry.path();
-            if path.is_dir() {
+            // `file_type` does not follow a symbolic link, so a link back to a
+            // parent folder cannot make this walk run forever.
+            let Ok(file_type) = entry.file_type() else {
+                continue;
+            };
+            if file_type.is_dir() {
                 let name = entry.file_name();
                 let name = name.to_string_lossy();
                 if name.starts_with('.')
@@ -1746,7 +1807,7 @@ fn collect_sources(project_dir: &Path, extensions: &[&str]) -> Vec<std::path::Pa
                     continue;
                 }
                 visit(&path, extensions, found);
-            } else if path.is_file() {
+            } else if file_type.is_file() {
                 if let Some(extension) = path.extension().and_then(|ext| ext.to_str()) {
                     if extensions.contains(&extension) {
                         found.push(path);
@@ -1791,12 +1852,61 @@ fn cache_binary(project_dir: &Path, label: &str) -> std::path::PathBuf {
     let hash = hasher.finish();
     let dir = cache_root().join(format!("{:x}", hash));
     let _ = fs::create_dir_all(&dir);
+    note_project(&dir, project_dir);
+    prune_stale_cache_once(&dir);
     let name = if cfg!(windows) {
         format!("{}.exe", label)
     } else {
         label.to_owned()
     };
     dir.join(name)
+}
+
+/// Record which project a cache folder belongs to.
+///
+/// The folder name is a hash of the project path, so a moved project gets a
+/// new folder. The recorded path lets a later run remove the old one.
+fn note_project(dir: &Path, project_dir: &Path) {
+    let _ = fs::create_dir_all(dir);
+    let _ = fs::write(
+        dir.join("project"),
+        project_dir.to_string_lossy().as_bytes(),
+    );
+}
+
+static PRUNED_CACHE: AtomicBool = AtomicBool::new(false);
+
+/// Remove old project folders once per run.
+fn prune_stale_cache_once(keep: &Path) {
+    if PRUNED_CACHE.swap(true, Ordering::Relaxed) {
+        return;
+    }
+    prune_stale_cache(&cache_root(), keep);
+}
+
+/// Remove cache folders whose project folder no longer exists. A folder that
+/// still has a build lock belongs to a running build and is left alone.
+fn prune_stale_cache(root: &Path, keep: &Path) {
+    let Ok(entries) = fs::read_dir(root) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if !path.is_dir() || path == keep {
+            continue;
+        }
+        let Ok(recorded) = fs::read_to_string(path.join("project")) else {
+            continue;
+        };
+        let project = recorded.trim();
+        if project.is_empty() || Path::new(project).is_dir() {
+            continue;
+        }
+        if path.join(".build.lock").exists() {
+            continue;
+        }
+        let _ = fs::remove_dir_all(&path);
+    }
 }
 
 /// A simple file lock used to serialize builds that share one cache directory.
@@ -1811,6 +1921,12 @@ impl Drop for BuildLock {
 }
 
 fn acquire_build_lock(dir: &Path) -> Result<BuildLock, String> {
+    acquire_build_lock_with_timeout(dir, 120_000)
+}
+
+/// Wait at most `timeout_ms` for the lock, then fail instead of waiting
+/// forever or stealing a lock that another build still holds.
+fn acquire_build_lock_with_timeout(dir: &Path, timeout_ms: u64) -> Result<BuildLock, String> {
     let path = dir.join(".build.lock");
     fs::create_dir_all(dir).map_err(|error| {
         format!(
@@ -1847,9 +1963,11 @@ fn acquire_build_lock(dir: &Path) -> Result<BuildLock, String> {
                 }
                 std::thread::sleep(std::time::Duration::from_millis(10));
                 waited += 10;
-                if waited > 120_000 {
-                    let _ = fs::remove_file(&path);
-                    waited = 0;
+                if waited >= timeout_ms {
+                    return Err(format!(
+                        "timed out after {timeout_ms} ms waiting for the build lock {}: another build is still running, or the file is left over and can be removed",
+                        path.display()
+                    ));
                 }
             }
         }
@@ -1893,10 +2011,7 @@ fn run_c_project(
     }
     let binary = cache_binary(&project_dir, "c-app");
     let _build_lock = acquire_build_lock(binary.parent().unwrap_or(&project_dir))?;
-    let needs_compile = !binary.exists()
-        || sources
-            .iter()
-            .any(|source| is_newer(source, &binary).unwrap_or(true));
+    let needs_compile = build_needed(&binary, &sources);
     if needs_compile {
         eprintln!("compiling C project...");
         let start = Instant::now();
@@ -1929,6 +2044,7 @@ fn run_c_project(
         if !status.success() {
             return Ok(1);
         }
+        write_build_stamp(&binary, &sources);
         eprintln!("compiled in {} ms", start.elapsed().as_millis());
     }
     let mut command = std::process::Command::new(&binary);
@@ -1984,10 +2100,7 @@ fn run_cpp_project(
     }
     let binary = cache_binary(&project_dir, "cpp-app");
     let _build_lock = acquire_build_lock(binary.parent().unwrap_or(&project_dir))?;
-    let needs_compile = !binary.exists()
-        || sources
-            .iter()
-            .any(|source| is_newer(source, &binary).unwrap_or(true));
+    let needs_compile = build_needed(&binary, &sources);
     if needs_compile {
         eprintln!("compiling C++ project...");
         let start = Instant::now();
@@ -2021,6 +2134,7 @@ fn run_cpp_project(
         if !status.success() {
             return Ok(1);
         }
+        write_build_stamp(&binary, &sources);
         eprintln!("compiled in {} ms", start.elapsed().as_millis());
     }
     let mut command = std::process::Command::new(&binary);
@@ -2107,15 +2221,10 @@ fn run_rust_project(
             inputs.push(cargo_lock);
         }
         let binary = cargo_binary_path(&project_dir);
-        let needs_build = binary
-            .as_ref()
-            .map(|path| {
-                !path.exists()
-                    || inputs
-                        .iter()
-                        .any(|source| is_newer(source, path).unwrap_or(true))
-            })
-            .unwrap_or(true);
+        let needs_build = match &binary {
+            Some(path) => build_needed(path, &inputs),
+            None => true,
+        };
         if needs_build {
             eprintln!("building Rust project...");
             let start = Instant::now();
@@ -2136,6 +2245,9 @@ fn run_rust_project(
                 })?;
             if !build_status.success() {
                 return Ok(1);
+            }
+            if let Some(path) = &binary {
+                write_build_stamp(path, &inputs);
             }
             eprintln!("built in {} ms", start.elapsed().as_millis());
         }
@@ -2180,13 +2292,12 @@ fn run_rust_project(
     // Two `ow run` calls can compile the same file at the same time. The lock
     // makes the second wait, so neither reads a half-written binary.
     let _build_lock = acquire_build_lock(binary.parent().unwrap_or(&project_dir))?;
-    let source = &sources[0];
-    let needs_compile = !binary.exists() || is_newer(source, &binary).unwrap_or(true);
+    let needs_compile = build_needed(&binary, &sources);
     if needs_compile {
         eprintln!("compiling Rust project...");
         let start = Instant::now();
         let status = std::process::Command::new(compiler)
-            .arg(source)
+            .arg(&sources[0])
             .arg("-o")
             .arg(&binary)
             .current_dir(&project_dir)
@@ -2203,6 +2314,7 @@ fn run_rust_project(
         if !status.success() {
             return Ok(1);
         }
+        write_build_stamp(&binary, &sources);
         eprintln!("compiled in {} ms", start.elapsed().as_millis());
     }
     let mut command = std::process::Command::new(&binary);
@@ -2221,11 +2333,50 @@ fn run_rust_project(
     Ok(status.code().unwrap_or(1))
 }
 
-/// Return true when `source` is newer than `binary`.
-fn is_newer(source: &Path, binary: &Path) -> Option<bool> {
-    let source_time = fs::metadata(source).ok()?.modified().ok()?;
-    let binary_time = fs::metadata(binary).ok()?.modified().ok()?;
-    Some(source_time > binary_time)
+/// Path of the file that records the build inputs next to an output file.
+fn stamp_path(output: &Path) -> PathBuf {
+    let mut name = output
+        .file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    name.push_str(".stamp");
+    output.with_file_name(name)
+}
+
+/// Fingerprint of the build inputs from their contents.
+///
+/// Dates alone are not enough: a file system with one-second timestamps can
+/// give an edited file the same date as the build, and then the old binary
+/// would run again. The contents change even when the date does not.
+fn fingerprint(inputs: &[PathBuf]) -> Option<String> {
+    let mut bytes = Vec::new();
+    for input in inputs {
+        bytes.extend_from_slice(input.to_string_lossy().as_bytes());
+        bytes.push(0);
+        let data = fs::read(input).ok()?;
+        bytes.extend_from_slice(&(data.len() as u64).to_be_bytes());
+        bytes.extend_from_slice(&certificate::digest(&data));
+    }
+    Some(certificate::hex(&certificate::digest(&bytes)))
+}
+
+/// True when the output is missing or was built from different input text.
+fn build_needed(output: &Path, inputs: &[PathBuf]) -> bool {
+    if !output.exists() {
+        return true;
+    }
+    let recorded = fs::read_to_string(stamp_path(output)).ok();
+    match (recorded, fingerprint(inputs)) {
+        (Some(recorded), Some(now)) => recorded.trim() != now,
+        _ => true,
+    }
+}
+
+/// Record the input text a build used, for the next `build_needed` call.
+fn write_build_stamp(output: &Path, inputs: &[PathBuf]) {
+    if let Some(now) = fingerprint(inputs) {
+        let _ = fs::write(stamp_path(output), now);
+    }
 }
 
 /// Read the project name, language and entry file from a generated wrapper.
@@ -2350,6 +2501,15 @@ fn report(path: &Path, source: &str, error: &openwork_framework::Error) -> Strin
     let mut message = format!("{}: {error}", path.display());
     if let Some(line) = source.lines().nth(error.line.saturating_sub(1)) {
         message.push_str(&format!("\n{:>5} | {}", error.line, line));
+        if error.column > 0 {
+            // Keep tabs so the caret lines up with the source text.
+            let indent: String = line
+                .chars()
+                .take(error.column - 1)
+                .map(|character| if character == '\t' { '\t' } else { ' ' })
+                .collect();
+            message.push_str(&format!("\n      | {indent}^"));
+        }
     }
     message
 }
@@ -2943,22 +3103,45 @@ fn compile_directory(directory: &str, output: Option<&str>, force: bool) -> Resu
     } else {
         None
     };
-    if force {
+    // Write both files under temporary names first, then move them into place.
+    // A failure here does not touch the old app or its certificate.
+    let previous_app = fs::read(&output_path).ok();
+    let temporary = output_path.with_file_name(format!("{app}.tmp"));
+    fs::write(&temporary, generated.as_bytes())
+        .map_err(|error| format!("could not write {}: {error}", temporary.display()))?;
+    let certificate_temporary =
+        certificate_path.with_file_name(format!("{}.tmp", certificate::FILE_NAME));
+    let signed = certificate::Certificate::new(&app, &project, generated.as_bytes());
+    if let Err(error) = fs::write(&certificate_temporary, signed.to_json()) {
+        let _ = fs::remove_file(&temporary);
+        return Err(format!(
+            "could not write {}: {error}",
+            certificate_path.display()
+        ));
+    }
+    if output_path.exists() {
         let _ = fs::remove_file(&output_path);
     }
-    let mut file = OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(&output_path)
-        .map_err(|error| format!("could not create {}: {error}", output_path.display()))?;
-    file.write_all(generated.as_bytes())
-        .map_err(|error| format!("could not write {}: {error}", output_path.display()))?;
-    drop(file);
-
-    let signed = certificate::Certificate::new(&app, &project, generated.as_bytes());
-    if let Err(error) = fs::write(&certificate_path, signed.to_json()) {
-        // Do not leave a `.ow` file that no certificate describes.
-        let _ = fs::remove_file(&output_path);
+    if let Err(error) = fs::rename(&temporary, &output_path) {
+        let _ = fs::remove_file(&temporary);
+        let _ = fs::remove_file(&certificate_temporary);
+        return Err(format!(
+            "could not create {}: {error}",
+            output_path.display()
+        ));
+    }
+    if let Err(error) = fs::rename(&certificate_temporary, &certificate_path) {
+        // Put the old app back, or remove the new one, so the folder always
+        // holds an app that its certificate describes.
+        match previous_app {
+            Some(bytes) => {
+                let _ = fs::write(&output_path, bytes);
+            }
+            None => {
+                let _ = fs::remove_file(&output_path);
+            }
+        }
+        let _ = fs::remove_file(&certificate_temporary);
         return Err(format!(
             "could not write {}: {error}",
             certificate_path.display()
@@ -3408,18 +3591,29 @@ fn print_help() {
         "OpenWork {} - cross-platform .ow app runner\n\
 \n\
 USAGE:\n\
-  ow run <file.ow> [-- <app arguments>]  Run an app\n\
+  ow run <file.ow> [--time] [-- <app arguments>]  Run an app\n\
+  ow run --list <file.ow> [--time]      Run a wrapper file as a plain .ow app and print its listing\n\
   ow run - [-- <app arguments>]         Run an app from standard input\n\
   ow check <file.ow>...                 Validate one or more apps\n\
   ow verify <file.ow>...                 Check apps against their certificate.json\n\
   ow info <file.ow>...                   Show the certificate of one or more apps\n\
-  ow languages [--json]                  List supported languages and tool availability\n\
+  ow languages [--json] [--wide]        List supported languages and tool availability\n\
   ow new <file.ow> [--template <name>]   Create a starter app (hello, loop, function, input)\n\
   ow new <directory> --lang <language>   Create a minimal project for one language\n\
   ow compile <directory> [-o <file.ow>] [--force] Create the .ow wrapper and its certificate\n\
   ow fmt <file.ow> [-w]                      Format an app (write in place with -w)\n\
   ow --version                          Show version\n\
-  ow --help                             Show this help",
+  ow --help                             Show this help\n\
+\n\
+OPTIONS:\n\
+  --time        Print the elapsed time on standard error\n\
+  --list        Do not start the project: run the wrapper itself, which prints\n\
+                the project name, language, entry file and source files\n\
+  --force       Replace an existing .ow file and its certificate\n\
+  --show-command Print the working directory and the command before running\n\
+\n\
+`--list` and `--time` can be used together; `--show-command` is accepted only\n\
+for a run of a project.",
         include_str!("../../go/cmd/ow-translate/VERSION").trim()
     ));
 }
@@ -3441,8 +3635,9 @@ mod tests {
         assert_eq!(framework_version, version);
     }
     use super::{
-        execute, format_source, java_main_class, parse_let, project_name, quote_wrapper, report,
-        validate_extension,
+        acquire_build_lock_with_timeout, build_needed, checked_exit_code, collect_sources, execute,
+        format_source, java_main_class, parse_let, project_name, prune_stale_cache, quote_wrapper,
+        report, validate_extension, write_build_stamp,
     };
     use std::path::Path;
 
@@ -3508,6 +3703,72 @@ mod tests {
 
         assert!(result.is_err());
         assert!(!app.exists());
+        let _ = std::fs::remove_dir_all(&directory);
+    }
+
+    #[test]
+    fn keeps_the_old_app_when_the_certificate_cannot_be_written() {
+        let directory = std::env::temp_dir().join("openwork-old-app-restore-test");
+        let _ = std::fs::remove_dir_all(&directory);
+        std::fs::create_dir_all(&directory).unwrap();
+        std::fs::write(directory.join("hello.py"), "print('hi')\n").unwrap();
+        let app = directory.join("demo.ow");
+        execute(&[
+            "compile".to_owned(),
+            directory.to_string_lossy().into_owned(),
+            "-o".to_owned(),
+            app.to_string_lossy().into_owned(),
+        ])
+        .unwrap();
+        let before = std::fs::read(&app).unwrap();
+
+        // Make the certificate path unusable, then force a new compile.
+        let certificate_path = directory.join("certificate.json");
+        std::fs::remove_file(&certificate_path).unwrap();
+        std::fs::create_dir(&certificate_path).unwrap();
+        let result = execute(&[
+            "compile".to_owned(),
+            directory.to_string_lossy().into_owned(),
+            "-o".to_owned(),
+            app.to_string_lossy().into_owned(),
+            "--force".to_owned(),
+        ]);
+
+        assert!(result.is_err());
+        assert_eq!(std::fs::read(&app).unwrap(), before);
+        let _ = std::fs::remove_dir_all(&directory);
+    }
+
+    #[test]
+    fn runs_a_listing_with_time() {
+        let directory = std::env::temp_dir().join("openwork-list-time-test");
+        let _ = std::fs::remove_dir_all(&directory);
+        std::fs::create_dir_all(&directory).unwrap();
+        std::fs::write(directory.join("a.py"), "print('a')\n").unwrap();
+        let app = directory.join("demo.ow");
+        execute(&[
+            "compile".to_owned(),
+            directory.to_string_lossy().into_owned(),
+            "-o".to_owned(),
+            app.to_string_lossy().into_owned(),
+        ])
+        .unwrap();
+        let path = app.to_string_lossy().into_owned();
+
+        assert!(execute(&[
+            "run".to_owned(),
+            "--list".to_owned(),
+            "--time".to_owned(),
+            path.clone()
+        ])
+        .is_ok());
+        assert!(execute(&[
+            "run".to_owned(),
+            "--time".to_owned(),
+            "--list".to_owned(),
+            path
+        ])
+        .is_ok());
         let _ = std::fs::remove_dir_all(&directory);
     }
 
@@ -3626,6 +3887,7 @@ mod tests {
     fn shows_the_source_line_for_errors() {
         let error = openwork_framework::Error {
             line: 2,
+            column: 0,
             message: "division by zero".to_owned(),
         };
 
@@ -3633,6 +3895,130 @@ mod tests {
 
         assert!(message.contains("app.ow: line 2: division by zero"));
         assert!(message.contains("    2 | print 1 / 0"));
+        assert!(!message.contains('^'));
+    }
+
+    #[test]
+    fn points_at_the_column_of_a_syntax_error() {
+        let error = openwork_framework::Error {
+            line: 2,
+            column: 9,
+            message: "unexpected character `@`".to_owned(),
+        };
+
+        let message = report(Path::new("app.ow"), "print 1\nprint 2 @\n", &error);
+
+        assert!(message.contains("line 2, column 9"));
+        assert!(message.contains("      |         ^"), "{message}");
+    }
+
+    #[test]
+    fn refuses_an_exit_code_that_does_not_fit_in_a_byte() {
+        assert_eq!(checked_exit_code(0), Ok(0));
+        assert_eq!(checked_exit_code(255), Ok(255));
+        assert!(checked_exit_code(256).is_err());
+        assert!(checked_exit_code(-1).is_err());
+        assert!(checked_exit_code(300).unwrap_err().contains("0 to 255"));
+    }
+
+    #[test]
+    fn rebuilds_when_the_input_changed_without_a_newer_date() {
+        let directory = std::env::temp_dir().join("openwork-stamp-test");
+        let _ = std::fs::remove_dir_all(&directory);
+        std::fs::create_dir_all(&directory).unwrap();
+        let source = directory.join("main.py");
+        let binary = directory.join("app");
+        std::fs::write(&source, "print(1)\n").unwrap();
+        std::fs::write(&binary, b"").unwrap();
+        write_build_stamp(&binary, std::slice::from_ref(&source));
+        assert!(!build_needed(&binary, std::slice::from_ref(&source)));
+
+        // Same size, same date: only the contents differ, as on a file system
+        // with one-second timestamps.
+        let date = std::fs::metadata(&source).unwrap().modified().unwrap();
+        std::fs::write(&source, "print(2)\n").unwrap();
+        let file = std::fs::File::options().write(true).open(&source).unwrap();
+        file.set_modified(date).unwrap();
+        assert!(build_needed(&binary, std::slice::from_ref(&source)));
+
+        let _ = std::fs::remove_dir_all(&directory);
+    }
+
+    #[test]
+    fn prunes_the_cache_folder_of_a_project_that_moved() {
+        let root = std::env::temp_dir().join("openwork-prune-test");
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("stale")).unwrap();
+        std::fs::create_dir_all(root.join("kept")).unwrap();
+        std::fs::write(
+            root.join("stale/project"),
+            root.join("gone-project").to_string_lossy().as_bytes(),
+        )
+        .unwrap();
+        std::fs::write(
+            root.join("kept/project"),
+            root.join("kept").to_string_lossy().as_bytes(),
+        )
+        .unwrap();
+
+        prune_stale_cache(&root, &root.join("kept"));
+
+        assert!(!root.join("stale").exists());
+        assert!(root.join("kept").exists());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_lock_that_stays_held_times_out() {
+        let directory = std::env::temp_dir().join("openwork-lock-timeout-test");
+        let _ = std::fs::remove_dir_all(&directory);
+        std::fs::create_dir_all(&directory).unwrap();
+        std::fs::write(directory.join(".build.lock"), b"").unwrap();
+
+        let error = match acquire_build_lock_with_timeout(&directory, 50) {
+            Ok(_) => panic!("the held lock must not be taken"),
+            Err(error) => error,
+        };
+
+        assert!(error.contains("timed out"), "{error}");
+        let _ = std::fs::remove_dir_all(&directory);
+    }
+
+    #[test]
+    fn a_lock_left_by_a_killed_build_is_removed() {
+        let directory = std::env::temp_dir().join("openwork-lock-stale-test");
+        let _ = std::fs::remove_dir_all(&directory);
+        std::fs::create_dir_all(&directory).unwrap();
+        let lock = directory.join(".build.lock");
+        std::fs::write(&lock, b"").unwrap();
+        let old = std::time::SystemTime::now() - std::time::Duration::from_secs(120);
+        std::fs::File::options()
+            .write(true)
+            .open(&lock)
+            .unwrap()
+            .set_modified(old)
+            .unwrap();
+
+        let held = acquire_build_lock_with_timeout(&directory, 50).unwrap();
+        drop(held);
+
+        assert!(acquire_build_lock_with_timeout(&directory, 50).is_ok());
+        let _ = std::fs::remove_dir_all(&directory);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_symlink_loop_does_not_make_the_scan_endless() {
+        let directory = std::env::temp_dir().join("openwork-symlink-loop-test");
+        let _ = std::fs::remove_dir_all(&directory);
+        std::fs::create_dir_all(directory.join("sub")).unwrap();
+        std::fs::write(directory.join("sub/a.c"), "int main(void){return 0;}\n").unwrap();
+        std::os::unix::fs::symlink(&directory, directory.join("sub/loop")).unwrap();
+
+        let found = collect_sources(&directory, &["c"]);
+
+        assert_eq!(found.len(), 1);
+        let _ = std::fs::remove_dir_all(&directory);
     }
 
     #[test]
@@ -3903,7 +4289,10 @@ mod tests {
             bad_output.to_string_lossy().into_owned(),
         ])
         .unwrap_err();
-        assert!(error.contains("could not create"));
+        assert!(
+            error.contains("could not create") || error.contains("could not write"),
+            "{error}"
+        );
         let _ = std::fs::remove_dir_all(&directory);
     }
 
