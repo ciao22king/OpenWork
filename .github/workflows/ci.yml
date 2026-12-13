@@ -35,7 +35,12 @@ jobs:
           go-version: "1.21"
       - name: Install Ruby, PHP and JDK (Ubuntu only)
         if: matrix.os == 'ubuntu-latest'
-        run: sudo apt-get update && sudo apt-get install -y ruby php-cli default-jdk dotnet-sdk-8.0 lua5.4
+        run: sudo apt-get update && sudo apt-get install -y ruby php-cli default-jdk lua5.4
+      - name: Set up .NET 8 (Ubuntu only)
+        if: matrix.os == 'ubuntu-latest'
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
       - name: Print tool versions (Ubuntu only)
         if: matrix.os == 'ubuntu-latest'
         run: |
@@ -252,7 +257,12 @@ jobs:
           go-version: "1.21"
       - name: Install Ruby, PHP and JDK (Ubuntu only)
         if: matrix.os == 'ubuntu-latest'
-        run: sudo apt-get update && sudo apt-get install -y ruby php-cli default-jdk dotnet-sdk-8.0 lua5.4
+        run: sudo apt-get update && sudo apt-get install -y ruby php-cli default-jdk lua5.4
+      - name: Set up .NET 8 (Ubuntu only)
+        if: matrix.os == 'ubuntu-latest'
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
       - name: Print tool versions (Ubuntu only)
         if: matrix.os == 'ubuntu-latest'
         run: |
