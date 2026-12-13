@@ -221,15 +221,19 @@ printf 'print("t")\n' >target/a.py
   fail "verify an app in another folder"
 
 # A project must not follow a link to a source outside the project.
-mkdir linkedproject linked-out
-printf 'print("inside")\n' >linkedproject/inside.py
-printf 'print("outside")\n' >away/outside.py
-ln -s ../away/outside.py linkedproject/outside.py 2>/dev/null || true
-"$OW" compile linkedproject -o linked-out/linkedproject.ow >/dev/null ||
-  fail "compile with a linked source fails"
-if [ -L linkedproject/outside.py ]; then
-  if "$OW" run linked-out/linkedproject.ow | grep -q 'outside.py'; then
-    fail "compile follows a linked source"
+# Windows (MSYS) may turn `ln -s` into a file copy, which changes the
+# project shape; skip the check there.
+if [ "$WINDOWS" = 0 ]; then
+  mkdir linkedproject linked-out
+  printf 'print("inside")\n' >linkedproject/inside.py
+  printf 'print("outside")\n' >away/outside.py
+  ln -s ../away/outside.py linkedproject/outside.py 2>/dev/null || true
+  "$OW" compile linkedproject -o linked-out/linkedproject.ow >/dev/null ||
+    fail "compile with a linked source fails"
+  if [ -L linkedproject/outside.py ]; then
+    if "$OW" run linked-out/linkedproject.ow | grep -q 'outside.py'; then
+      fail "compile follows a linked source"
+    fi
   fi
 fi
 
