@@ -174,16 +174,36 @@ jobs:
       - name: Run example projects for all languages
         shell: bash
         run: |
-          set -e
+          if [ -n "${{ matrix.target }}" ]; then
+            OW="target/${{ matrix.target }}/release/ow.exe"
+          else
+            OW="target/release/ow"
+            [ -f target/release/ow.exe ] && OW="target/release/ow.exe"
+          fi
+          failed=""
           for lang in python javascript ruby php java csharp go c cpp rust lua shell; do
-            rm -rf example-$lang
-            target/release/ow new example-$lang --lang $lang
-            target/release/ow compile example-$lang --force
-            out=$(target/release/ow run example-$lang.ow -- ciao)
+            rm -rf "example-$lang"
+            if ! "$OW" new "example-$lang" --lang "$lang"; then
+              failed="$failed $lang(new)"; continue
+            fi
+            if ! "$OW" compile "example-$lang" --force; then
+              failed="$failed $lang(compile)"; continue
+            fi
+            out=$("$OW" run "example-$lang.ow" -- ciao 2>/tmp/err-$lang) || true
             expected=$'Hello, ciao!\nhello from data.txt'
-            test "$out" = "$expected"
-            echo "example OK $lang"
+            if [ "$out" != "$expected" ]; then
+              failed="$failed $lang(run)"
+              echo "FAIL $lang"
+              echo "stdout: $out"
+              echo "stderr:"; cat /tmp/err-$lang
+            else
+              echo "example OK $lang"
+            fi
           done
+          if [ -n "$failed" ]; then
+            echo "::error::Failed:$failed"
+            exit 1
+          fi
 
       - name: Vet and test the Go translator
         working-directory: go
