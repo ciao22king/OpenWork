@@ -1513,9 +1513,9 @@ print sum
     fn interp_variable_and_number() {
         assert_eq!(
             run_output(
-                "let nome = \"Ciao\"\nprint \"buongiorno ${nome}, hai ${1 + 2} messaggi\"\n"
+                "let name = \"Ada\"\nprint \"good morning ${name}, you have ${1 + 2} messages\"\n"
             ),
-            "buongiorno Ciao, hai 3 messaggi\n"
+            "good morning Ada, you have 3 messages\n"
         );
     }
 

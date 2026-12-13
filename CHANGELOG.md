@@ -2,107 +2,113 @@
 
 ## Unreleased
 
-### Aggiunte
+### Added
 
-- Nuovo `ow new <cartella> --lang <linguaggio>` crea un progetto minimo funzionante per uno dei diciannove linguaggi supportati (python, javascript, typescript, ruby, perl, php, java, kotlin, csharp, swift, dart, go, c, cpp, rust, lua, r, elixir, shell): stampa un saluto, legge un argomento e il file `data.txt` del progetto. Per C# genera anche `app.csproj`; per Rust genera `Cargo.toml`; per Java genera `Main.java` senza package. Linguaggio sconosciuto: elenco dei valori validi ed exit 1. Cartella esistente e non vuota: errore chiaro, nessuna scrittura. Aggiunto `docs/esempi.md` con esempi copiabili.
+- New `ow new <folder> --lang <language>` creates a small runnable project for one of the nineteen supported languages (python, javascript, typescript, ruby, perl, php, java, kotlin, csharp, swift, dart, go, c, cpp, rust, lua, r, elixir, shell): it prints a greeting, reads one argument and the project `data.txt` file. For C# it also creates `app.csproj`; for Rust it creates `Cargo.toml`; for Java it creates `Main.java` without a package. Unknown language: the list of valid values and exit 1. Existing folder that is not empty: clear error, nothing written. Added `docs/esempi.md` with copy-paste examples.
+- New `ow languages` command (with `--json`, `--wide`) that lists the nineteen supported languages, their extensions, startup file, the tool they need, whether it is installed, and how to install it; output in wide columns, in blocks, or with TAB depending on the terminal.
+- `ow run --show-command` prints the working directory and the exact command on standard error.
+- Messages about a missing tool name the exact command that is missing.
+- `ow compile` prints the language it selected and the alternatives it ignored when the project holds more than one language.
+- `ow info` prints the language recorded in the wrapper and the tool it needs, with status `found`/`missing`.
+- `ow info` also prints the project folder the wrapper points to (`project dir`).
+- The wrapper uses format 4: it adds `let project_dir` with the path relative to the wrapper folder; formats 2 and 3 are still read.
+- Four languages added: TypeScript (compiled with `tsc`, run with `node`), Perl, Dart, and Kotlin (compiled with `kotlinc`/`java -jar`, or run with `kotlin`). Language order: Python, JavaScript, TypeScript, Ruby, Perl, PHP, Java, Kotlin, C#, Dart, Go, C, C++, Rust, Lua, Shell.
+- Three languages added: Swift (run with `swift <file>`, ignores `Package.swift`), R (run with `Rscript --vanilla`), and Elixir (run with `elixir`; compiled `.ex` files are not supported). Language order: Python, JavaScript, TypeScript, Ruby, Perl, PHP, Java, Kotlin, C#, Swift, Dart, Go, C, C++, Rust, Lua, R, Elixir, Shell.
+- `ow compile` records the language and the startup file; the wrapper uses format 3, which adds the language and startup block to format 2. For Python it chooses `main.py`, then `__main__.py`, then the only `.py`; for JavaScript `main.js`, then `index.js`, then `app.js`, then the only `.js`; for Ruby `main.rb`, then `app.rb`, then the only `.rb`; for PHP `main.php`, then `index.php`, then the only `.php`; for Java `Main.java` with `public static void main`, then the only `.java` with `main`; for C# it requires a `.csproj` file; for Lua `main.lua`, then `init.lua`, then the only `.lua`; for Shell `main.sh`, then `run.sh`, then the only `.sh`; for Go `main.go` with `package main` (`go run .`) or the only `.go` (`go run <file>`); for C `main.c` or the only `.c`; for C++ `main.cpp`, `main.cc`, or `main.cxx`, or the only C++ source; for Rust `Cargo.toml` (`cargo run --quiet`) or the only `.rs` (`rustc`). When it cannot decide, it says so and does not compile. In a project with more than one runnable language, the fixed order decides: Python, JavaScript, TypeScript, Ruby, Perl, PHP, Java, Kotlin, C#, Dart, Go, C, C++, Rust, Lua, Shell, and the wrapper records the choice.
+- `ow run project.ow` runs the Python, JavaScript, TypeScript, Ruby, Perl, PHP, Java, Kotlin, C#, Dart, Go, C, C++, Rust, Lua, or Shell project with its own interpreter or toolchain, compiling C, C++, and Rust first when needed, in the project folder, passing the arguments after `--`, connecting stdin/stdout/stderr, and returning the project exit code. `ow run --list project.ow` keeps the old listing. When the interpreter or compiler is missing, a clear message gives the install steps.
+- String interpolation: inside a string, `${...}` is the value of the expression turned into text as `str()` does. A `$` not followed by `{` stays `$`; `\${` writes a literal `${`.
+- `try { ... } catch name { ... }`: runs the first block and, when a runtime error occurs, runs the second with `name` bound to the error message (text). Syntax errors are not caught.
+- Default parameter values: `fn name(a, b = 10) { ... }`. A parameter with a default cannot come before one without; the default is evaluated on every call and can use earlier parameters and outer variables.
+- `contains(list, value)` and `index(list, value)`: search a list (equality by value, including nested lists). The names already worked on text; now they work on lists too.
+- `read(path)`: reads a file as text; a clear error with the path and the reason when the file is missing or unreadable.
+- `for x in list { ... }`: `for` also accepts a list; `x` is each element in order; an empty list runs the body zero times.
+- `split(text, separator)`: returns a list of strings; without a separator it splits on whitespace; an empty separator is an error.
+- `join(list, separator)`: joins a list into one string; values that are not strings use `str()`.
+- Syntax errors now report a column, and `ow run` prints a caret under the wrong character.
+- `--list` and `--time` can be used together.
 
-- Nuovo comando `ow languages` (con `--json`, `--wide`) che elenca i diciannove linguaggi supportati, le estensioni, il file di avvio, lo strumento necessario, se è presente e come installarlo; output a colonne larghe, a blocchi o TAB secondo il terminale.
-- `ow run --show-command` stampa su stderr la directory di lavoro e il comando esatto.
-- I messaggi di strumento mancante indicano il comando esatto che manca.
-- `ow compile` ora stampa il linguaggio scelto e le alternative ignorate quando il progetto contiene più linguaggi.
-- `ow info` stampa il linguaggio registrato nel wrapper e lo strumento necessario con stato `found`/`missing`.
-- `ow info` stampa anche la cartella del progetto a cui punta il wrapper (`project dir`).
-- Il wrapper passa al formato 4: aggiunge `let project_dir` con il percorso relativo alla cartella del wrapper; la lettura dei formati 2 e 3 resta supportata.
+### Fixed
 
-- Aggiunti quattro linguaggi: TypeScript (compilazione con `tsc`, esecuzione con `node`), Perl, Dart ed è Kotlin (compilazione con `kotlinc`/`java -jar` o esecuzione con `kotlin`). Ordine dei linguaggi aggiornato: Python, JavaScript, TypeScript, Ruby, Perl, PHP, Java, Kotlin, C#, Dart, Go, C, C++, Rust, Lua, Shell.
+- The wrapper no longer reads `${` in file and folder names as string interpolation: the translator and `ow compile` write `\${`, so a project in a folder named `café ${x}` works.
+- Wrapper fields with non-ASCII text (`let project = "café"`) are read as UTF-8: before, every byte became a separate character and `ow run` could not find the project folder.
+- A compile error no longer leaves the `.build.lock` file in the cache: before, the next `ow run` could wait up to 60 seconds. The lock is released when `cc`, `c++`, `rustc`, `go`, `tsc`, `javac`, `kotlinc`, or `dotnet` fail.
+- The build cache is per user (`<temp>/openwork/<user>/...`). An error other than "lock already exists", such as a folder without write permission, now fails `ow run` at once with a clear message instead of waiting forever. A lock that stays held makes the run fail after 120 seconds.
+- A single-file Rust build takes the build lock: two `ow run` calls no longer write the same binary.
+- `for i in 0..N` with N larger than the execution limit gives an error (`range is too large`) instead of allocating a huge list and running out of memory.
+- Swift: `Package.swift` is skipped by the scan, as the README says. A project with only `Package.swift` says clearly that it has no supported sources.
+- Java: the class with `public static void main` is chosen even when the file declares a helper class before it.
+- The R template and its test no longer print an empty last line: `cat(..., sep = "\n")` already writes the newline after the last line.
+- The Swift exit-code test imports `Foundation`, so `exit(7)` works on Linux too.
+- The R tests normalize line endings: on Windows R writes `\r\n`, so the suite stays green there too.
+- The CI `swift` job uses `ubuntu-24.04` (the release the Swift package is built for) and installs `libncurses6` only when it is missing.
+- The `compiles_with_force_flag_alone` test no longer uses `certificate.json` in the shared temporary folder: it no longer removes files of other processes and no longer fails when another test leaves a certificate there.
+- Default parameter values are validated like any other expression. A bad call inside a default, such as `fn f(a = len())`, was accepted at compile time and then crashed the interpreter when the function was called without that argument; it is now a compile error.
+- Source collection ignores symbolic links, so a link back to a parent folder can no longer make the scan run forever.
+- `ow compile` writes the `.ow` file and its certificate under temporary names and then moves them into place. A failed write no longer deletes the old app: the old app and certificate stay as they were.
+- A rebuild is decided from the contents of the inputs, not from file dates only. On a file system with one-second timestamps, an edit right after a build could keep the old binary; it cannot now.
+- Build cache folders of a project that moved are removed on a later run, and the folder records its project path.
+- The certificate is read as strict JSON: a duplicate key, an unknown escape such as `\q`, a wrong value type, a leading zero, or text after the object is an error with a clear message. `\u` escapes, including surrogate pairs, are decoded.
+- An exit code above 255 or below 0, possible on Windows, is reported instead of being wrapped into one byte (`ow` then exits with 1).
+- `ow run` prints a warning when it runs a sibling folder because the project folder in the wrapper is missing.
 
-- Aggiunti tre linguaggi: Swift (esecuzione interpretata con `swift <file>`, ignora `Package.swift`), R (esecuzione con `Rscript --vanilla`) ed Elixir (esecuzione con `elixir`, i file `.ex` compilati non sono supportati). Ordine dei linguaggi aggiornato: Python, JavaScript, TypeScript, Ruby, Perl, PHP, Java, Kotlin, C#, Swift, Dart, Go, C, C++, Rust, Lua, R, Elixir, Shell.
+### Tests and coverage
 
-- `ow compile` registra linguaggio e file di avvio del progetto; il wrapper passa al formato 3, che aggiunge al formato 2 il blocco con linguaggio e file di avvio. Per i progetti Python sceglie `main.py`, poi `__main__.py`, poi l'unico `.py`; per JavaScript sceglie `main.js`, poi `index.js`, poi `app.js`, poi l'unico `.js`; per Ruby sceglie `main.rb`, poi `app.rb`, poi l'unico `.rb`; per PHP sceglie `main.php`, poi `index.php`, poi l'unico `.php`; per Java sceglie `Main.java` con `public static void main`, poi l'unico `.java` con `main`; per C# richiede un file `.csproj`; per Lua sceglie `main.lua`, poi `init.lua`, poi l'unico `.lua`; per Shell sceglie `main.sh`, poi `run.sh`, poi l'unico `.sh`; per Go usa `main.go` con `package main` (`go run .`) oppure l'unico `.go` (`go run <file>`); per C usa `main.c` oppure l'unico `.c`; per C++ usa `main.cpp`, `main.cc` o `main.cxx`, oppure l'unico sorgente C++; per Rust usa `Cargo.toml` (`cargo run --quiet`) oppure l'unico `.rs` (`rustc`). Se non può decidere lo dice e non compila. In un progetto con più linguaggi eseguibili vince, in ordine fisso, Python, JavaScript, TypeScript, Ruby, Perl, PHP, Java, Kotlin, C#, Dart, Go, C, C++, Rust, Lua, Shell, e il wrapper registra la scelta.
-- `ow run progetto.ow` esegue il progetto Python, JavaScript, TypeScript, Ruby, Perl, PHP, Java, Kotlin, C#, Dart, Go, C, C++, Rust, Lua o Shell con il suo interprete/toolchain, compilando prima C, C++ e Rust se necessario, nella cartella del progetto, passando gli argomenti dopo `--`, collegando stdin/stdout/stderr e restituendo il codice di uscita del progetto. `ow run --list progetto.ow` mantiene il vecchio elenco. Se l'interprete o il compilatore manca, messaggio chiaro con istruzioni di installazione.
+- CI: on Ubuntu the versions of Python, Node.js, Ruby, PHP, JDK, Go, C, C++, Rust, and Bash are printed before the tests.
+- CI: a step fails when a language test is skipped on Ubuntu.
+- CI: a smoke test runs a real project for every supported language and compares output and exit code.
+- Automatic integration tests for Perl, TypeScript, Dart, and Kotlin in `runner/tests/new_languages.rs`: 31 tests (7 for Perl, 8 for TypeScript, 7 for Dart, 9 for Kotlin) that cover the normal case, arguments, a non-zero exit code, stdin, startup in a subfolder, a missing tool with a fake `PATH`, an ambiguous startup, a compile error (TypeScript and Kotlin), and two `.kt` files that use each other. They skip only when the tool is not available.
+- Automatic integration tests for Swift, R, and Elixir in `runner/tests/new_languages.rs`: 22 tests (7 for Swift, 7 for R, 8 for Elixir) that cover the normal case, arguments, a non-zero exit code, stdin, startup in a subfolder, a missing tool with a fake `PATH`, an ambiguous startup, and for Elixir the `.ex`-only case (clear error). They skip only when the tool is not available.
+- CI: the separate `sdks` job downloads and caches the Dart (3.14.3) and Kotlin (2.0.21) SDKs with `actions/cache`, then runs the real projects created by `ow new --lang dart` and `ow new --lang kotlin`, comparing the output.
+- Tests for the new behavior: error columns, exit codes, atomic compile, content fingerprints, cache pruning, lock timeout, symlink loop, strict certificate JSON, and `--list` with `--time`.
 
-- Interpolazione di stringhe: dentro una stringa, `${...}` vale il valore dell'espressione convertito in testo come `str()`. `$` non seguito da `{` resta `$`; `\${` scrive `${` letterale.
+### Fixed (older entries)
 
-- `try { ... } catch nome { ... }`: esegue il primo blocco e, se si verifica un errore di runtime, esegue il secondo con `nome` legato al messaggio dell'errore (stringa). Gli errori di sintassi non si catturano.
-- Valori predefiniti per i parametri di funzione: `fn nome(a, b = 10) { ... }`. Un parametro con predefinito non può precedere uno senza; il predefinito si valuta a ogni chiamata e può usare parametri precedenti e variabili esterne.
-- `contains(list, value)` e `index(list, value)`: ricerca in una lista (confronto per uguaglianza di valore, anche liste annidate). I nomi esistevano già per le stringhe; ora funzionano anche sulle liste.
-- `read(path)`: legge il contenuto di un file come stringa; errore con percorso e ragione se il file non esiste o non è leggibile.
-- `for x in lista { ... }`: il `for` accetta anche una lista; `x` è il valore di ogni elemento, in ordine; su lista vuota il corpo non gira.
-- `split(testo, separatore)`: restituisce una lista di stringhe; senza separatore divide sulle spaziature; separatore vuoto è errore.
-- `join(lista, separatore)`: unisce una lista in una stringa; gli elementi non stringa usano `str()`.
+- Go: `ow run` builds with `go build` into a cache and then runs the binary; the exit code arrives without the `exit status N` line on standard error, and a rebuild happens only when a source or `go.mod` changed.
+- Rust/Cargo: `ow run` checks the inputs before calling `cargo build`, so it does not print `building Rust project...` when nothing rebuilds.
+- `ow compile`: when `-o` points to a folder with a `certificate.json` of another app, it stops with a message that names the file in conflict and suggests `--force` or another folder; with `--force` it overwrites and says so.
+- The working directory is documented in the README: runnable projects use the project folder, while a `.ow` file run with `ow run file.ow` uses the current folder.
+- A `.ow` wrapper can be moved together with its project folder: `ow run` finds the folder even when it was renamed, uses the startup file as a hint, and rebuilds the cache when the real project path changes. When the folder is deleted, `ow run` prints `project directory not found` and asks to compile again. Old wrappers with absolute paths keep working while the folder exists.
 
-### Correzioni
+### Behavior changes
 
-- Il wrapper non interpreta più `${` nei nomi dei file e delle cartelle come interpolazione di stringa: il traduttore e `ow compile` scrivono `\${`, quindi un progetto in una cartella `café ${x}` funziona.
-- I campi del wrapper con caratteri non ASCII (`let project = "café"`) vengono letti come UTF-8: prima ogni byte diventava un carattere separato e `ow run` non trovava più la cartella del progetto.
-- Un errore di compilazione non lascia più il file `.build.lock` nella cache: prima la `ow run` successiva poteva attendere fino a 60 secondi. Il lock viene rilasciato anche quando `cc`, `c++`, `rustc`, `go`, `tsc`, `javac`, `kotlinc` o `dotnet` falliscono.
-- La cache di compilazione è per utente (`<temp>/openwork/<utente>/...`). Un errore diverso da "lock già esistente", per esempio una cartella senza permesso di scrittura, ora fa fallire subito `ow run` con un messaggio chiaro invece di attendere per sempre.
-- La compilazione di un singolo file Rust prende il lock di build: due `ow run` insieme non scrivono più lo stesso binario.
-- `for i in 0..N` con N più grande del limite di esecuzione dà un errore (`range is too large`) invece di allocare una lista enorme e finire la memoria.
-- Swift: `Package.swift` è ignorato nella scansione, come documentato nel README. Un progetto con solo `Package.swift` dice chiaramente che non ci sono sorgenti supportati.
-- Java: la classe con `public static void main` viene scelta anche quando il file dichiara prima una classe di supporto.
-- Il modello R e il suo test non stampano più una riga vuota in fondo: `cat(..., sep = "\n")` scrive già il ritorno a capo dopo l'ultima riga.
-- Il test Swift del codice di uscita importa `Foundation`, quindi `exit(7)` funziona anche su Linux.
-- I test R normalizzano le fine riga: su Windows R scrive `\r\n`, quindi la suite resta verde anche lì.
-- Il job CI `swift` usa `ubuntu-24.04` (la release per cui è costruito il pacchetto Swift) e installa `libncurses6` solo se manca.
-- Il test `compiles_with_force_flag_alone` non usa più `certificate.json` nella cartella temporanea condivisa: non cancella più file di altri processi e non fallisce quando un altro test lascia un certificato lì.
+- `input(prompt)`: the prompt is written to standard error instead of standard output.
 
-### Test e copertura
+### Bugs fixed
 
-- CI: su Ubuntu vengono stampate le versioni di Python, Node.js, Ruby, PHP, JDK, Go, C, C++, Rust e Bash prima dei test.
-- CI: un passo fallisce se un test di linguaggio viene saltato su Ubuntu.
-- CI: uno smoke test esegue un progetto vero per ognuno dei dieci linguaggi supportati (Python, JavaScript, Ruby, PHP, Java, Go, C, C++, Rust, Shell) e confronta output ed exit code.
-- Test di integrazione automatici per Perl, TypeScript, Dart e Kotlin in `runner/tests/new_languages.rs`: 31 test (7 per Perl, 8 per TypeScript, 7 per Dart, 9 per Kotlin) che coprono caso normale, argomenti, codice di uscita non zero, stdin, avvio in sottocartella, strumento mancante con PATH finto, avvio ambiguo, errore di compilazione (TypeScript e Kotlin) e due file `.kt` che si usano a vicenda. Saltano solo se lo strumento non è disponibile.
-- Test di integrazione automatici per Swift, R ed Elixir in `runner/tests/new_languages.rs`: 22 test (7 per Swift, 7 per R, 8 per Elixir) che coprono caso normale, argomenti, codice di uscita non zero, stdin, avvio in sottocartella, strumento mancante con PATH finto, avvio ambiguo, e per Elixir il caso con solo `.ex` (errore chiaro). Saltano solo se lo strumento non è disponibile.
-- CI: lavoro indipendente `sdks` scarica e mette in cache gli SDK di Dart (3.14.3) e Kotlin (2.0.21) con `actions/cache`, poi esegue i progetti veri creati con `ow new --lang dart` e `ow new --lang kotlin` confrontando l'output.
+- Recursion crash: nested function calls stop with an error after 384 calls, so the native stack cannot overflow.
+- `-0` is no longer printed as `-0`.
+- Error messages of `gcd`, `lcm`, `sqrt`, `pow`, and `clamp` are correct (invalid arguments, division by zero, domain).
+- `ow compile ... --force` no longer replaces the certificate of another app in the same folder.
+- `ow fmt file -w` writes the formatted file in the right place.
+- `--help` of the subcommands (`run`, `check`, `verify`, `info`, `new`, `compile`, `fmt`) shows the usage.
+- Arguments that are not UTF-8 are handled without a panic.
+- A closed pipe (broken pipe) is handled without a panic.
+- `sub` overflow is handled with an error instead of a panic.
+- `repeat` with a huge count is refused above 10 MB.
+- `ow-translate --help` and `-h` print the usage and exit with code 0; unknown options give `invalid option` instead of `stat <option>`.
 
-### Correzioni
+### Tests and coverage (older entries)
 
-- Go: `ow run` compila con `go build` in una cache e poi esegue il binario; il codice di uscita arriva senza la riga `exit status N` su stderr, e la ricompilazione avviene solo se un sorgente o `go.mod` è più nuovo.
-- Rust/Cargo: `ow run` controlla le date prima di chiamare `cargo build`, quindi non stampa `building Rust project...` quando non ricompila.
-- `ow compile`: quando `-o` punta a una cartella con un `certificate.json` di un'altra app, si ferma con un messaggio che nomina il file in conflitto e suggerisce `--force` o un'altra cartella; con `--force` sovrascrive e lo dice.
-- Documentata in README la directory di lavoro: i progetti eseguibili usano la cartella del progetto, mentre un `.ow` eseguito con `ow run file.ow` usa la cartella corrente.
-- Un wrapper `.ow` può essere spostato insieme alla sua cartella di progetto: `ow run` trova la cartella anche se è stata rinominata, usa il file di avvio come indizio e ricompila la cache quando cambia il percorso reale del progetto. Se la cartella viene cancellata, `ow run` stampa `project directory not found` e chiede di ricompilare. I wrapper vecchi con percorsi assoluti continuano a funzionare se la cartella esiste.
-
-### Modifiche di comportamento
-
-- `input(prompt)`: il prompt viene scritto su stderr invece che su stdout.
-
-### Bug corretti
-
-- Crash per ricorsione: le chiamate di funzione nidificate si fermano con errore dopo 384 chiamate, per non traboccare lo stack nativo.
-- `-0` non viene più stampato come `-0`.
-- Messaggi di errore di `gcd`, `lcm`, `sqrt`, `pow` e `clamp` corretti (argomenti non validi, divisione per zero, dominio).
-- `ow compile ... --force` non sovrascrive più il certificato di un'altra app nella stessa cartella.
-- `ow fmt file -w` scrive il file formattato al posto giusto.
-- `--help` dei sottocomandi (`run`, `check`, `verify`, `info`, `new`, `compile`, `fmt`) mostra l'uso.
-- Argomenti non UTF-8 gestiti senza panic.
-- Pipe chiusa (broken pipe) gestita senza panic.
-- Overflow di `sub` gestito con errore invece di panic.
-- `repeat` con conteggio enorme rifiutato sopra 10 MB.
-- `ow-translate --help` e `-h` stampano l'uso ed escono con codice 0; le opzioni sconosciute danno `invalid option` invece di `stat <opzione>`.
-
-### Test e copertura
-
-- Test del runner Rust per errori e casi limite (aritmetica, funzioni, liste, input, `open`, certificate).
-- Test end-to-end in `scripts/test-cli.sh` con controllo di codice di uscita e testo.
-- Copertura Go del traduttore portata da 89,1% a 98,9% statements.
-- Test di integrazione per il binario `ow-translate` (nessun argomento, `--help`, `-h`, `--version`, opzione sconosciuta, directory mancante, progetto vuoto, progetto valido).
-- Test FFI che chiama il traduttore vero su un piccolo progetto.
-- Confronto tra `ow --version` e `ow-translate --version` in CI.
+- Runner tests for errors and edge cases (arithmetic, functions, lists, input, `open`, certificate).
+- End-to-end tests in `scripts/test-cli.sh` that check exit codes and text.
+- Go coverage of the translator raised from 89.1% to 98.9% of statements.
+- Integration tests for the `ow-translate` binary (no arguments, `--help`, `-h`, `--version`, unknown option, missing directory, empty project, valid project).
+- An FFI test that calls the real translator on a small project.
+- CI compares `ow --version` and `ow-translate --version`.
 
 ### CI
 
-- Passo di installazione reale su Ubuntu e macOS: esegue lo script di setup in una cartella temporanea, poi chiama il binario installato con `--version` e `check` su un esempio.
-- Passo CI che confronta le versioni di `ow` e `ow-translate`.
-- Test Go e Rust eseguiti in CI su Linux, macOS e Windows.
+- A real install step on Ubuntu and macOS: it runs the setup script in a temporary folder, then calls the installed binary with `--version` and `check` on an example.
+- A CI step compares the versions of `ow` and `ow-translate`.
+- Go and Rust tests run in CI on Linux, macOS, and Windows.
 
-### Prestazioni
+### Performance
 
-- (nessuna misurazione di prestazioni in questo ciclo)
+- (no performance measurement in this cycle)
 
-### Documentazione
+### Documentation
 
-- README aggiornato con la riga di comando di `ow-translate`, i flag e i limiti (ricorsione 384 chiamate, numeri in doppia precisione, `%` col segno del primo numero).
-- Versione unica letta da `go/cmd/ow-translate/VERSION`; `ow` e `ow-translate` stampano la stessa versione.
-- `setup.sh` e `setup.ps1` verificano il risultato del comando `run`.
+- README updated with the `ow-translate` command line, its flags, and the limits (384 nested calls, double-precision numbers, `%` with the sign of the first number).
+- A single version is read from `go/cmd/ow-translate/VERSION`; `ow` and `ow-translate` print the same version.
+- `setup.sh` and `setup.ps1` check the result of the `run` command.
+- All documents, comments, CLI messages, and generated templates are in English.

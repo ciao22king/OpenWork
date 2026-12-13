@@ -1,30 +1,30 @@
-# Linguaggio OpenWork (`.ow`)
+# The OpenWork language (`.ow`)
 
-Guida di riferimento. Il codice gira su macOS, Linux e Windows con lo stesso binario `ow`.
+Reference guide. The code runs on macOS, Linux, and Windows with the same `ow` binary.
 
-## Installazione e primo programma
+## Install and first program
 
-Installa Rust 1.70+ e Go 1.21+, poi:
+Install Rust 1.70+ and Go 1.21+, then:
 
 ```sh
 cargo build --release
 ```
 
-Il binario è `target/release/ow` (su Windows `target/release/ow.exe`). Prova:
+The binary is `target/release/ow` (on Windows `target/release/ow.exe`). Try:
 
 ```ow
-print "Ciao, mondo!"
+print "Hello, world!"
 ```
 
-Esegui con:
+Run it with:
 
 ```sh
 ow run hello.ow
 ```
 
-## Variabili
+## Variables
 
-Le variabili sono legate al blocco in cui sono dichiarate. `let` dichiara, `set` aggiorna.
+A variable belongs to the block where it is declared. `let` declares it, `set` updates it.
 
 ```ow
 let limit = 3
@@ -36,55 +36,55 @@ while count < limit {
 }
 ```
 
-## Tipi
+## Types
 
-- **Numero**: virgola mobile a doppia precisione. I numeri interi sopra 9007199254740992 (2^53) perdono precisione.
-- **Testo**: sequenza di caratteri Unicode.
-- **Lista**: sequenza di valori tra parentesi quadre, per esempio `[1, 2, 3]`.
-- **Booleano**: `true` o `false`.
+- **Number**: double-precision floating point. Whole numbers above 9007199254740992 (2^53) lose precision.
+- **Text**: a sequence of Unicode characters.
+- **List**: a sequence of values in square brackets, for example `[1, 2, 3]`.
+- **Boolean**: `true` or `false`.
 
 ```ow
 let n = 42
-let t = "ciao"
+let t = "hello"
 let xs = [1, 2, 3]
 let ok = true
 print str(n) + " " + t + " " + str(len(xs)) + " " + str(ok)
 ```
 
-## Operatori
+## Operators
 
-Aritmetica: `+`, `-`, `*`, `/`, `%`. Confronto: `<`, `<=`, `>`, `>=`, `==`, `!=`. Booleani: `and`, `or`, `not`.
+Arithmetic: `+`, `-`, `*`, `/`, `%`. Comparison: `<`, `<=`, `>`, `>=`, `==`, `!=`. Boolean: `and`, `or`, `not`.
 
-`%` mantiene il segno del primo numero, come in C.
+`%` keeps the sign of the first number, as in C.
 
 ```ow
 print 7 % 3
 print -7 % 3
 ```
 
-`+` su due testi li concatena. `str(valore)` converte un valore in testo.
+`+` on two texts joins them. `str(value)` turns a value into text.
 
-## Interpolazione di stringhe
+## String interpolation
 
-Dentro una stringa, `${...}` vale il valore dell'espressione, convertito in testo come fa `str()`.
+Inside a string, `${...}` is the value of the expression, turned into text the same way `str()` does it.
 
 ```ow
-let nome = "Ciao"
-print "buongiorno ${nome}, hai ${1 + 2} messaggi"
+let name = "Ada"
+print "good morning ${name}, you have ${1 + 2} messages"
 ```
 
-`$` non seguito da `{` resta un `$` normale. Per scrivere `${` letterale si usa `\${`. Una `}` senza `${` prima resta normale. Se l'espressione dentro `${...}` è vuota o non valida, è un errore di sintassi con il numero di riga.
+A `$` that is not followed by `{` stays a normal `$`. To write a literal `${`, use `\${`. A `}` without a `${` before it stays normal. An empty or invalid expression inside `${...}` is a syntax error with its line number.
 
-## Istruzioni
+## Statements
 
 ### if
 
 ```ow
 let n = 5
 if n > 3 {
-  print "grande"
+  print "large"
 } else {
-  print "piccolo"
+  print "small"
 }
 ```
 
@@ -98,7 +98,7 @@ while i < 3 {
 }
 ```
 
-### for su intervallo
+### for over a range
 
 ```ow
 for i in 0..5 {
@@ -106,7 +106,7 @@ for i in 0..5 {
 }
 ```
 
-### for su lista
+### for over a list
 
 ```ow
 let xs = [10, 20, 30]
@@ -115,7 +115,7 @@ for x in xs {
 }
 ```
 
-### break e continue
+### break and continue
 
 ```ow
 let i = 0
@@ -127,19 +127,19 @@ while i < 5 {
 }
 ```
 
-## Funzioni
+## Functions
 
-I parametri sono posizionali. Si possono dare valori predefiniti, in fondo alla lista dei parametri.
+Parameters are positional. You can give default values, at the end of the parameter list.
 
 ```ow
-fn saluta(nome, titolo = "Sig.") {
-  return titolo + " " + nome
+fn greet(name, title = "Mr.") {
+  return title + " " + name
 }
-print saluta("Rossi")
-print saluta("Bianchi", "Dott.")
+print greet("Rossi")
+print greet("Bianchi", "Dr.")
 ```
 
-La ricorsione è permessa. Le chiamate annidate si fermano dopo 384, per non traboccare lo stack nativo.
+Recursion is allowed. Nested calls stop after 384, to keep the native stack safe.
 
 ```ow
 fn fib(n) {
@@ -149,109 +149,109 @@ fn fib(n) {
 print fib(10)
 ```
 
-## try e catch
+## try and catch
 
-`try { ... } catch nome { ... }` esegue il primo blocco. Se si verifica un errore di runtime, esegue il secondo con `nome` legato al messaggio dell'errore (un testo). Gli errori di sintassi non vengono catturati.
+`try { ... } catch name { ... }` runs the first block. If a runtime error occurs, it runs the second block with `name` bound to the error message (a text). Syntax errors are not caught.
 
 ```ow
 try {
-  print read("mancante.txt")
+  print read("missing.txt")
 } catch e {
-  print "non ho potuto leggere: " + e
+  print "could not read it: " + e
 }
 ```
 
-Un errore dentro una funzione chiamata dal `try` viene catturato. Un errore dentro il `catch` ferma il programma.
+An error inside a function called from the `try` block is caught. An error inside the `catch` block stops the program.
 
-## Input e output
+## Input and output
 
-`print` scrive su standard output. `input()` e `input(prompt)` leggono una riga da standard input; il prompt va su standard error.
+`print` writes to standard output. `input()` and `input(prompt)` read one line from standard input; the prompt goes to standard error.
 
 ```ow
 let line = input()
-print "hai scritto: " + line
+print "you wrote: " + line
 ```
 
-## Lettura di file
+## Reading files
 
-`read(percorso)` restituisce il contenuto di un file come testo. In caso di errore produce un errore di runtime.
+`read(path)` returns the contents of a file as text. On failure it raises a runtime error.
 
 ```ow
 try {
-  let t = read("dati.txt")
+  let t = read("data.txt")
   print t
 } catch e {
-  print "errore: " + e
+  print "error: " + e
 }
 ```
 
-## Gestione degli errori e codici di uscita
+## Errors and exit codes
 
-`ow check file.ow` valida il codice senza eseguirlo. `ow run` esegue. In caso di errore viene stampato il messaggio con la riga sorgente e il programma termina con codice 1.
+`ow check file.ow` validates the code without running it. `ow run` runs it. On an error, `ow` prints the message with the source line, and the program exits with code 1.
 
 ```ow
 try {
-  let x = num("non numero")
+  let x = num("not a number")
   print x
 } catch e {
-  print "errore catturato: " + e
+  print "caught: " + e
 }
 ```
 
-## Builtin
+## Built-ins
 
-### Testo
+### Text
 
-| Nome | Argomenti | Restituisce | Errore |
+| Name | Arguments | Returns | Error |
 | --- | --- | --- | --- |
-| `str(v)` | un valore | il valore come testo | mai |
-| `num(t)` | testo | il testo come numero | testo non numerico |
-| `upper(t)` | testo | testo in maiuscolo | argomento non testo |
-| `lower(t)` | testo | testo in minuscolo | argomento non testo |
-| `trim(t)` | testo | testo senza spazi ai bordi | argomento non testo |
-| `len(t)` | testo | numero di caratteri Unicode | argomento non testo o lista |
-| `contains(t, parte)` | due testi | `true` se `t` contiene `parte` | secondo argomento non testo |
-| `starts(t, prefisso)` | due testi | `true` se `t` inizia con `prefisso` | argomento non testo |
-| `ends(t, suffisso)` | due testi | `true` se `t` finisce con `suffisso` | argomento non testo |
-| `replace(t, da, a)` | tre testi | `t` con ogni `da` cambiato in `a` | argomento non testo |
-| `split(t)` / `split(t, sep)` | testo, separatore opzionale | lista di parti; senza separatore divide sugli spazi | separatore vuoto |
-| `join(lista, sep)` | lista, testo | testo ottenuto unendo gli elementi | primo argomento non lista |
-| `index(t, parte)` | due testi | posizione di `parte` in `t`, `-1` se assente | secondo argomento non testo |
-| `repeat(t, n)` | testo, numero | `t` ripetuto `n` volte | `n` negativo o non intero; risultato sopra 10 MB |
-| `sub(t, inizio, lunghezza)` | testo, due numeri | `lunghezza` caratteri di `t` da `inizio` | `inizio` o `lunghezza` negativi o non interi; fuori dal testo |
+| `str(v)` | a value | the value as text | never |
+| `num(t)` | text | the text as a number | text is not a number |
+| `upper(t)` | text | text in upper case | argument is not text |
+| `lower(t)` | text | text in lower case | argument is not text |
+| `trim(t)` | text | text without leading and trailing spaces | argument is not text |
+| `len(t)` | text | number of Unicode characters | argument is not text or a list |
+| `contains(t, part)` | two texts | `true` if `t` contains `part` | second argument is not text |
+| `starts(t, prefix)` | two texts | `true` if `t` starts with `prefix` | argument is not text |
+| `ends(t, suffix)` | two texts | `true` if `t` ends with `suffix` | argument is not text |
+| `replace(t, from, to)` | three texts | `t` with every `from` changed to `to` | argument is not text |
+| `split(t)` / `split(t, sep)` | text, optional separator | list of parts; without a separator it splits on whitespace | empty separator |
+| `join(list, sep)` | list, text | text built by joining the elements | first argument is not a list |
+| `index(t, part)` | two texts | position of `part` in `t`, `-1` when absent | second argument is not text |
+| `repeat(t, n)` | text, number | `t` repeated `n` times | `n` negative or not whole; result above 10 MB |
+| `sub(t, start, length)` | text, two numbers | `length` characters of `t` from `start` | `start` or `length` negative or not whole; outside the text |
 
-### Liste
+### Lists
 
-| Nome | Argomenti | Restituisce | Errore |
+| Name | Arguments | Returns | Error |
 | --- | --- | --- | --- |
-| `len(lista)` | lista | numero di elementi | argomento non testo o lista |
-| `contains(lista, v)` | lista, valore | `true` se la lista contiene `v` | primo argomento non lista |
-| `index(lista, v)` | lista, valore | posizione di `v` nella lista, `-1` se assente | primo argomento non lista |
-| `append(lista, v)` | lista, valore | nuova lista con `v` in fondo | primo argomento non lista |
+| `len(list)` | list | number of elements | argument is not text or a list |
+| `contains(list, v)` | list, value | `true` if the list contains `v` | first argument is not a list |
+| `index(list, v)` | list, value | position of `v` in the list, `-1` when absent | first argument is not a list |
+| `append(list, v)` | list, value | new list with `v` at the end | first argument is not a list |
 
-### Numeri
+### Numbers
 
-| Nome | Argomenti | Restituisce | Errore |
+| Name | Arguments | Returns | Error |
 | --- | --- | --- | --- |
-| `abs(n)` | numero | valore assoluto | argomento non numero |
-| `sqrt(n)` | numero | radice quadrata | numero negativo |
-| `pow(b, e)` | due numeri | `b` elevato a `e` | argomento non numero |
-| `clamp(v, min, max)` | tre numeri | `v` limitato all'intervallo | `min` maggiore di `max` |
-| `min(a, b)` | due numeri | il minore | argomento non numero |
-| `max(a, b)` | due numeri | il maggiore | argomento non numero |
-| `gcd(a, b)` | due numeri | massimo comune divisore | argomento non numero |
-| `lcm(a, b)` | due numeri | minimo comune multiplo | argomento non numero |
+| `abs(n)` | number | absolute value | argument is not a number |
+| `sqrt(n)` | number | square root | negative number |
+| `pow(b, e)` | two numbers | `b` raised to `e` | argument is not a number |
+| `clamp(v, min, max)` | three numbers | `v` limited to the range | `min` greater than `max` |
+| `min(a, b)` | two numbers | the smaller one | argument is not a number |
+| `max(a, b)` | two numbers | the larger one | argument is not a number |
+| `gcd(a, b)` | two numbers | greatest common divisor | argument is not a number |
+| `lcm(a, b)` | two numbers | least common multiple | argument is not a number |
 
-### Esecuzione
+### Running
 
-| Nome | Argomenti | Restituisce | Errore |
+| Name | Arguments | Returns | Error |
 | --- | --- | --- | --- |
-| `arg(i)` | numero | argomento da riga di comando a indice `i` | indice fuori range |
-| `input()` / `input(prompt)` | prompt opzionale | una riga da standard input | errore di lettura |
-| `os()` | nessuno | sistema operativo corrente | mai |
-| `home()` | nessuno | cartella home dell'utente | mai |
-| `sep()` | nessuno | separatore di percorso del sistema | mai |
-| `cwd()` | nessuno | cartella di lavoro corrente | mai |
-| `env(nome)` | testo | valore della variabile d'ambiente, o testo vuoto | argomento non testo |
-| `open(percorso)` | testo | `true` se il sistema ha aperto il file o la cartella | argomento non testo |
-| `read(percorso)` | testo | contenuto del file come testo | file illeggibile |
+| `arg(i)` | number | command-line argument at index `i` | index out of range |
+| `input()` / `input(prompt)` | optional prompt | one line from standard input | read error |
+| `os()` | none | current operating system | never |
+| `home()` | none | the user's home folder | never |
+| `sep()` | none | the system path separator | never |
+| `cwd()` | none | current working directory | never |
+| `env(name)` | text | value of the environment variable, or empty text | argument is not text |
+| `open(path)` | text | `true` if the system opened the file or folder | argument is not text |
+| `read(path)` | text | file contents as text | file cannot be read |

@@ -87,15 +87,18 @@ ow languages --json
 available to the program by zero-based index: `arg(0)` returns the first value.
 `ow run -` reads the app from standard input. `ow check` accepts one or more
 files and reports every failure. `ow run --time app.ow` prints the run time in
-milliseconds on standard error. `ow fmt app.ow` prints the app with two-space
+milliseconds on standard error. A syntax error shows its line, its column, and
+a caret under the wrong character. `ow fmt app.ow` prints the app with two-space
 indentation; `ow fmt -w app.ow` writes the file in place and keeps its line
 endings.
 
-`ow compile` creates one small `.ow` wrapper for a project. It finds `.py`,
-`.js`, `.rs`, `.go`, `.c`, `.cc`, `.cpp`, and `.cxx` files recursively, then
-writes the project name, its language, the startup file, and the list of files.
-It does not copy, rewrite or translate your code: the sources stay in their own
-files, so you keep coding normally with your own language and tools. For a
+`ow compile` creates one small `.ow` wrapper for a project. It finds the source
+files of every supported language (`.py`, `.js`, `.ts`, `.rb`, `.pl`, `.php`,
+`.java`, `.kt`, `.cs`, `.swift`, `.dart`, `.go`, `.c`, `.cc`, `.cpp`, `.cxx`,
+`.rs`, `.lua`, `.R`, `.r`, `.exs`, `.sh`) recursively, then writes the project
+name, its language, the startup file, and the list of files. It does not copy,
+rewrite or translate your code: the sources stay in their own files, so you keep
+coding normally with your own language and tools. For a
 Python project it chooses `main.py`, then `__main__.py`, then the only `.py`
 file; for JavaScript it chooses `main.js`, then `index.js`, then `app.js`, then
 the only `.js` file; for Ruby it chooses `main.rb`, then `app.rb`, then the
@@ -115,12 +118,16 @@ result in the project folder, passing the arguments after `--`, and returns the
 project's exit code. The project folder is the working directory for runnable
 projects. A plain `.ow` file run with `ow run file.ow` uses the current working
 directory instead, so use `cd` into the project folder before running it when
-relative paths are involved. `ow run --list project.ow` keeps the old behaviour and prints the
-project name and the file list. The default output is a sibling named
+relative paths are involved. `ow run --list project.ow` keeps the old behaviour
+and prints the project name and the file list; `--list` and `--time` can be used
+together. The default output is a sibling named
 after the project directory; use `-o` to choose another `.ow` path. It never
 overwrites an existing output unless `--force` is given. Hidden files, hidden
 directories, and `target`, `build`, `dist`, `vendor`, and `node_modules` are
-skipped. Symbolic links inside a project are not followed, so a link cannot
+skipped. Symbolic links inside a project are not followed, so a link cannot pull
+a source from outside the project. Run `ow compile` again after you add or rename
+source files. The runner validates the wrapper before it creates the output
+file.
 
 ## Supported languages
 
@@ -153,12 +160,11 @@ only compiled `.ex` files and says so.
 
 The fixed language order is Python, JavaScript, TypeScript, Ruby, Perl, PHP, Java, Kotlin, C#, Swift, Dart, Go, C, C++, Rust, Lua, R, Elixir, Shell. The CI runs a small real project for every supported language: Swift runs on macOS and in its own Linux job, and Dart and Kotlin run in the separate `sdks` job. C, C++ and
 Rust are compiled before running; the binary is stored in a system temporary
-cache or in `.ow-build/` next to the project and is never written over a user
-file. Recompilation happens only when a source is newer than the cached binary;
-compilation and its duration are reported on standard error.
-pull a source from outside the project. Run `ow compile` again after you add or
-rename source files. The runner validates the wrapper before it creates the
-output file.
+cache next to the project and is never written over a user file. A rebuild
+happens only when the contents of a source or a project file changed, so a
+file system with one-second timestamps cannot hide an edit; compilation and its
+duration are reported on standard error. Cache folders of a project that moved
+are removed on a later run.
 
 ### Certificate
 
@@ -186,7 +192,8 @@ prints tab-separated fields.
 command on standard error, then runs the app.
 
 `ow run app.ow` prints a warning on standard error when its `certificate.json`
-no longer matches the app. It still runs the app; use `ow verify` when you want
+no longer matches the app. The certificate is read as strict JSON: a duplicate
+key, an unknown escape, or text after the object is an error, not a guess. It still runs the app; use `ow verify` when you want
 a failure.
 
 The key of the signature is in the runner, so it is not a secret. The check
@@ -242,26 +249,24 @@ A Rust host can give `input()` its own reader with
 The current runtime focuses on portable console apps. Native GUI toolkits,
 networking, filesystem APIs, and sandboxing are not included.
 
-## Consegnare un progetto
+## Delivering a project
 
-Per consegnare un progetto a un'altra persona, spedisci insieme:
+To give a project to another person, send these two things together:
 
-- la cartella del progetto (con i sorgenti e i file di progetto);
-- il file `.ow` creato da `ow compile`.
+- the project folder, with its sources and project files;
+- the `.ow` file created by `ow compile`.
 
-Non serve spedire la cache: `ow` la ricrea da solo nella cartella temporanea
-(`temp/openwork/<hash>`). Il hash della cache dipende dal percorso reale del
-progetto, quindi il primo avvio dopo uno spostamento ricompila e lo dice.
+You do not need to send the cache: `ow` rebuilds it in the temporary folder
+(`<temp>/openwork/<user>/<hash>`). The hash depends on the real path of the
+project, so the first run after a move rebuilds and says so.
 
-Chi riceve deve avere installati gli strumenti del linguaggio (compilatore o
-interprete) indicati da `ow info`. Il comando `ow info app.ow` stampa anche la
-cartella del progetto a cui punta il wrapper, il linguaggio e lo strumento
-necessario.
+The person who receives the project needs the language tools (compiler or
+interpreter) that `ow info` names. `ow info app.ow` also prints the project
+folder the wrapper points to, the language, and the tool it needs.
 
-Se il wrapper viene spostato da solo o la cartella del progetto viene
-cancellata, `ow run` stampa un messaggio chiaro e chiede di ricompilare.
-I wrapper vecchi (formato 3) con percorsi assoluti continuano a funzionare se
-la cartella esiste ancora.
+If the wrapper is moved alone or the project folder is deleted, `ow run` prints
+a clear message and asks you to compile again. Wrappers with absolute project
+paths keep working while the folder still exists.
 
 ## Portable bundles (GitHub Actions)
 

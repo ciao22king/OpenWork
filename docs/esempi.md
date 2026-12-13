@@ -1,17 +1,17 @@
-# Esempi
+# Examples
 
-Per ogni linguaggio: crea il progetto, compila e esegui. L'ordine è quello dei
-linguaggi supportati: vince il primo che compare nel progetto.
+For each language: create the project, compile it, and run it. The order is the
+supported language order: the first one present in the project wins.
 
 ## Python
 
 ```sh
-ow new esempio --lang python
-ow compile esempio
-ow run esempio.ow -- ciao
+ow new example --lang python
+ow compile example
+ow run example.ow -- ciao
 ```
 
-Output atteso:
+Expected output:
 
 ```text
 Hello, ciao!
@@ -21,12 +21,12 @@ hello from data.txt
 ## JavaScript
 
 ```sh
-ow new esempio --lang javascript
-ow compile esempio
-ow run esempio.ow -- ciao
+ow new example --lang javascript
+ow compile example
+ow run example.ow -- ciao
 ```
 
-Output atteso:
+Expected output:
 
 ```text
 Hello, ciao!
@@ -36,12 +36,12 @@ hello from data.txt
 ## TypeScript
 
 ```sh
-ow new esempio --lang typescript
-ow compile esempio
-ow run esempio.ow -- ciao
+ow new example --lang typescript
+ow compile example
+ow run example.ow -- ciao
 ```
 
-Output atteso:
+Expected output:
 
 ```text
 Hello, ciao!
@@ -51,12 +51,12 @@ hello from data.txt
 ## Ruby
 
 ```sh
-ow new esempio --lang ruby
-ow compile esempio
-ow run esempio.ow -- ciao
+ow new example --lang ruby
+ow compile example
+ow run example.ow -- ciao
 ```
 
-Output atteso:
+Expected output:
 
 ```text
 Hello, ciao!
@@ -66,12 +66,12 @@ hello from data.txt
 ## Perl
 
 ```sh
-ow new esempio --lang perl
-ow compile esempio
-ow run esempio.ow -- ciao
+ow new example --lang perl
+ow compile example
+ow run example.ow -- ciao
 ```
 
-Output atteso:
+Expected output:
 
 ```text
 Hello, ciao!
@@ -81,12 +81,12 @@ hello from data.txt
 ## PHP
 
 ```sh
-ow new esempio --lang php
-ow compile esempio
-ow run esempio.ow -- ciao
+ow new example --lang php
+ow compile example
+ow run example.ow -- ciao
 ```
 
-Output atteso:
+Expected output:
 
 ```text
 Hello, ciao!
@@ -96,12 +96,12 @@ hello from data.txt
 ## Java
 
 ```sh
-ow new esempio --lang java
-ow compile esempio
-ow run esempio.ow -- ciao
+ow new example --lang java
+ow compile example
+ow run example.ow -- ciao
 ```
 
-Output atteso:
+Expected output:
 
 ```text
 Hello, ciao!
@@ -111,12 +111,12 @@ hello from data.txt
 ## Kotlin
 
 ```sh
-ow new esempio --lang kotlin
-ow compile esempio
-ow run esempio.ow -- ciao
+ow new example --lang kotlin
+ow compile example
+ow run example.ow -- ciao
 ```
 
-Output atteso:
+Expected output:
 
 ```text
 Hello, ciao!
@@ -126,12 +126,12 @@ hello from data.txt
 ## C#
 
 ```sh
-ow new esempio --lang csharp
-ow compile esempio
-ow run esempio.ow -- ciao
+ow new example --lang csharp
+ow compile example
+ow run example.ow -- ciao
 ```
 
-Output atteso:
+Expected output:
 
 ```text
 Hello, ciao!
@@ -140,16 +140,16 @@ hello from data.txt
 
 ## Swift
 
-OpenWork esegue un solo file con `swift <file>`. Un progetto Swift Package
-(`Package.swift`) non è supportato e il file `Package.swift` viene ignorato.
+OpenWork runs a single file with `swift <file>`. A Swift Package project
+(`Package.swift`) is not supported, and the `Package.swift` file is ignored.
 
 ```sh
-ow new esempio --lang swift
-ow compile esempio
-ow run esempio.ow -- ciao
+ow new example --lang swift
+ow compile example
+ow run example.ow -- ciao
 ```
 
-Output atteso:
+Expected output:
 
 ```text
 Hello, ciao!
@@ -159,12 +159,12 @@ hello from data.txt
 ## Dart
 
 ```sh
-ow new esempio --lang dart
-ow compile esempio
-ow run esempio.ow -- ciao
+ow new example --lang dart
+ow compile example
+ow run example.ow -- ciao
 ```
 
-Output atteso:
+Expected output:
 
 ```text
 Hello, ciao!
@@ -174,12 +174,12 @@ hello from data.txt
 ## Go
 
 ```sh
-ow new esempio --lang go
-ow compile esempio
-ow run esempio.ow -- ciao
+ow new example --lang go
+ow compile example
+ow run example.ow -- ciao
 ```
 
-Output atteso:
+Expected output:
 
 ```text
 Hello, ciao!
@@ -189,12 +189,12 @@ hello from data.txt
 ## C
 
 ```sh
-ow new esempio --lang c
-ow compile esempio
-ow run esempio.ow -- ciao
+ow new example --lang c
+ow compile example
+ow run example.ow -- ciao
 ```
 
-Output atteso:
+Expected output:
 
 ```text
 Hello, ciao!
@@ -204,12 +204,12 @@ hello from data.txt
 ## C++
 
 ```sh
-ow new esempio --lang cpp
-ow compile esempio
-ow run esempio.ow -- ciao
+ow new example --lang cpp
+ow compile example
+ow run example.ow -- ciao
 ```
 
-Output atteso:
+Expected output:
 
 ```text
 Hello, ciao!
@@ -219,12 +219,12 @@ hello from data.txt
 ## Rust
 
 ```sh
-ow new esempio --lang rust
-ow compile esempio
-ow run esempio.ow -- ciao
+ow new example --lang rust
+ow compile example
+ow run example.ow -- ciao
 ```
 
-Output atteso:
+Expected output:
 
 ```text
 Hello, ciao!
@@ -234,12 +234,12 @@ hello from data.txt
 ## Lua
 
 ```sh
-ow new esempio --lang lua
-ow compile esempio
-ow run esempio.ow -- ciao
+ow new example --lang lua
+ow compile example
+ow run example.ow -- ciao
 ```
 
-Output atteso:
+Expected output:
 
 ```text
 Hello, ciao!
@@ -249,12 +249,12 @@ hello from data.txt
 ## R
 
 ```sh
-ow new esempio --lang r
-ow compile esempio
-ow run esempio.ow -- ciao
+ow new example --lang r
+ow compile example
+ow run example.ow -- ciao
 ```
 
-Output atteso:
+Expected output:
 
 ```text
 Hello, ciao!
@@ -263,16 +263,16 @@ hello from data.txt
 
 ## Elixir
 
-OpenWork esegue uno script `.exs`. I file `.ex` compilati non sono supportati:
-`ow compile` lo dice e chiede uno script `.exs`.
+OpenWork runs an `.exs` script. Compiled `.ex` files are not supported:
+`ow compile` says so and asks for an `.exs` script.
 
 ```sh
-ow new esempio --lang elixir
-ow compile esempio
-ow run esempio.ow -- ciao
+ow new example --lang elixir
+ow compile example
+ow run example.ow -- ciao
 ```
 
-Output atteso:
+Expected output:
 
 ```text
 Hello, ciao!
@@ -282,12 +282,12 @@ hello from data.txt
 ## Shell
 
 ```sh
-ow new esempio --lang shell
-ow compile esempio
-ow run esempio.ow -- ciao
+ow new example --lang shell
+ow compile example
+ow run example.ow -- ciao
 ```
 
-Output atteso:
+Expected output:
 
 ```text
 Hello, ciao!
