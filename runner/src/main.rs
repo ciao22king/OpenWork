@@ -464,80 +464,67 @@ fn run_go_project(
     if entry.is_empty() {
         return Err(format!("no startup file for project `{}`", project));
     }
-    let _ = find_go_interpreter()?;
-    let mut command = std::process::Command::new("go");
-    command.arg("run");
-    if entry == "main.go" {
-        let go_files = std::fs::read_dir(&project_dir)
-            .ok()
-            .map(|entries| {
-                entries
-                    .filter_map(|entry| entry.ok())
-                    .filter(|entry| {
-                        entry.path().extension().and_then(|ext| ext.to_str()) == Some("go")
-                    })
-                    .count()
-            })
-            .unwrap_or(0);
-        if go_files > 1 {
+    match std::process::Command::new("go").arg("version").output() {
+        Ok(output) if output.status.success() => {}
+        Ok(_) => return Err(missing_go_message()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            return Err(missing_go_message());
+        }
+        Err(error) => return Err(format!("could not check for Go: {error}")),
+    }
+
+    let sources = collect_sources(&project_dir, &["go"]);
+    let mut inputs = sources.clone();
+    let go_mod = project_dir.join("go.mod");
+    if go_mod.is_file() {
+        inputs.push(go_mod);
+    }
+    let binary = cache_binary(&project_dir, "go-app");
+    let needs_build = !binary.exists()
+        || inputs
+            .iter()
+            .any(|source| is_newer(source, &binary).unwrap_or(true));
+    if needs_build {
+        eprintln!("compiling Go project...");
+        let start = Instant::now();
+        let mut command = std::process::Command::new("go");
+        command.arg("build").arg("-o").arg(&binary);
+        if project_dir.join("go.mod").is_file() {
             command.arg(".");
         } else {
-            command.arg(entry);
+            for source in &sources {
+                command.arg(source);
+            }
+            if sources.is_empty() {
+                command.arg(entry);
+            }
         }
-    } else {
-        let entry_path = project_dir.join(entry);
-        if !entry_path.is_file() {
-            return Err(format!("startup file not found: {}", entry_path.display()));
+        command.current_dir(&project_dir);
+        command.stdout(std::process::Stdio::inherit());
+        command.stderr(std::process::Stdio::inherit());
+        let status = command.status().map_err(|error| {
+            if error.kind() == std::io::ErrorKind::NotFound {
+                missing_go_message()
+            } else {
+                format!("could not run Go: {error}")
+            }
+        })?;
+        if !status.success() {
+            std::process::exit(1);
         }
-        command.arg(entry);
+        eprintln!("compiled in {} ms", start.elapsed().as_millis());
     }
+
+    let mut command = std::process::Command::new(&binary);
     command.args(args);
     command.current_dir(&project_dir);
     command.stdin(std::process::Stdio::inherit());
     command.stdout(std::process::Stdio::inherit());
-    command.stderr(std::process::Stdio::piped());
-    let mut child = command.spawn().map_err(|error| {
-        if error.kind() == std::io::ErrorKind::NotFound {
-            missing_go_message()
-        } else {
-            format!("could not run Go project: {error}")
-        }
-    })?;
-    let stderr_pipe = child.stderr.take();
-    let stderr_thread = std::thread::spawn(move || {
-        let mut collected = Vec::new();
-        if let Some(mut pipe) = stderr_pipe {
-            let _ = std::io::Read::read_to_end(&mut pipe, &mut collected);
-        }
-        collected
-    });
-    let status = child
-        .wait()
+    command.stderr(std::process::Stdio::inherit());
+    let status = command
+        .status()
         .map_err(|error| format!("could not run Go project: {error}"))?;
-    let stderr_bytes = stderr_thread.join().unwrap_or_default();
-    let _ = std::io::Write::write_all(&mut std::io::stderr(), &stderr_bytes);
-    if status.success() {
-        return Ok(0);
-    }
-    let text = String::from_utf8_lossy(&stderr_bytes);
-    for line in text.lines().rev() {
-        if let Some(rest) = line.trim().strip_prefix("exit status ") {
-            if let Ok(code) = rest.trim().parse::<i32>() {
-                return Ok(code);
-            }
-        }
-    }
     Ok(status.code().unwrap_or(1))
-}
-
-/// Find a usable Go toolchain on PATH.
-fn find_go_interpreter() -> Result<String, String> {
-    match std::process::Command::new("go").arg("version").output() {
-        Ok(output) if output.status.success() => Ok("go".to_owned()),
-        Ok(_) => Err(missing_go_message()),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Err(missing_go_message()),
-        Err(error) => Err(format!("could not check for Go: {error}")),
-    }
 }
 
 fn missing_go_message() -> String {
