@@ -104,8 +104,11 @@ printf 'notes\n' >project/notes.txt
 "$OW" verify out/app.ow >/dev/null || fail "verify rejects a fresh app"
 "$OW" info out/app.ow | grep -q 'status:    OK,' || fail "info does not report OK"
 "$OW" run out/app.ow >wrapper.txt
-[ "$(head -n 1 wrapper.txt)" = "Project: project" ] ||
-  fail "the wrapper does not print the project name"
+[ "$(cat wrapper.txt)" = "from python" ] ||
+  fail "the compiled app does not run its Python entry"
+"$OW" run --list out/app.ow >list.txt
+[ "$(head -n 1 list.txt)" = "Project: project" ] ||
+  fail "--list does not print the project name"
 if "$OW" compile project -o out/app.ow >/dev/null 2>&1; then
   fail "compile overwrites without --force"
 fi

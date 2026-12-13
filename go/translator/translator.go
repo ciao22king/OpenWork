@@ -39,6 +39,25 @@ var skippedDirectories = map[string]bool{
 // Source is one source file of the project.
 type Source struct {
 	Relative string
+	Language string
+}
+
+// languageForExtension maps a file extension to its language name.
+func languageForExtension(extension string) string {
+	switch strings.ToLower(extension) {
+	case ".py":
+		return "python"
+	case ".rs":
+		return "rust"
+	case ".go":
+		return "go"
+	case ".c":
+		return "c"
+	case ".cc", ".cpp", ".cxx":
+		return "c++"
+	default:
+		return "unknown"
+	}
 }
 
 // Generate scans root and returns the text of the `.ow` wrapper.
@@ -53,7 +72,59 @@ func Generate(root string) (string, error) {
 			root,
 		)
 	}
-	return Wrapper(root, sources), nil
+	startup, err := decideStartup(sources)
+	if err != nil {
+		return "", err
+	}
+	language := projectLanguage(sources, startup)
+	return Wrapper(root, sources, language, startup), nil
+}
+
+// decideStartup picks the Python entry file for a project, if any. It returns
+// an empty string when the project has no Python files.
+func decideStartup(sources []Source) (string, error) {
+	var pythonSources []Source
+	for _, source := range sources {
+		if source.Language == "python" {
+			pythonSources = append(pythonSources, source)
+		}
+	}
+	if len(pythonSources) == 0 {
+		return "", nil
+	}
+	for _, source := range sources {
+		if path.Base(source.Relative) == "main.py" {
+			return source.Relative, nil
+		}
+	}
+	for _, source := range sources {
+		if path.Base(source.Relative) == "__main__.py" {
+			return source.Relative, nil
+		}
+	}
+	if len(pythonSources) == 1 {
+		return pythonSources[0].Relative, nil
+	}
+	return "", fmt.Errorf(
+		"cannot determine the startup file: several .py files and no main.py or __main__.py",
+	)
+}
+
+// projectLanguage returns the language recorded for the whole project.
+func projectLanguage(sources []Source, startup string) string {
+	if startup != "" {
+		return "python"
+	}
+	languages := map[string]bool{}
+	for _, source := range sources {
+		languages[source.Language] = true
+	}
+	if len(languages) == 1 {
+		for language := range languages {
+			return language
+		}
+	}
+	return "mixed"
 }
 
 // Scan finds the supported source files under root, sorted by relative path.
@@ -113,11 +184,15 @@ func Scan(root string) ([]Source, error) {
 			if !entry.Type().IsRegular() {
 				continue
 			}
-			if !supportedExtensions[strings.ToLower(filepath.Ext(name))] {
+			extension := strings.ToLower(filepath.Ext(name))
+			if !supportedExtensions[extension] {
 				continue
 			}
 			mutex.Lock()
-			sources = append(sources, Source{Relative: relative})
+			sources = append(sources, Source{
+				Relative: relative,
+				Language: languageForExtension(extension),
+			})
 			mutex.Unlock()
 		}
 	}
@@ -135,7 +210,7 @@ func Scan(root string) ([]Source, error) {
 }
 
 // Wrapper builds the text of the `.ow` file for a project.
-func Wrapper(root string, sources []Source) string {
+func Wrapper(root string, sources []Source, language, entry string) string {
 	project := projectName(root)
 	var file strings.Builder
 	fmt.Fprintf(&file, "# OpenWork wrapper for the project in `%s`.\n", project)
@@ -143,15 +218,25 @@ func Wrapper(root string, sources []Source) string {
 	file.WriteString("# The code stays in its own files: build and run it with its own tools.\n")
 	file.WriteString("#\n")
 	fmt.Fprintf(&file, "# Project: %s\n", project)
+	fmt.Fprintf(&file, "# Language: %s\n", language)
+	if entry != "" {
+		fmt.Fprintf(&file, "# Entry: %s\n", entry)
+	}
 	fmt.Fprintf(&file, "# Sources: %d\n", len(sources))
 	for _, source := range sources {
-		fmt.Fprintf(&file, "#   %s\n", source.Relative)
+		fmt.Fprintf(&file, "#   %s (%s)\n", source.Relative, source.Language)
 	}
 	file.WriteString("\n")
 
 	fmt.Fprintf(&file, "let project = %s\n", quote(project))
+	fmt.Fprintf(&file, "let language = %s\n", quote(language))
+	fmt.Fprintf(&file, "let entry = %s\n", quote(entry))
 	fmt.Fprintf(&file, "let source_count = %d\n", len(sources))
 	file.WriteString("print \"Project: \" + project\n")
+	file.WriteString("print \"Language: \" + language\n")
+	if entry != "" {
+		file.WriteString("print \"Entry: \" + entry\n")
+	}
 	file.WriteString("print \"Sources: \" + str(source_count)\n")
 	for _, source := range sources {
 		fmt.Fprintf(&file, "print %s\n", quote("  "+source.Relative))

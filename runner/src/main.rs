@@ -38,7 +38,7 @@ fn main() -> ExitCode {
         }
     };
     match execute(&args) {
-        Ok(()) => ExitCode::SUCCESS,
+        Ok(code) => ExitCode::from(code as u8),
         Err(message) => {
             eprintln!("ow: {message}");
             ExitCode::FAILURE
@@ -65,24 +65,24 @@ fn collect_args() -> Result<Vec<String>, String> {
     Ok(args)
 }
 
-fn execute(args: &[String]) -> Result<(), String> {
+fn execute(args: &[String]) -> Result<i32, String> {
     match args {
         [] => {
             print_help();
-            Ok(())
+            Ok(0)
         }
         // `ow --help sunset` and `ow --version now` still show help and
         // version: a flag after them must not turn the command into an error.
         [command, ..] if command == "--help" || command == "-h" => {
             print_help();
-            Ok(())
+            Ok(0)
         }
         [command, ..] if command == "--version" || command == "-V" => {
             out_line(format_args!(
                 "ow {}",
                 include_str!("../../go/cmd/ow-translate/VERSION").trim()
             ));
-            Ok(())
+            Ok(0)
         }
         [command, flag, ..]
             if (flag == "--help" || flag == "-h")
@@ -92,7 +92,7 @@ fn execute(args: &[String]) -> Result<(), String> {
                 ) =>
         {
             print_help();
-            Ok(())
+            Ok(0)
         }
         [command, path] if command == "run" && path == "-" => run_standard_input(&[], false),
         [command, flag, path] if command == "run" && flag == "--time" && path == "-" => {
@@ -116,16 +116,28 @@ fn execute(args: &[String]) -> Result<(), String> {
         {
             run_standard_input(program_args, true)
         }
-        [command, path] if command == "run" => run_file(path, &[], false),
-        [command, flag, path] if command == "run" && flag == "--time" => run_file(path, &[], true),
-        [command, path, flag] if command == "run" && flag == "--time" => run_file(path, &[], true),
+        [command, flag, path] if command == "run" && flag == "--list" => run_file(path, &[], false, true),
+        [command, path, flag] if command == "run" && flag == "--list" => run_file(path, &[], false, true),
+        [command, path] if command == "run" => run_file(path, &[], false, false),
+        [command, flag, path] if command == "run" && flag == "--time" => run_file(path, &[], true, false),
+        [command, path, flag] if command == "run" && flag == "--time" => run_file(path, &[], true, false),
         [command, path, separator, program_args @ ..] if command == "run" && separator == "--" => {
-            run_file(path, program_args, false)
+            run_file(path, program_args, false, false)
         }
         [command, path, flag, separator, program_args @ ..]
             if command == "run" && flag == "--time" && separator == "--" =>
         {
-            run_file(path, program_args, true)
+            run_file(path, program_args, true, false)
+        }
+        [command, path, flag, separator, program_args @ ..]
+            if command == "run" && flag == "--list" && separator == "--" =>
+        {
+            run_file(path, program_args, false, true)
+        }
+        [command, flag, path, separator, program_args @ ..]
+            if command == "run" && flag == "--list" && separator == "--" =>
+        {
+            run_file(path, program_args, false, true)
         }
         [command, files @ ..] if command == "check" && !files.is_empty() => check_files(files),
         [command, path] if command == "new" => create_file(path, "hello"),
@@ -197,16 +209,16 @@ fn read_source(path: &Path) -> Result<String, String> {
     fs::read_to_string(path).map_err(|error| format!("could not read {}: {error}", path.display()))
 }
 
-fn run_writing(source: &str, path: &Path, args: &[String]) -> Result<(), String> {
+fn run_writing(source: &str, path: &Path, args: &[String]) -> Result<i32, String> {
     let stdout = io::stdout();
     let mut output = io::BufWriter::new(stdout.lock());
     let result = openwork_framework::run_with_args(source, args, &mut output);
     let flushed = output.flush();
     result.map_err(|error| report(path, source, &error))?;
     match flushed {
-        Ok(()) => Ok(()),
+        Ok(()) => Ok(0),
         // The reader went away, as in `ow run app.ow | head`. Not an error.
-        Err(error) if error.kind() == io::ErrorKind::BrokenPipe => Ok(()),
+        Err(error) if error.kind() == io::ErrorKind::BrokenPipe => Ok(0),
         Err(error) => Err(format!("could not write output: {error}")),
     }
 }
@@ -222,11 +234,30 @@ fn out_text(text: impl std::fmt::Display) {
     let _ = write!(io::stdout(), "{text}");
 }
 
-fn run_file(path: &str, args: &[String], timed: bool) -> Result<(), String> {
+fn run_file(path: &str, args: &[String], timed: bool, list: bool) -> Result<i32, String> {
     let path = Path::new(path);
     let source = read_source(path)?;
     warn_when_changed(path);
-    if timed {
+    let meta = parse_wrapper_meta(&source);
+    // Format 2 wrappers and plain .ow apps keep the old behaviour.
+    let project_mode = meta.is_some() && !list;
+    if project_mode {
+        let (project, language, entry) = meta.unwrap();
+        if language != "python" {
+            return Err(format!(
+                "language `{}` is not runnable yet (only Python projects can be run)",
+                language
+            ));
+        }
+        if timed {
+            let start = Instant::now();
+            let result = run_python_project(path, &project, &entry, args);
+            eprintln!("elapsed: {} ms", start.elapsed().as_millis());
+            result
+        } else {
+            run_python_project(path, &project, &entry, args)
+        }
+    } else if timed {
         let start = Instant::now();
         let result = run_writing(&source, path, args);
         eprintln!("elapsed: {} ms", start.elapsed().as_millis());
@@ -236,7 +267,7 @@ fn run_file(path: &str, args: &[String], timed: bool) -> Result<(), String> {
     }
 }
 
-fn run_standard_input(args: &[String], timed: bool) -> Result<(), String> {
+fn run_standard_input(args: &[String], timed: bool) -> Result<i32, String> {
     let mut source = String::new();
     io::stdin()
         .read_to_string(&mut source)
@@ -249,6 +280,154 @@ fn run_standard_input(args: &[String], timed: bool) -> Result<(), String> {
     } else {
         run_writing(&source, Path::new("<stdin>"), args)
     }
+}
+
+/// Find the directory that holds the project's sources. `ow compile` puts the
+/// wrapper next to the project by default, but `-o` can place it elsewhere, so
+/// the current directory and the parents of the wrapper are also checked.
+fn find_project_dir(ow_path: &Path, project: &str) -> std::path::PathBuf {
+    let base = ow_path.parent().unwrap_or_else(|| Path::new("."));
+    let candidate = base.join(project);
+    if candidate.is_dir() {
+        return candidate;
+    }
+    if let Ok(current) = env::current_dir() {
+        let candidate = current.join(project);
+        if candidate.is_dir() {
+            return candidate;
+        }
+    }
+    let mut directory = base.to_path_buf();
+    while let Some(parent) = directory.parent() {
+        let candidate = parent.join(project);
+        if candidate.is_dir() {
+            return candidate;
+        }
+        directory = parent.to_path_buf();
+    }
+    base.join(project)
+}
+
+/// Run a Python project: locate its directory, find the interpreter, and
+/// execute the startup file with the given arguments.
+fn run_python_project(
+    ow_path: &Path,
+    project: &str,
+    entry: &str,
+    args: &[String],
+) -> Result<i32, String> {
+    let project_dir = find_project_dir(ow_path, project);
+    if !project_dir.is_dir() {
+        return Err(format!(
+            "project directory not found: {}",
+            project_dir.display()
+        ));
+    }
+    if entry.is_empty() {
+        return Err(format!("no startup file for project `{}`", project));
+    }
+    let entry_path = project_dir.join(entry);
+    if !entry_path.is_file() {
+        return Err(format!("startup file not found: {}", entry_path.display()));
+    }
+    let interpreter = find_python_interpreter()?;
+    let mut command = std::process::Command::new(&interpreter);
+    command.arg(&entry_path);
+    command.args(args);
+    command.current_dir(&project_dir);
+    command.stdin(std::process::Stdio::inherit());
+    command.stdout(std::process::Stdio::inherit());
+    command.stderr(std::process::Stdio::inherit());
+    let status = command.status().map_err(|error| {
+        if error.kind() == std::io::ErrorKind::NotFound {
+            missing_interpreter_message()
+        } else {
+            format!("could not run {}: {error}", entry_path.display())
+        }
+    })?;
+    Ok(status.code().unwrap_or(1))
+}
+
+/// Find a usable Python interpreter on PATH.
+fn find_python_interpreter() -> Result<String, String> {
+    for candidate in ["python3", "python"] {
+        match std::process::Command::new(candidate)
+            .arg("--version")
+            .output()
+        {
+            Ok(output) if output.status.success() => return Ok(candidate.to_owned()),
+            Ok(_) => continue,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(error) => {
+                return Err(format!("could not check for Python: {error}"));
+            }
+        }
+    }
+    Err(missing_interpreter_message())
+}
+
+fn missing_interpreter_message() -> String {
+    "Python is not installed. Install it with: apt-get install python3 (Debian/Ubuntu), brew install python (macOS), or download Python from https://www.python.org/downloads/ (Windows).".to_owned()
+}
+
+/// Read the project name, language and entry file from a generated wrapper.
+fn parse_wrapper_meta(source: &str) -> Option<(String, String, String)> {
+    let mut project = None;
+    let mut language = None;
+    let mut entry = None;
+    for line in source.lines() {
+        let trimmed = line.trim();
+        if let Some(value) = parse_let(trimmed, "project") {
+            project = Some(value);
+        } else if let Some(value) = parse_let(trimmed, "language") {
+            language = Some(value);
+        } else if let Some(value) = parse_let(trimmed, "entry") {
+            entry = Some(value);
+        }
+    }
+    match (project, language) {
+        (Some(project), Some(language)) => Some((project, language, entry.unwrap_or_default())),
+        _ => None,
+    }
+}
+
+fn parse_let(line: &str, name: &str) -> Option<String> {
+    let prefix = format!("let {} =", name);
+    if !line.starts_with(&prefix) {
+        return None;
+    }
+    let rest = line[prefix.len()..].trim();
+    if !rest.starts_with('"') {
+        return None;
+    }
+    let bytes = rest.as_bytes();
+    let mut index = 1;
+    let mut value = String::new();
+    while index < bytes.len() {
+        match bytes[index] {
+            b'\\' => {
+                if index + 1 < bytes.len() {
+                    match bytes[index + 1] {
+                        b'"' => value.push('"'),
+                        b'\\' => value.push('\\'),
+                        b'n' => value.push('\n'),
+                        b'r' => value.push('\r'),
+                        b't' => value.push('\t'),
+                        other => value.push(other as char),
+                    }
+                    index += 2;
+                    continue;
+                }
+                return None;
+            }
+            b'"' => return Some(value),
+            other => {
+                value.push(other as char);
+                index += 1;
+            }
+        }
+    }
+    None
 }
 
 /// Print a warning on standard error when the app has a certificate that no
@@ -265,9 +444,9 @@ fn warn_when_changed(path: &Path) {
 
 /// Turn the collected messages into the result of a command that handles many
 /// files.
-fn finish(mut errors: Vec<String>, total: usize) -> Result<(), String> {
+fn finish(mut errors: Vec<String>, total: usize) -> Result<i32, String> {
     if errors.is_empty() {
-        return Ok(());
+        return Ok(0);
     }
     if errors.len() == 1 {
         return Err(errors.remove(0));
@@ -278,11 +457,11 @@ fn finish(mut errors: Vec<String>, total: usize) -> Result<(), String> {
     Err(format!("{} of {total} files failed", errors.len()))
 }
 
-fn check_files(paths: &[String]) -> Result<(), String> {
+fn check_files(paths: &[String]) -> Result<i32, String> {
     let mut errors = Vec::new();
     for path in paths {
         match check_one(path) {
-            Ok(()) => out_line(format_args!("OK {path}")),
+            Ok(_) => out_line(format_args!("OK {path}")),
             Err(message) => errors.push(message),
         }
     }
@@ -317,7 +496,7 @@ fn report(path: &Path, source: &str, error: &openwork_framework::Error) -> Strin
     message
 }
 
-fn create_file(path: &str, template: &str) -> Result<(), String> {
+fn create_file(path: &str, template: &str) -> Result<i32, String> {
     let path = Path::new(path);
     validate_extension(path)?;
     let starter = starter_for(template)?;
@@ -338,7 +517,7 @@ fn create_file(path: &str, template: &str) -> Result<(), String> {
     file.write_all(starter.as_bytes())
         .map_err(|error| format!("could not write {}: {error}", path.display()))?;
     out_line(format_args!("Created {}", path.display()));
-    Ok(())
+    Ok(0)
 }
 
 fn starter_for(template: &str) -> Result<&'static str, String> {
@@ -353,7 +532,7 @@ fn starter_for(template: &str) -> Result<&'static str, String> {
     }
 }
 
-fn format_file(path: &str, write: bool) -> Result<(), String> {
+fn format_file(path: &str, write: bool) -> Result<i32, String> {
     let path = Path::new(path);
     validate_extension(path)?;
     let source = fs::read_to_string(path)
@@ -366,7 +545,7 @@ fn format_file(path: &str, write: bool) -> Result<(), String> {
     } else {
         out_text(&formatted);
     }
-    Ok(())
+    Ok(0)
 }
 
 fn format_source(source: &str) -> String {
@@ -451,7 +630,7 @@ fn brace_delta(text: &str) -> i32 {
     delta
 }
 
-fn compile_directory(directory: &str, output: Option<&str>, force: bool) -> Result<(), String> {
+fn compile_directory(directory: &str, output: Option<&str>, force: bool) -> Result<i32, String> {
     let directory = Path::new(directory);
     let generated = translator::create_wrapper(directory)
         .map_err(|error| format!("could not compile {}: {error}", directory.display()))?;
@@ -525,10 +704,10 @@ fn compile_directory(directory: &str, output: Option<&str>, force: bool) -> Resu
         certificate_path.display(),
         signed.sha256
     ));
-    Ok(())
+    Ok(0)
 }
 
-fn verify_files(paths: &[String]) -> Result<(), String> {
+fn verify_files(paths: &[String]) -> Result<i32, String> {
     let mut errors = Vec::new();
     for path in paths {
         let path = Path::new(path);
@@ -541,7 +720,7 @@ fn verify_files(paths: &[String]) -> Result<(), String> {
 }
 
 /// Print the certificate of each app, and whether the app still matches it.
-fn info_files(paths: &[String]) -> Result<(), String> {
+fn info_files(paths: &[String]) -> Result<i32, String> {
     let mut errors = Vec::new();
     let mut printed = false;
     for path in paths {
@@ -760,7 +939,7 @@ mod tests {
         let original = std::fs::read_to_string(&certificate_path).unwrap();
         std::fs::write(
             &certificate_path,
-            original.replace("\"format_version\": 2", "\"format_version\": 99"),
+            original.replace("\"format_version\": 3", "\"format_version\": 99"),
         )
         .unwrap();
         assert!(execute(&["verify".to_owned(), output.clone()]).is_err());

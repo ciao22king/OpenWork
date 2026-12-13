@@ -4,6 +4,9 @@
 
 ### Aggiunte
 
+- `ow compile` registra linguaggio e file di avvio del progetto; il wrapper passa al formato 3, che aggiunge al formato 2 il blocco con linguaggio e file di avvio. Per i progetti Python sceglie `main.py`, poi `__main__.py`, poi l'unico `.py`; se non può decidere lo dice e non compila.
+- `ow run progetto.ow` esegue il progetto Python con il suo interprete, nella cartella del progetto, passando gli argomenti dopo `--`, collegando stdin/stdout/stderr e restituendo il codice di uscita del progetto. `ow run --list progetto.ow` mantiene il vecchio elenco. Gli altri linguaggi restano elencati e non eseguiti: `ow run` dice che non sono ancora eseguibili. Se l'interprete manca, messaggio chiaro con comando di installazione.
+
 - Interpolazione di stringhe: dentro una stringa, `${...}` vale il valore dell'espressione convertito in testo come `str()`. `$` non seguito da `{` resta `$`; `\${` scrive `${` letterale.
 
 - `try { ... } catch nome { ... }`: esegue il primo blocco e, se si verifica un errore di runtime, esegue il secondo con `nome` legato al messaggio dell'errore (stringa). Gli errori di sintassi non si catturano.

@@ -88,25 +88,30 @@ endings.
 
 `ow compile` creates one small `.ow` wrapper for a project. It finds `.py`,
 `.rs`, `.go`, `.c`, `.cc`, `.cpp`, and `.cxx` files recursively, then writes
-only the project name and the list of files. It does not copy, rewrite or
-translate your code: the sources stay in their own files, so you keep coding
-normally with your own language and tools. `ow run project.ow` prints the
-project name and the file list; it does not execute the sources. The default
-output is a sibling named after the project directory; use `-o` to choose
-another `.ow` path. It never overwrites an existing output unless `--force` is given. Hidden files,
-hidden directories, and `target`, `build`, `dist`, `vendor`, and
-`node_modules` are skipped. Symbolic links inside a project are not followed,
-so a link cannot pull a source from outside the project. Run `ow compile` again
-after you add or rename source files. The runner validates the wrapper before
-it creates the output file.
+the project name, its language, the startup file, and the list of files. It does
+not copy, rewrite or translate your code: the sources stay in their own files,
+so you keep coding normally with your own language and tools. For a Python
+project it chooses `main.py`, then `__main__.py`, then the only `.py` file; if
+it cannot choose, `ow compile` reports the problem instead of guessing. `ow run
+project.ow` runs that startup file with its interpreter, in the project
+folder, passing the arguments after `--`, and returns the project's exit code.
+`ow run --list project.ow` keeps the old behaviour and prints the project name
+and the file list. Projects in other languages are still listed but are not run
+yet, and `ow run` says so. The default output is a sibling named after the
+project directory; use `-o` to choose another `.ow` path. It never overwrites
+an existing output unless `--force` is given. Hidden files, hidden
+directories, and `target`, `build`, `dist`, `vendor`, and `node_modules` are
+skipped. Symbolic links inside a project are not followed, so a link cannot
+pull a source from outside the project. Run `ow compile` again after you add or
+rename source files. The runner validates the wrapper before it creates the
+output file.
 
 ### Certificate
 
 `ow compile` also writes `certificate.json` next to the `.ow` file. Like the
 `Info.plist` of a macOS application, it describes the app: the file name, the
 project name, the size in bytes, the SHA-256 digest, the creation time in UTC,
-and the version of `ow` that built it. A signature covers those fields. The
-layout is at format version 2.
+and the version of `ow` that built it. A signature covers those fields. The layout is at format version 3.
 
 `ow verify app.ow` reads the `.ow` file and its `certificate.json`, then
 reports `OK` when both still match. It accepts more than one file, like

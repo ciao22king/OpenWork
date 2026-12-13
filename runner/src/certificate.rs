@@ -12,8 +12,10 @@ use std::time::{SystemTime, UNIX_EPOCH};
 /// Name of the certificate file created by `ow compile`.
 pub(super) const FILE_NAME: &str = "certificate.json";
 
-/// Version of the certificate layout. Increase it when a field changes.
-const FORMAT_VERSION: u64 = 2;
+/// Version of the certificate layout produced by this `ow`.
+const FORMAT_VERSION: u64 = 3;
+/// Oldest certificate layout this `ow` still accepts.
+const MIN_FORMAT_VERSION: u64 = 2;
 
 /// Value of the `certificate` field that marks our file.
 const NAME: &str = "OpenWork";
@@ -24,6 +26,7 @@ const KEY: &[u8] = b"OpenWork certificate key v1";
 
 #[derive(Debug)]
 pub(super) struct Certificate {
+    pub format_version: u64,
     pub app: String,
     pub project: String,
     pub size: u64,
@@ -40,11 +43,22 @@ impl Certificate {
         let sha256 = hex(&digest(bytes));
         let created = utc_now();
         let built_by = env!("CARGO_PKG_VERSION").to_owned();
+        let format_version = FORMAT_VERSION;
         let signature = hex(&hmac_sha256(
             KEY,
-            canonical(app, project, size, &sha256, &created, &built_by).as_bytes(),
+            canonical(
+                format_version,
+                app,
+                project,
+                size,
+                &sha256,
+                &created,
+                &built_by,
+            )
+            .as_bytes(),
         ));
         Self {
+            format_version,
             app: app.to_owned(),
             project: project.to_owned(),
             size,
@@ -60,7 +74,7 @@ impl Certificate {
         format!(
             "{{\n\
              \x20 \"certificate\": \"{NAME}\",\n\
-             \x20 \"format_version\": {FORMAT_VERSION},\n\
+             \x20 \"format_version\": {},\n\
              \x20 \"app\": {},\n\
              \x20 \"project\": {},\n\
              \x20 \"size\": {},\n\
@@ -69,6 +83,7 @@ impl Certificate {
              \x20 \"built_by\": {},\n\
              \x20 \"signature\": {}\n\
              }}\n",
+            self.format_version,
             quote(&self.app),
             quote(&self.project),
             self.size,
@@ -99,13 +114,14 @@ impl Certificate {
         }
         let version =
             number_field(&json, "format_version").ok_or_else(|| missing(path, "format_version"))?;
-        if version != FORMAT_VERSION {
+        if version < MIN_FORMAT_VERSION || version > FORMAT_VERSION {
             return Err(format!(
-                "{} has format {version}, but this ow supports {FORMAT_VERSION}: run `ow compile` again",
+                "{} has format {version}, but this ow supports {MIN_FORMAT_VERSION} to {FORMAT_VERSION}: run `ow compile` again",
                 path.display()
             ));
         }
         let certificate = Self {
+            format_version: version,
             app: string_field(&json, "app").ok_or_else(|| missing(path, "app"))?,
             project: string_field(&json, "project").ok_or_else(|| missing(path, "project"))?,
             size: number_field(&json, "size").ok_or_else(|| missing(path, "size"))?,
@@ -184,6 +200,7 @@ pub(super) fn check(app_path: &Path) -> Result<Certificate, String> {
     let expected = hex(&hmac_sha256(
         KEY,
         canonical(
+            certificate.format_version,
             &certificate.app,
             &certificate.project,
             certificate.size,
@@ -235,6 +252,7 @@ pub(super) fn verify(app_path: &Path) -> Result<String, String> {
 
 /// The text the signature covers.
 fn canonical(
+    format_version: u64,
     app: &str,
     project: &str,
     size: u64,
@@ -243,7 +261,7 @@ fn canonical(
     built_by: &str,
 ) -> String {
     format!(
-        "OpenWork-Certificate/{FORMAT_VERSION}\n{app}\n{project}\n{size}\n{sha256}\n{created}\n{built_by}"
+        "OpenWork-Certificate/{format_version}\n{app}\n{project}\n{size}\n{sha256}\n{created}\n{built_by}"
     )
 }
 
@@ -524,7 +542,7 @@ mod tests {
         let json = certificate.to_json();
         assert!(json.contains("\"app\": \"app.ow\""));
         assert!(json.contains("\"project\": \"demo\""));
-        assert!(json.contains("\"format_version\": 2"));
+        assert!(json.contains("\"format_version\": 3"));
         assert!(certificate.created.ends_with('Z'));
     }
 
@@ -543,7 +561,7 @@ mod tests {
 
         let changed = certificate
             .to_json()
-            .replace("\"format_version\": 2", "\"format_version\": 99");
+            .replace("\"format_version\": 3", "\"format_version\": 99");
         std::fs::write(path_for(&app), changed).unwrap();
         assert!(super::verify(&app).is_err());
 
@@ -666,8 +684,8 @@ mod tests {
                 "is not an OpenWork certificate",
             ),
             (
-                json.replace("\"format_version\": 2", "\"format_version\": 3"),
-                "has format 3, but this ow supports 2: run `ow compile` again",
+                json.replace("\"format_version\": 3", "\"format_version\": 99"),
+                "has format 99, but this ow supports 2 to 3: run `ow compile` again",
             ),
         ] {
             std::fs::write(&certificate_path, broken).unwrap();
@@ -686,6 +704,7 @@ mod tests {
         let other = hex(&hmac_sha256(
             b"another key",
             canonical(
+                certificate.format_version,
                 &certificate.app,
                 &certificate.project,
                 certificate.size,
