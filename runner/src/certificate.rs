@@ -114,7 +114,7 @@ impl Certificate {
         }
         let version =
             number_field(&json, "format_version").ok_or_else(|| missing(path, "format_version"))?;
-        if version < MIN_FORMAT_VERSION || version > FORMAT_VERSION {
+        if !(MIN_FORMAT_VERSION..=FORMAT_VERSION).contains(&version) {
             return Err(format!(
                 "{} has format {version}, but this ow supports {MIN_FORMAT_VERSION} to {FORMAT_VERSION}: run `ow compile` again",
                 path.display()

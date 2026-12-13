@@ -116,11 +116,19 @@ fn execute(args: &[String]) -> Result<i32, String> {
         {
             run_standard_input(program_args, true)
         }
-        [command, flag, path] if command == "run" && flag == "--list" => run_file(path, &[], false, true),
-        [command, path, flag] if command == "run" && flag == "--list" => run_file(path, &[], false, true),
+        [command, flag, path] if command == "run" && flag == "--list" => {
+            run_file(path, &[], false, true)
+        }
+        [command, path, flag] if command == "run" && flag == "--list" => {
+            run_file(path, &[], false, true)
+        }
         [command, path] if command == "run" => run_file(path, &[], false, false),
-        [command, flag, path] if command == "run" && flag == "--time" => run_file(path, &[], true, false),
-        [command, path, flag] if command == "run" && flag == "--time" => run_file(path, &[], true, false),
+        [command, flag, path] if command == "run" && flag == "--time" => {
+            run_file(path, &[], true, false)
+        }
+        [command, path, flag] if command == "run" && flag == "--time" => {
+            run_file(path, &[], true, false)
+        }
         [command, path, separator, program_args @ ..] if command == "run" && separator == "--" => {
             run_file(path, program_args, false, false)
         }
