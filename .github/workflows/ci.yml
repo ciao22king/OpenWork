@@ -33,9 +33,12 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version: "1.21"
-      - name: Install Ruby, PHP and JDK (Ubuntu only)
+      - name: Install Ruby, PHP, Perl and JDK (Ubuntu only)
         if: matrix.os == 'ubuntu-latest'
-        run: sudo apt-get update && sudo apt-get install -y ruby php-cli default-jdk lua5.4
+        run: sudo apt-get update && sudo apt-get install -y ruby php-cli default-jdk lua5.4 perl
+      - name: Install TypeScript (Ubuntu only)
+        if: matrix.os == 'ubuntu-latest'
+        run: npm install -g typescript
       - name: Set up .NET 8 (Ubuntu only)
         if: matrix.os == 'ubuntu-latest'
         uses: actions/setup-dotnet@v4
@@ -46,8 +49,10 @@ jobs:
         run: |
           python3 --version
           node --version
+          tsc --version
           ruby --version
           php --version | head -1
+          perl --version | head -2 | tail -1
           javac -version
           dotnet --version
           lua -v
@@ -181,11 +186,14 @@ jobs:
             [ -f target/release/ow.exe ] && OW="target/release/ow.exe"
           fi
           failed=""
-          for lang in python javascript ruby php java csharp go c cpp rust lua shell; do
+          # Dart and Kotlin are excluded: their SDK downloads are not reliable in CI.
+          for lang in python javascript typescript ruby perl php java csharp go c cpp rust lua shell; do
             case "$lang" in
               python) (command -v python3 >/dev/null || command -v python >/dev/null) || { echo "skip $lang: python missing"; continue; } ;;
               javascript) command -v node >/dev/null || { echo "skip $lang: node missing"; continue; } ;;
+              typescript) command -v tsc >/dev/null || { echo "skip $lang: tsc missing"; continue; } ;;
               ruby) command -v ruby >/dev/null || { echo "skip $lang: ruby missing"; continue; } ;;
+              perl) command -v perl >/dev/null || { echo "skip $lang: perl missing"; continue; } ;;
               php) command -v php >/dev/null || { echo "skip $lang: php missing"; continue; } ;;
               java) (command -v java >/dev/null && command -v javac >/dev/null) || { echo "skip $lang: java missing"; continue; } ;;
               csharp) command -v dotnet >/dev/null || { echo "skip $lang: dotnet missing"; continue; } ;;
@@ -329,9 +337,12 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version: "1.21"
-      - name: Install Ruby, PHP and JDK (Ubuntu only)
+      - name: Install Ruby, PHP, Perl and JDK (Ubuntu only)
         if: matrix.os == 'ubuntu-latest'
-        run: sudo apt-get update && sudo apt-get install -y ruby php-cli default-jdk lua5.4
+        run: sudo apt-get update && sudo apt-get install -y ruby php-cli default-jdk lua5.4 perl
+      - name: Install TypeScript (Ubuntu only)
+        if: matrix.os == 'ubuntu-latest'
+        run: npm install -g typescript
       - name: Set up .NET 8 (Ubuntu only)
         if: matrix.os == 'ubuntu-latest'
         uses: actions/setup-dotnet@v4
@@ -342,8 +353,10 @@ jobs:
         run: |
           python3 --version
           node --version
+          tsc --version
           ruby --version
           php --version | head -1
+          perl --version | head -2 | tail -1
           javac -version
           dotnet --version
           lua -v

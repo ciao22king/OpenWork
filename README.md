@@ -81,7 +81,7 @@ ow languages
 ow languages --json
 ```
 
-`ow new --lang <language>` creates a small runnable project for one of the twelve supported languages: python, javascript, ruby, php, java, csharp, go, c, cpp, rust, lua, shell. See [docs/esempi.md](docs/esempi.md) for copy-paste examples.
+`ow new --lang <language>` creates a small runnable project for one of the sixteen supported languages: python, javascript, typescript, ruby, perl, php, java, kotlin, csharp, dart, go, c, cpp, rust, lua, shell. See [docs/esempi.md](docs/esempi.md) for copy-paste examples.
 
 `ow new` refuses to overwrite an existing file. Application arguments are
 available to the program by zero-based index: `arg(0)` returns the first value.
@@ -127,18 +127,22 @@ Language | Startup file | What must be installed
 --- | --- | ---
 Python | `main.py`, `__main__.py`, or the only `.py` file | Python 3
 JavaScript | `main.js`, `index.js`, `app.js`, or the only `.js` file | Node.js (`brew install node` or https://nodejs.org/)
+TypeScript | `main.ts`, `index.ts`, `app.ts`, or the only `.ts` file | Node.js + tsc (`npm install -g typescript`)
 Ruby | `main.rb`, `app.rb`, or the only `.rb` file | Ruby (`brew install ruby`, `apt-get install ruby`, https://www.ruby-lang.org/)
+Perl | `main.pl`, `app.pl`, or the only `.pl` file | Perl (`apt-get install perl`, `brew install perl`, https://www.perl.org/)
 PHP | `main.php`, `index.php`, or the only `.php` file | PHP (`brew install php`, `apt-get install php-cli`, https://www.php.net/downloads)
 Java | `Main.java` with `public static void main`, or the only `.java` with `main` | JDK (`brew install openjdk`, `apt-get install default-jdk`, https://adoptium.net/)
+Kotlin | `Main.kt`, `main.kt`, or the only `.kt` file | Kotlin (`brew install kotlin`, SDKMAN, https://kotlinlang.org/docs/command-line.html)
 C# | a `.csproj` file (required) | .NET SDK (`brew install dotnet`, `apt-get install dotnet-sdk-8.0`, https://dotnet.microsoft.com/download)
-Lua | `main.lua`, `init.lua`, or the only `.lua` file | Lua (`brew install lua`, `apt-get install lua5.4`, https://www.lua.org/)
-Shell | `main.sh`, `run.sh`, or the only `.sh` file | Bash (usually already installed)
+Dart | `main.dart`, `bin/main.dart`, or the only `.dart` file | Dart (https://dart.dev/get-dart)
 Go | `main.go` with `package main`, or the only `.go` file | Go (`https://go.dev/dl/`)
 C | `main.c`, or the only `.c` file | a C compiler (`cc`, or `CC`)
 C++ | `main.cpp`, `main.cc`, `main.cxx`, or the only C++ source | a C++ compiler (`c++`, or `CXX`)
 Rust | `Cargo.toml`, or the only `.rs` file | Rust (`rustup`, https://rustup.rs/)
+Lua | `main.lua`, `init.lua`, or the only `.lua` file | Lua (`brew install lua`, `apt-get install lua5.4`, https://www.lua.org/)
+Shell | `main.sh`, `run.sh`, or the only `.sh` file | Bash (usually already installed)
 
-The fixed language order is Python, JavaScript, Ruby, PHP, Java, C#, Go, C, C++, Lua, Rust, Shell. The CI runs a small real project for every supported language. C, C++ and
+The fixed language order is Python, JavaScript, TypeScript, Ruby, Perl, PHP, Java, Kotlin, C#, Dart, Go, C, C++, Rust, Lua, Shell. The CI runs a small real project for every supported language. C, C++ and
 Rust are compiled before running; the binary is stored in a system temporary
 cache or in `.ow-build/` next to the project and is never written over a user
 file. Recompilation happens only when a source is newer than the cached binary;
