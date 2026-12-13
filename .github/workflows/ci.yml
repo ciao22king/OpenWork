@@ -72,7 +72,7 @@ jobs:
             cargo test --workspace --target ${{ matrix.target }}
             cargo build --workspace --release --target ${{ matrix.target }}
           else
-            cargo test --workspace
+            cargo test --workspace 2>&1 | tee /tmp/cargo-test.log
             cargo build --workspace --release
           fi
       - name: Smoke test one project per language (Ubuntu only)
@@ -115,6 +115,15 @@ jobs:
           check cpp "cpp ok"
           check rust "rs ok"
           check shell "sh ok"
+      - name: Fail if a language test was skipped on Ubuntu
+        if: matrix.os == 'ubuntu-latest'
+        shell: bash
+        run: |
+          if grep -Eq '[1-9][0-9]* ignored' /tmp/cargo-test.log; then
+            echo 'A test was skipped on Ubuntu:'
+            grep -E 'ignored' /tmp/cargo-test.log
+            exit 1
+          fi
       - name: Test every command (end to end)
         shell: bash
         run: |
