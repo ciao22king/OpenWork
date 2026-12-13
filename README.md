@@ -103,7 +103,10 @@ contains more than one runnable language picks one with the fixed order Python,
 JavaScript, Go, C, C++, Rust, and the wrapper records which language it picked.
 `ow run project.ow` compiles C, C++ and Rust first when needed and runs the
 result in the project folder, passing the arguments after `--`, and returns the
-project's exit code. `ow run --list project.ow` keeps the old behaviour and prints the
+project's exit code. The project folder is the working directory for runnable
+projects. A plain `.ow` file run with `ow run file.ow` uses the current working
+directory instead, so use `cd` into the project folder before running it when
+relative paths are involved. `ow run --list project.ow` keeps the old behaviour and prints the
 project name and the file list. Projects in other languages are still listed but
 are not run yet, and `ow run` says so. The default output is a sibling named
 after the project directory; use `-o` to choose another `.ow` path. It never
