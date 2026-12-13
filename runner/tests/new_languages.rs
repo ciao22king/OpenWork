@@ -641,3 +641,155 @@ fn kotlin_ambiguous() {
     assert!(String::from_utf8_lossy(&c.stderr).contains("cannot determine"));
     let _ = std::fs::remove_dir_all(&d);
 }
+
+#[test]
+fn typescript_stdin() {
+    skip_if_missing!("tsc", "--version");
+    skip_if_missing!("node", "--version");
+    let d = temp("nl-ts-stdin");
+    let p = d.join("proj");
+    std::fs::create_dir_all(&p).unwrap();
+    write_file(
+        &p.join("main.ts"),
+        "// @ts-nocheck\nconst fs = require(\"fs\");\nconst line = fs.readFileSync(0, \"utf8\");\nprocess.stdout.write(\"got=\" + line);\n",
+    );
+    write_file(&p.join("data.txt"), "");
+    let _ = run_ow(&[
+        "compile",
+        &p.to_string_lossy(),
+        "-o",
+        &d.join("proj.ow").to_string_lossy(),
+    ]);
+    let mut child = Command::new(ow())
+        .args(["run", &d.join("proj.ow").to_string_lossy()])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    child.stdin.as_mut().unwrap().write_all(b"hello\n").unwrap();
+    let out = child.wait_with_output().unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert_eq!(String::from_utf8_lossy(&out.stdout), "got=hello\n");
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+#[test]
+fn typescript_subdir_startup() {
+    skip_if_missing!("tsc", "--version");
+    skip_if_missing!("node", "--version");
+    let d = temp("nl-ts-subdir");
+    let p = d.join("proj");
+    std::fs::create_dir_all(&p).unwrap();
+    write_file(
+        &p.join("src/main.ts"),
+        "// @ts-nocheck\nconsole.log(\"subdir ok\");\n",
+    );
+    write_file(&p.join("data.txt"), "");
+    let _ = run_ow(&[
+        "compile",
+        &p.to_string_lossy(),
+        "-o",
+        &d.join("proj.ow").to_string_lossy(),
+    ]);
+    let r = run_ow(&["run", &d.join("proj.ow").to_string_lossy()]);
+    assert!(r.status.success(), "{}", String::from_utf8_lossy(&r.stderr));
+    assert_eq!(String::from_utf8_lossy(&r.stdout), "subdir ok\n");
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+#[test]
+fn dart_stdin() {
+    skip_if_missing!("dart", "--version");
+    let d = temp("nl-dart-stdin");
+    let p = d.join("proj");
+    std::fs::create_dir_all(&p).unwrap();
+    write_file(
+        &p.join("main.dart"),
+        "import 'dart:io';\nvoid main() {\n  print('got=${stdin.readLineSync()}');\n}\n",
+    );
+    write_file(&p.join("data.txt"), "");
+    let _ = run_ow(&[
+        "compile",
+        &p.to_string_lossy(),
+        "-o",
+        &d.join("proj.ow").to_string_lossy(),
+    ]);
+    let mut child = Command::new(ow())
+        .args(["run", &d.join("proj.ow").to_string_lossy()])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    child.stdin.as_mut().unwrap().write_all(b"hello\n").unwrap();
+    let out = child.wait_with_output().unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert_eq!(String::from_utf8_lossy(&out.stdout), "got=hello\n");
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+#[test]
+fn kotlin_stdin() {
+    skip_if_missing!("kotlinc", "-version");
+    skip_if_missing!("java", "-version");
+    let d = temp("nl-kt-stdin");
+    let p = d.join("proj");
+    std::fs::create_dir_all(&p).unwrap();
+    write_file(
+        &p.join("Main.kt"),
+        "fun main() { println(\"got=\" + readLine()) }\n",
+    );
+    write_file(&p.join("data.txt"), "");
+    let _ = run_ow(&[
+        "compile",
+        &p.to_string_lossy(),
+        "-o",
+        &d.join("proj.ow").to_string_lossy(),
+    ]);
+    let mut child = Command::new(ow())
+        .args(["run", &d.join("proj.ow").to_string_lossy()])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    child.stdin.as_mut().unwrap().write_all(b"hello\n").unwrap();
+    let out = child.wait_with_output().unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert_eq!(String::from_utf8_lossy(&out.stdout), "got=hello\n");
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+#[test]
+fn kotlin_subdir_startup() {
+    skip_if_missing!("kotlinc", "-version");
+    skip_if_missing!("java", "-version");
+    let d = temp("nl-kt-subdir");
+    let p = d.join("proj");
+    std::fs::create_dir_all(&p).unwrap();
+    write_file(
+        &p.join("src/Main.kt"),
+        "fun main() { println(\"subdir ok\") }\n",
+    );
+    write_file(&p.join("data.txt"), "");
+    let _ = run_ow(&[
+        "compile",
+        &p.to_string_lossy(),
+        "-o",
+        &d.join("proj.ow").to_string_lossy(),
+    ]);
+    let r = run_ow(&["run", &d.join("proj.ow").to_string_lossy()]);
+    assert!(r.status.success(), "{}", String::from_utf8_lossy(&r.stderr));
+    assert_eq!(String::from_utf8_lossy(&r.stdout), "subdir ok\n");
+    let _ = std::fs::remove_dir_all(&d);
+}

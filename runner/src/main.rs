@@ -1380,6 +1380,7 @@ fn run_typescript_project(
         let _ = fs::remove_dir_all(&out_dir);
         let _ = fs::create_dir_all(&out_dir);
         let mut command = std::process::Command::new("tsc");
+        command.arg("--rootDir").arg(".");
         command.arg("--outDir").arg(&out_dir);
         command.arg("--module").arg("commonjs");
         for source in &sources {
