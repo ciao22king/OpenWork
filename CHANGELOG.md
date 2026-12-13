@@ -4,7 +4,9 @@
 
 ### Aggiunte
 
-- Nuovo comando `ow languages` (con `--json`) che elenca i dodici linguaggi supportati, le estensioni, il file di avvio, lo strumento necessario, se è presente e come installarlo.
+- Nuovo comando `ow languages` (con `--json`, `--wide`) che elenca i dodici linguaggi supportati, le estensioni, il file di avvio, lo strumento necessario, se è presente e come installarlo; output a colonne larghe, a blocchi o TAB secondo il terminale.
+- `ow run --show-command` stampa su stderr la directory di lavoro e il comando esatto.
+- I messaggi di strumento mancante indicano il comando esatto che manca.
 - `ow compile` ora stampa il linguaggio scelto e le alternative ignorate quando il progetto contiene più linguaggi.
 - `ow info` stampa il linguaggio registrato nel wrapper e lo strumento necessario con stato `found`/`missing`.
 

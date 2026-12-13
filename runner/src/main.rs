@@ -29,6 +29,11 @@ const INPUT_STARTER: &str = "# Input example\n\
 let name = input(\"What is your name? \")\n\
 print \"Hello, \" + name\n";
 
+use std::io::IsTerminal;
+use std::sync::atomic::{AtomicBool, Ordering};
+
+static SHOW_COMMAND: AtomicBool = AtomicBool::new(false);
+
 fn main() -> ExitCode {
     let args = match collect_args() {
         Ok(args) => args,
@@ -122,6 +127,26 @@ fn execute(args: &[String]) -> Result<i32, String> {
         [command, path, flag] if command == "run" && flag == "--list" => {
             run_file(path, &[], false, true)
         }
+        [command, flag, path] if command == "run" && flag == "--show-command" => {
+            SHOW_COMMAND.store(true, Ordering::Relaxed);
+            run_file(path, &[], false, false)
+        }
+        [command, path, flag] if command == "run" && flag == "--show-command" => {
+            SHOW_COMMAND.store(true, Ordering::Relaxed);
+            run_file(path, &[], false, false)
+        }
+        [command, flag, path, separator, program_args @ ..]
+            if command == "run" && flag == "--show-command" && separator == "--" =>
+        {
+            SHOW_COMMAND.store(true, Ordering::Relaxed);
+            run_file(path, program_args, false, false)
+        }
+        [command, path, flag, separator, program_args @ ..]
+            if command == "run" && flag == "--show-command" && separator == "--" =>
+        {
+            SHOW_COMMAND.store(true, Ordering::Relaxed);
+            run_file(path, program_args, false, false)
+        }
         [command, path] if command == "run" => run_file(path, &[], false, false),
         [command, flag, path] if command == "run" && flag == "--time" => {
             run_file(path, &[], true, false)
@@ -168,8 +193,23 @@ fn execute(args: &[String]) -> Result<i32, String> {
         }
         [command, files @ ..] if command == "verify" && !files.is_empty() => verify_files(files),
         [command, files @ ..] if command == "info" && !files.is_empty() => info_files(files),
-        [command] if command == "languages" => languages_command(false),
-        [command, flag] if command == "languages" && flag == "--json" => languages_command(true),
+        [command] if command == "languages" => languages_command(false, false),
+        [command, flag] if command == "languages" && flag == "--json" => {
+            languages_command(true, false)
+        }
+        [command, flag] if command == "languages" && flag == "--wide" => {
+            languages_command(false, true)
+        }
+        [command, a, b]
+            if command == "languages"
+                && (a == "--json" || a == "--wide")
+                && (b == "--json" || b == "--wide") =>
+        {
+            languages_command(
+                a == "--json" || b == "--json",
+                a == "--wide" || b == "--wide",
+            )
+        }
         [command, directory] if command == "compile" => compile_directory(directory, None, false),
         [command, directory, flag]
             if command == "compile" && (flag == "--force" || flag == "-f") =>
@@ -370,6 +410,10 @@ fn run_python_project(
     command.stdin(std::process::Stdio::inherit());
     command.stdout(std::process::Stdio::inherit());
     command.stderr(std::process::Stdio::inherit());
+    if SHOW_COMMAND.load(Ordering::Relaxed) {
+        eprintln!("working directory: {}", project_dir.display());
+        eprintln!("command: {:?}", command);
+    }
     let status = command.status().map_err(|error| {
         if error.kind() == std::io::ErrorKind::NotFound {
             missing_interpreter_message()
@@ -399,7 +443,7 @@ fn find_python_interpreter() -> Result<String, String> {
 }
 
 fn missing_interpreter_message() -> String {
-    "Python is not installed. Install it with: apt-get install python3 (Debian/Ubuntu), brew install python (macOS), or download Python from https://www.python.org/downloads/ (Windows).".to_owned()
+    "the `python3` command is missing. Install Python with: apt-get install python3 (Debian/Ubuntu), brew install python (macOS), or download Python from https://www.python.org/downloads/ (Windows).".to_owned()
 }
 
 /// Run a Java project: compile it if needed, then run the resulting classes.
@@ -466,6 +510,10 @@ fn run_java_project(
         command.current_dir(&project_dir);
         command.stdout(std::process::Stdio::inherit());
         command.stderr(std::process::Stdio::inherit());
+        if SHOW_COMMAND.load(Ordering::Relaxed) {
+            eprintln!("working directory: {}", project_dir.display());
+            eprintln!("command: {:?}", command);
+        }
         let status = command.status().map_err(|error| {
             if error.kind() == std::io::ErrorKind::NotFound {
                 missing_java_message()
@@ -489,6 +537,10 @@ fn run_java_project(
     command.stdin(std::process::Stdio::inherit());
     command.stdout(std::process::Stdio::inherit());
     command.stderr(std::process::Stdio::inherit());
+    if SHOW_COMMAND.load(Ordering::Relaxed) {
+        eprintln!("working directory: {}", project_dir.display());
+        eprintln!("command: {:?}", command);
+    }
     let status = command.status().map_err(|error| {
         if error.kind() == std::io::ErrorKind::NotFound {
             missing_java_message()
@@ -545,7 +597,7 @@ fn java_main_class(path: &Path) -> Result<String, String> {
 }
 
 fn missing_java_message() -> String {
-    "Java is not installed. Install a JDK with: brew install openjdk (macOS), apt-get install default-jdk (Debian/Ubuntu), or download one from https://adoptium.net/.".to_owned()
+    "the `java`/`javac` commands are missing. Install a JDK with: brew install openjdk (macOS), apt-get install default-jdk (Debian/Ubuntu), or download one from https://adoptium.net/.".to_owned()
 }
 
 /// Run a Shell project: execute the startup file with bash.
@@ -577,6 +629,10 @@ fn run_shell_project(
     command.stdin(std::process::Stdio::inherit());
     command.stdout(std::process::Stdio::inherit());
     command.stderr(std::process::Stdio::inherit());
+    if SHOW_COMMAND.load(Ordering::Relaxed) {
+        eprintln!("working directory: {}", project_dir.display());
+        eprintln!("command: {:?}", command);
+    }
     let status = command.status().map_err(|error| {
         if error.kind() == std::io::ErrorKind::NotFound {
             missing_bash_message()
@@ -598,7 +654,7 @@ fn find_bash_interpreter() -> Result<String, String> {
 }
 
 fn missing_bash_message() -> String {
-    "Bash is not installed. Install it with your package manager or use a Unix-like environment (Windows: Git Bash or WSL).".to_owned()
+    "the `bash` command is missing. Install Bash with your package manager or use a Unix-like environment (Windows: Git Bash or WSL).".to_owned()
 }
 
 /// Run a C# project: build it with dotnet if needed, then run it.
@@ -693,6 +749,10 @@ fn run_csharp_project(
     command.stdin(std::process::Stdio::inherit());
     command.stdout(std::process::Stdio::inherit());
     command.stderr(std::process::Stdio::inherit());
+    if SHOW_COMMAND.load(Ordering::Relaxed) {
+        eprintln!("working directory: {}", project_dir.display());
+        eprintln!("command: {:?}", command);
+    }
     let status = command.status().map_err(|error| {
         if error.kind() == std::io::ErrorKind::NotFound {
             missing_dotnet_message()
@@ -704,7 +764,7 @@ fn run_csharp_project(
 }
 
 fn missing_dotnet_message() -> String {
-    "dotnet is not installed. Install it with: brew install dotnet (macOS), apt-get install dotnet-sdk-8.0 (Debian/Ubuntu), or download it from https://dotnet.microsoft.com/download (Windows).".to_owned()
+    "the `dotnet` command is missing. Install it with: brew install dotnet (macOS), apt-get install dotnet-sdk-8.0 (Debian/Ubuntu), or download it from https://dotnet.microsoft.com/download (Windows).".to_owned()
 }
 
 /// Run a Lua project: locate its directory, find Lua, and execute the startup
@@ -737,6 +797,10 @@ fn run_lua_project(
     command.stdin(std::process::Stdio::inherit());
     command.stdout(std::process::Stdio::inherit());
     command.stderr(std::process::Stdio::inherit());
+    if SHOW_COMMAND.load(Ordering::Relaxed) {
+        eprintln!("working directory: {}", project_dir.display());
+        eprintln!("command: {:?}", command);
+    }
     let status = command.status().map_err(|error| {
         if error.kind() == std::io::ErrorKind::NotFound {
             missing_lua_message()
@@ -763,7 +827,7 @@ fn find_lua_interpreter() -> Result<String, String> {
 }
 
 fn missing_lua_message() -> String {
-    "Lua is not installed. Install it with: brew install lua (macOS), apt-get install lua5.4 (Debian/Ubuntu), or download Lua from https://www.lua.org/ (Windows).".to_owned()
+    "the `lua` command is missing. Install it with: brew install lua (macOS), apt-get install lua5.4 (Debian/Ubuntu), or download Lua from https://www.lua.org/ (Windows).".to_owned()
 }
 
 /// Run a Ruby project: locate its directory, find Ruby, and execute the startup
@@ -796,6 +860,10 @@ fn run_ruby_project(
     command.stdin(std::process::Stdio::inherit());
     command.stdout(std::process::Stdio::inherit());
     command.stderr(std::process::Stdio::inherit());
+    if SHOW_COMMAND.load(Ordering::Relaxed) {
+        eprintln!("working directory: {}", project_dir.display());
+        eprintln!("command: {:?}", command);
+    }
     let status = command.status().map_err(|error| {
         if error.kind() == std::io::ErrorKind::NotFound {
             missing_ruby_message()
@@ -817,7 +885,7 @@ fn find_ruby_interpreter() -> Result<String, String> {
 }
 
 fn missing_ruby_message() -> String {
-    "Ruby is not installed. Install it with: brew install ruby (macOS), apt-get install ruby (Debian/Ubuntu), or download Ruby from https://www.ruby-lang.org/ (Windows).".to_owned()
+    "the `ruby` command is missing. Install it with: brew install ruby (macOS), apt-get install ruby (Debian/Ubuntu), or download Ruby from https://www.ruby-lang.org/ (Windows).".to_owned()
 }
 
 /// Run a PHP project: locate its directory, find PHP, and execute the startup
@@ -850,6 +918,10 @@ fn run_php_project(
     command.stdin(std::process::Stdio::inherit());
     command.stdout(std::process::Stdio::inherit());
     command.stderr(std::process::Stdio::inherit());
+    if SHOW_COMMAND.load(Ordering::Relaxed) {
+        eprintln!("working directory: {}", project_dir.display());
+        eprintln!("command: {:?}", command);
+    }
     let status = command.status().map_err(|error| {
         if error.kind() == std::io::ErrorKind::NotFound {
             missing_php_message()
@@ -871,7 +943,7 @@ fn find_php_interpreter() -> Result<String, String> {
 }
 
 fn missing_php_message() -> String {
-    "PHP is not installed. Install it with: brew install php (macOS), apt-get install php-cli (Debian/Ubuntu), or download PHP from https://www.php.net/downloads (Windows).".to_owned()
+    "the `php` command is missing. Install it with: brew install php (macOS), apt-get install php-cli (Debian/Ubuntu), or download PHP from https://www.php.net/downloads (Windows).".to_owned()
 }
 
 /// Run a JavaScript project: locate its directory, find Node.js, and execute the
@@ -904,6 +976,10 @@ fn run_javascript_project(
     command.stdin(std::process::Stdio::inherit());
     command.stdout(std::process::Stdio::inherit());
     command.stderr(std::process::Stdio::inherit());
+    if SHOW_COMMAND.load(Ordering::Relaxed) {
+        eprintln!("working directory: {}", project_dir.display());
+        eprintln!("command: {:?}", command);
+    }
     let status = command.status().map_err(|error| {
         if error.kind() == std::io::ErrorKind::NotFound {
             missing_node_message()
@@ -925,7 +1001,7 @@ fn find_node_interpreter() -> Result<String, String> {
 }
 
 fn missing_node_message() -> String {
-    "Node.js is not installed. Install it with: brew install node (macOS), or download Node.js from https://nodejs.org/ (Windows, Linux).".to_owned()
+    "the `node` command is missing. Install it with: brew install node (macOS), or download Node.js from https://nodejs.org/ (Windows, Linux).".to_owned()
 }
 
 /// Run a Go project: locate its directory and run it with `go run`.
@@ -983,6 +1059,10 @@ fn run_go_project(
         command.current_dir(&project_dir);
         command.stdout(std::process::Stdio::inherit());
         command.stderr(std::process::Stdio::inherit());
+        if SHOW_COMMAND.load(Ordering::Relaxed) {
+            eprintln!("working directory: {}", project_dir.display());
+            eprintln!("command: {:?}", command);
+        }
         let status = command.status().map_err(|error| {
             if error.kind() == std::io::ErrorKind::NotFound {
                 missing_go_message()
@@ -1002,6 +1082,10 @@ fn run_go_project(
     command.stdin(std::process::Stdio::inherit());
     command.stdout(std::process::Stdio::inherit());
     command.stderr(std::process::Stdio::inherit());
+    if SHOW_COMMAND.load(Ordering::Relaxed) {
+        eprintln!("working directory: {}", project_dir.display());
+        eprintln!("command: {:?}", command);
+    }
     let status = command
         .status()
         .map_err(|error| format!("could not run Go project: {error}"))?;
@@ -1009,7 +1093,7 @@ fn run_go_project(
 }
 
 fn missing_go_message() -> String {
-    "Go is not installed. Install it from https://go.dev/dl/ or with your package manager (brew install go).".to_owned()
+    "the `go` command is missing. Install it from https://go.dev/dl/ or with your package manager (brew install go).".to_owned()
 }
 
 /// Collect source files with one of the given extensions under a project directory.
@@ -1113,6 +1197,10 @@ fn run_c_project(
         command.current_dir(&project_dir);
         command.stdout(std::process::Stdio::inherit());
         command.stderr(std::process::Stdio::inherit());
+        if SHOW_COMMAND.load(Ordering::Relaxed) {
+            eprintln!("working directory: {}", project_dir.display());
+            eprintln!("command: {:?}", command);
+        }
         let status = command.status().map_err(|error| {
             if error.kind() == std::io::ErrorKind::NotFound {
                 "C compiler not found. Install build-essential (Debian/Ubuntu), Xcode Command Line Tools (macOS), or MSVC (Windows)."
@@ -1132,6 +1220,10 @@ fn run_c_project(
     command.stdin(std::process::Stdio::inherit());
     command.stdout(std::process::Stdio::inherit());
     command.stderr(std::process::Stdio::inherit());
+    if SHOW_COMMAND.load(Ordering::Relaxed) {
+        eprintln!("working directory: {}", project_dir.display());
+        eprintln!("command: {:?}", command);
+    }
     let status = command
         .status()
         .map_err(|error| format!("could not run {}: {error}", binary.display()))?;
@@ -1188,6 +1280,10 @@ fn run_cpp_project(
         command.current_dir(&project_dir);
         command.stdout(std::process::Stdio::inherit());
         command.stderr(std::process::Stdio::inherit());
+        if SHOW_COMMAND.load(Ordering::Relaxed) {
+            eprintln!("working directory: {}", project_dir.display());
+            eprintln!("command: {:?}", command);
+        }
         let status = command.status().map_err(|error| {
             if error.kind() == std::io::ErrorKind::NotFound {
                 "C++ compiler not found. Install build-essential (Debian/Ubuntu), Xcode Command Line Tools (macOS), or MSVC (Windows)."
@@ -1207,6 +1303,10 @@ fn run_cpp_project(
     command.stdin(std::process::Stdio::inherit());
     command.stdout(std::process::Stdio::inherit());
     command.stderr(std::process::Stdio::inherit());
+    if SHOW_COMMAND.load(Ordering::Relaxed) {
+        eprintln!("working directory: {}", project_dir.display());
+        eprintln!("command: {:?}", command);
+    }
     let status = command
         .status()
         .map_err(|error| format!("could not run {}: {error}", binary.display()))?;
@@ -1266,7 +1366,7 @@ fn run_rust_project(
             Ok(_) => {}
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
                 return Err(
-                    "Rust is not installed. Install it with rustup: https://rustup.rs/".to_owned(),
+                    "the `rustc`/`cargo` commands are missing. Install Rust with rustup: https://rustup.rs/".to_owned(),
                 );
             }
             Err(error) => return Err(format!("could not check for Cargo: {error}")),
@@ -1302,7 +1402,7 @@ fn run_rust_project(
                 .status()
                 .map_err(|error| {
                     if error.kind() == std::io::ErrorKind::NotFound {
-                        "Rust is not installed. Install it with rustup: https://rustup.rs/"
+                        "the `rustc`/`cargo` commands are missing. Install Rust with rustup: https://rustup.rs/"
                             .to_owned()
                     } else {
                         format!("could not run Cargo: {error}")
@@ -1320,6 +1420,10 @@ fn run_rust_project(
         command.stdin(std::process::Stdio::inherit());
         command.stdout(std::process::Stdio::inherit());
         command.stderr(std::process::Stdio::inherit());
+        if SHOW_COMMAND.load(Ordering::Relaxed) {
+            eprintln!("working directory: {}", project_dir.display());
+            eprintln!("command: {:?}", command);
+        }
         let status = command
             .status()
             .map_err(|error| format!("could not run Cargo: {error}"))?;
@@ -1341,7 +1445,7 @@ fn run_rust_project(
         Ok(_) => {}
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
             return Err(
-                "Rust is not installed. Install it with rustup: https://rustup.rs/".to_owned(),
+                "the `rustc`/`cargo` commands are missing. Install Rust with rustup: https://rustup.rs/".to_owned(),
             );
         }
         Err(error) => return Err(format!("could not check for rustc: {error}")),
@@ -1362,7 +1466,7 @@ fn run_rust_project(
             .status()
             .map_err(|error| {
                 if error.kind() == std::io::ErrorKind::NotFound {
-                    "Rust is not installed. Install it with rustup: https://rustup.rs/".to_owned()
+                    "the `rustc`/`cargo` commands are missing. Install Rust with rustup: https://rustup.rs/".to_owned()
                 } else {
                     format!("could not run rustc: {error}")
                 }
@@ -1378,6 +1482,10 @@ fn run_rust_project(
     command.stdin(std::process::Stdio::inherit());
     command.stdout(std::process::Stdio::inherit());
     command.stderr(std::process::Stdio::inherit());
+    if SHOW_COMMAND.load(Ordering::Relaxed) {
+        eprintln!("working directory: {}", project_dir.display());
+        eprintln!("command: {:?}", command);
+    }
     let status = command
         .status()
         .map_err(|error| format!("could not run {}: {error}", binary.display()))?;
@@ -1985,7 +2093,7 @@ fn run_probe(probe: &[&str]) -> bool {
         .unwrap_or(false)
 }
 
-fn languages_command(json: bool) -> Result<i32, String> {
+fn languages_command(json: bool, wide: bool) -> Result<i32, String> {
     let mut missing = Vec::new();
     if json {
         let mut body = String::from("{\"languages\":[");
@@ -2017,24 +2125,69 @@ fn languages_command(json: bool) -> Result<i32, String> {
         body.push_str("]}");
         out_line(format_args!("{}", body));
     } else {
-        out_line(format_args!(
-            "{:<12} {:<20} {:<46} {:<16} {:<8} {}",
-            "LANGUAGE", "EXTENSIONS", "STARTUP FILE", "TOOL", "STATUS", "INSTALL IF MISSING"
-        ));
-        for row in LANGUAGES {
-            let found = probe_found(row);
-            if !found {
-                missing.push(row.name);
-            }
+        let is_terminal = std::io::stdout().is_terminal();
+        let columns: usize = std::env::var("COLUMNS")
+            .ok()
+            .and_then(|value| value.parse().ok())
+            .unwrap_or(0);
+        let use_wide = wide || (is_terminal && columns >= 120);
+        if use_wide {
             out_line(format_args!(
                 "{:<12} {:<20} {:<46} {:<16} {:<8} {}",
-                row.name,
-                row.extensions,
-                row.startup,
-                row.tool,
-                if found { "found" } else { "missing" },
-                if found { "-" } else { row.install }
+                "LANGUAGE", "EXTENSIONS", "STARTUP FILE", "TOOL", "STATUS", "INSTALL IF MISSING"
             ));
+            for row in LANGUAGES {
+                let found = probe_found(row);
+                if !found {
+                    missing.push(row.name);
+                }
+                out_line(format_args!(
+                    "{:<12} {:<20} {:<46} {:<16} {:<8} {}",
+                    row.name,
+                    row.extensions,
+                    row.startup,
+                    row.tool,
+                    if found { "found" } else { "missing" },
+                    if found { "-" } else { row.install }
+                ));
+            }
+        } else if is_terminal {
+            for row in LANGUAGES {
+                let found = probe_found(row);
+                if !found {
+                    missing.push(row.name);
+                }
+                out_line(format_args!("{}", row.name));
+                out_line(format_args!("  extensions: {}", row.extensions));
+                out_line(format_args!("  startup:    {}", row.startup));
+                out_line(format_args!(
+                    "  tool:       {} ({})",
+                    row.tool,
+                    if found { "found" } else { "missing" }
+                ));
+                if !found {
+                    out_line(format_args!("  install:    {}", row.install));
+                }
+            }
+        } else {
+            out_line(format_args!(
+                "LANGUAGE\tEXTENSIONS\tSTARTUP FILE\tTOOL\tSTATUS\tINSTALL IF MISSING"
+            ));
+            for row in LANGUAGES {
+                let found = probe_found(row);
+                if !found {
+                    missing.push(row.name);
+                }
+                out_line(format_args!(
+                    "{}\t{}\t{}\t{}\t{}\t{}",
+                    row.name,
+                    row.extensions,
+                    row.startup,
+                    row.tool,
+                    if found { "found" } else { "missing" },
+                    if found { "-" } else { row.install }
+                ));
+            }
         }
         if missing.is_empty() {
             out_line(format_args!("All supported language tools are available."));

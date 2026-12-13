@@ -163,7 +163,11 @@ the wrapper and the tool it needs, then says if the app still matches. Use it to
 read the digest and the build time of an app, even when the app changed.
 `ow languages` lists every supported language, its extensions and startup file,
 the tool it needs, whether that tool is installed, and how to install it.
-`ow languages --json` prints the same data as JSON.
+`ow languages --json` prints the same data as JSON. `ow languages --wide`
+forces the wide table. When the output is not a terminal, `ow languages`
+prints tab-separated fields.
+`ow run --show-command app.ow` prints the working directory and the exact
+command on standard error, then runs the app.
 
 `ow run app.ow` prints a warning on standard error when its `certificate.json`
 no longer matches the app. It still runs the app; use `ow verify` when you want
