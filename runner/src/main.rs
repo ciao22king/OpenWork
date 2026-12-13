@@ -621,6 +621,9 @@ fn run_csharp_project(
     }
     match std::process::Command::new("dotnet")
         .arg("--version")
+        .env("DOTNET_NOLOGO", "true")
+        .env("DOTNET_CLI_TELEMETRY_OPTOUT", "1")
+        .env("DOTNET_SKIP_FIRST_TIME_EXPERIENCE", "1")
         .output()
     {
         Ok(output) if output.status.success() => {}
@@ -652,7 +655,10 @@ fn run_csharp_project(
             .arg("build")
             .arg(&csproj_path)
             .current_dir(&project_dir)
-            .stdout(std::process::Stdio::inherit())
+            .env("DOTNET_NOLOGO", "true")
+            .env("DOTNET_CLI_TELEMETRY_OPTOUT", "1")
+            .env("DOTNET_SKIP_FIRST_TIME_EXPERIENCE", "1")
+            .stdout(std::process::Stdio::from(std::io::stderr()))
             .stderr(std::process::Stdio::inherit())
             .status()
             .map_err(|error| {
@@ -676,6 +682,9 @@ fn run_csharp_project(
         .arg(&csproj_path)
         .arg("--no-build")
         .arg("--");
+    command.env("DOTNET_NOLOGO", "true");
+    command.env("DOTNET_CLI_TELEMETRY_OPTOUT", "1");
+    command.env("DOTNET_SKIP_FIRST_TIME_EXPERIENCE", "1");
     command.args(args);
     command.current_dir(&project_dir);
     command.stdin(std::process::Stdio::inherit());
