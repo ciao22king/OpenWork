@@ -194,7 +194,7 @@ jobs:
               cpp) (command -v c++ >/dev/null || command -v g++ >/dev/null) || { echo "skip $lang: c++ missing"; continue; } ;;
               rust) (command -v cargo >/dev/null && command -v rustc >/dev/null) || { echo "skip $lang: rust missing"; continue; } ;;
               lua) (command -v lua >/dev/null || command -v lua5.4 >/dev/null || command -v lua5.3 >/dev/null) || { echo "skip $lang: lua missing"; continue; } ;;
-              shell) command -v bash >/dev/null || { echo "skip $lang: bash missing"; continue; } ;;
+              shell) if [[ "$OW" == *.exe ]]; then echo "skip $lang: bash missing on Windows"; continue; fi; command -v bash >/dev/null || { echo "skip $lang: bash missing"; continue; } ;;
             esac
             rm -rf "example-$lang"
             if ! "$OW" new "example-$lang" --lang "$lang"; then
