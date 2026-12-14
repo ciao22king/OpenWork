@@ -304,12 +304,20 @@ jobs:
         uses: actions/setup-dotnet@v4
         with:
           dotnet-version: '8.0.x'
-      # One test at a time finds a test that depends on another test.
       - name: Run every test one at a time
         env:
           OW_REQUIRE_TOOLS: >-
             python3,node,tsc,ruby,perl,php,java,javac,dotnet,go,cc,c++,rustc,Rscript,elixir,bash,lua
-        run: cargo test --workspace --all-features -- --test-threads=1
+        run: |
+          set +e
+          cargo test --workspace --all-features -- --test-threads=1 > /tmp/test-order.log 2>&1
+          rc=$?
+          if [ $rc -ne 0 ]; then
+            echo "===== TEST ORDER FAILED (last 120 lines) ====="
+            tail -n 120 /tmp/test-order.log
+            echo "===== END ====="
+          fi
+          exit $rc
       # The build lock and the cache are the tests most likely to depend on
       # timing, so they run again on a busy machine.
       - name: Repeat the lock and cache tests
@@ -757,9 +765,12 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends shellcheck yamllint
-      - uses: taiki-e/install-action@v2
+      - uses: actions/setup-go@v5
         with:
-          tool: actionlint
+          go-version: '1.22'
+          cache: false
+      - name: Install actionlint
+        run: go install github.com/rhysd/actionlint/cmd/actionlint@v1.7.7
       - name: actionlint
         run: actionlint -color
       - name: yamllint
