@@ -51,6 +51,8 @@ jobs:
         uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff  # v5.6.0
         with:
           go-version: ${{ env.GO_VERSION }}
+          # The Go module has no dependencies, so there is no go.sum to cache.
+          cache: false
       - name: Cache Cargo
         uses: Swatinem/rust-cache@2201cc584a476d1b508be977bbe4b7d1c7a52e9c  # v2.9.3
       - name: cargo fmt
@@ -90,6 +92,8 @@ jobs:
         uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff  # v5.6.0
         with:
           go-version: ${{ env.GO_VERSION }}
+          # The Go module has no dependencies, so there is no go.sum to cache.
+          cache: false
       - name: The crates and the documents name the same version
         env:
           WORKFLOW_MSRV: ${{ env.RUST_MSRV }}
@@ -133,6 +137,8 @@ jobs:
         uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff  # v5.6.0
         with:
           go-version: ${{ env.GO_VERSION }}
+          # The Go module has no dependencies, so there is no go.sum to cache.
+          cache: false
       - name: Cache Cargo
         uses: Swatinem/rust-cache@2201cc584a476d1b508be977bbe4b7d1c7a52e9c  # v2.9.3
       - name: Install the language tools (Ubuntu only)
@@ -269,6 +275,8 @@ jobs:
         uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff  # v5.6.0
         with:
           go-version: ${{ env.GO_VERSION }}
+          # The Go module has no dependencies, so there is no go.sum to cache.
+          cache: false
       - name: Install the tools the tests use
         run: |
           sudo apt-get update
@@ -317,10 +325,24 @@ jobs:
         uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff  # v5.6.0
         with:
           go-version: ${{ env.GO_VERSION }}
+          # The Go module has no dependencies, so there is no go.sum to cache.
+          cache: false
       - name: Install cargo-llvm-cov
         uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02  # v2.91.1
         with:
           tool: cargo-llvm-cov
+      - name: Install the language tools
+        # The language tests skip a language whose tool is missing. Measuring
+        # coverage without these tools would leave most of the runner untested
+        # and would make the gate mean nothing.
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ruby php-cli default-jdk lua5.4 perl r-base elixir
+          npm install -g typescript
+      - name: Set up .NET 8
+        uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9  # v4.3.1
+        with:
+          dotnet-version: "8.0.x"
       - name: Cache Cargo
         uses: Swatinem/rust-cache@2201cc584a476d1b508be977bbe4b7d1c7a52e9c  # v2.9.3
       - name: Rust coverage
@@ -381,6 +403,8 @@ jobs:
         uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff  # v5.6.0
         with:
           go-version: ${{ env.GO_VERSION }}
+          # The Go module has no dependencies, so there is no go.sum to cache.
+          cache: false
       - name: gofmt lists no file
         working-directory: go
         run: |
@@ -469,6 +493,8 @@ jobs:
         uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff  # v5.6.0
         with:
           go-version: ${{ env.GO_VERSION }}
+          # The Go module has no dependencies, so there is no go.sum to cache.
+          cache: false
       - name: Free disk space
         run: |
           sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/lib/android
@@ -535,6 +561,8 @@ jobs:
         uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff  # v5.6.0
         with:
           go-version: ${{ env.GO_VERSION }}
+          # The Go module has no dependencies, so there is no go.sum to cache.
+          cache: false
       - name: Cache Cargo
         uses: Swatinem/rust-cache@2201cc584a476d1b508be977bbe4b7d1c7a52e9c  # v2.9.3
       - name: Build ow
@@ -566,6 +594,8 @@ jobs:
         uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff  # v5.6.0
         with:
           go-version: ${{ env.GO_VERSION }}
+          # The Go module has no dependencies, so there is no go.sum to cache.
+          cache: false
       - name: Install unzip
         run: sudo apt-get update && sudo apt-get install -y unzip
       - name: Set up JDK 17
@@ -638,6 +668,8 @@ jobs:
         uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff  # v5.6.0
         with:
           go-version: ${{ env.GO_VERSION }}
+          # The Go module has no dependencies, so there is no go.sum to cache.
+          cache: false
       - name: Install the Swift runtime libraries
         run: |
           if ! grep -q 'libncurses.so.6' <<< "$(ldconfig -p 2>/dev/null)"; then
@@ -691,6 +723,8 @@ jobs:
         uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff  # v5.6.0
         with:
           go-version: ${{ env.GO_VERSION }}
+          # The Go module has no dependencies, so there is no go.sum to cache.
+          cache: false
       - name: Cache Cargo
         uses: Swatinem/rust-cache@2201cc584a476d1b508be977bbe4b7d1c7a52e9c  # v2.9.3
       - name: Build ow
@@ -722,6 +756,8 @@ jobs:
         uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff  # v5.6.0
         with:
           go-version: ${{ env.GO_VERSION }}
+          # The Go module has no dependencies, so there is no go.sum to cache.
+          cache: false
       - name: Install the language tools
         run: |
           sudo apt-get update
@@ -814,6 +850,8 @@ jobs:
         uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff  # v5.6.0
         with:
           go-version: ${{ env.GO_VERSION }}
+          # The Go module has no dependencies, so there is no go.sum to cache.
+          cache: false
       - name: Install cargo-deny and cargo-audit
         uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02  # v2.91.1
         with:
@@ -867,6 +905,8 @@ jobs:
         uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff  # v5.6.0
         with:
           go-version: ${{ env.GO_VERSION }}
+          # The Go module has no dependencies, so there is no go.sum to cache.
+          cache: false
       - name: Install MinGW (Windows only)
         if: matrix.os == 'windows-latest'
         uses: msys2/setup-msys2@3c51bf698df1e37b2261f53cb67797b97761185c  # v2.34.0
@@ -948,6 +988,8 @@ jobs:
         uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff  # v5.6.0
         with:
           go-version: ${{ env.GO_VERSION }}
+          # The Go module has no dependencies, so there is no go.sum to cache.
+          cache: false
       - name: Install MinGW (Windows only)
         if: matrix.os == 'windows-latest'
         uses: msys2/setup-msys2@3c51bf698df1e37b2261f53cb67797b97761185c  # v2.34.0
