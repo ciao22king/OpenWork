@@ -313,8 +313,8 @@ jobs:
           cargo test --workspace --all-features -- --test-threads=1 > /tmp/test-order.log 2>&1
           rc=$?
           if [ $rc -ne 0 ]; then
-            echo "===== TEST ORDER FAILED (last 120 lines) ====="
-            tail -n 120 /tmp/test-order.log
+            echo "===== TEST ORDER FAILED (last 40 lines) ====="
+            tail -n 40 /tmp/test-order.log
             echo "===== END ====="
           fi
           exit $rc
