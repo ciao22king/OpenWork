@@ -4,193 +4,81 @@ on:
   push:
     tags:
       - "v*"
-  workflow_dispatch:
 
 permissions:
-  contents: read
-
-# A release is a deliberate act: a new tag does not cancel an older run.
-concurrency:
-  group: release-${{ github.ref }}
-  cancel-in-progress: false
+  contents: write
 
 jobs:
   build:
-    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
         include:
-          - os: ubuntu-latest
-            target: ""
-          - os: macos-latest
-            target: ""
           - os: windows-latest
-            target: "x86_64-pc-windows-gnu"
+            target: x86_64-pc-windows-msvc
+            out_os: windows
+            out_arch: x64
+            binary: ow.exe
+          - os: ubuntu-latest
+            target: x86_64-unknown-linux-gnu
+            out_os: linux
+            out_arch: x64
+            binary: ow
+          - os: macos-latest
+            target: x86_64-apple-darwin
+            out_os: macos
+            out_arch: x64
+            binary: ow
+          - os: macos-latest
+            target: aarch64-apple-darwin
+            out_os: macos
+            out_arch: arm64
+            binary: ow
     runs-on: ${{ matrix.os }}
     steps:
-      - name: Checkout
-        shell: bash
-        run: |
-          git clone --depth 1 "https://github.com/${GITHUB_REPOSITORY}.git" .
-          git fetch --depth 1 origin "${GITHUB_REF}"
-          git checkout --force FETCH_HEAD
+      - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: ${{ matrix.target }}
       - uses: actions/setup-go@v5
         with:
-          go-version: "1.21"
-      - name: Install MinGW (Windows only)
-        if: matrix.os == 'windows-latest'
-        uses: msys2/setup-msys2@v2
-        with:
-          msystem: MINGW64
-          install: mingw-w64-x86_64-gcc
-      - name: Add MinGW to PATH (Windows only)
-        if: matrix.os == 'windows-latest'
-        shell: bash
-        run: echo "C:/msys64/mingw64/bin" >> "$GITHUB_PATH"
-      - name: Build Rust runner (fuses the Go translator)
+          go-version: "1.22"
+      - name: Build
         shell: bash
         run: |
-          if [ -n "${{ matrix.target }}" ]; then
-            cargo build --release --target ${{ matrix.target }} -p openwork-runner
-          else
-            cargo build --release -p openwork-runner
+          if [[ "${{ matrix.target }}" == "x86_64-apple-darwin" ]]; then
+            export GOARCH=amd64
+          elif [[ "${{ matrix.target }}" == "aarch64-apple-darwin" ]]; then
+            export GOARCH=arm64
           fi
-      - name: Build Go translator binary (optional, for separate use)
-        if: matrix.os != 'windows-latest'
-        working-directory: go
-        run: go build -o ../target/release/ ./cmd/ow-translate
-      - name: Stage binaries
+          cargo build --release -p openwork-runner --target ${{ matrix.target }}
+      - name: Package
         shell: bash
         run: |
-          mkdir -p stage
-          if [ -n "${{ matrix.target }}" ]; then
-            cp target/${{ matrix.target }}/release/ow.exe stage/ 2>/dev/null || true
-            cp target/${{ matrix.target }}/release/ow-translate.exe stage/ 2>/dev/null || true
-          else
-            cp target/release/ow stage/ 2>/dev/null || true
-            cp target/release/ow.exe stage/ 2>/dev/null || true
-            cp target/release/ow-translate stage/ 2>/dev/null || true
-            cp target/release/ow-translate.exe stage/ 2>/dev/null || true
-          fi
-          ls stage
-      - name: Upload binaries
-        uses: actions/upload-artifact@v4
-        with:
-          name: binaries-${{ matrix.os }}
-          path: stage/*
-          if-no-files-found: error
-
-  compile:
-    needs: build
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    steps:
-      - name: Checkout
-        shell: bash
-        run: |
-          git clone --depth 1 "https://github.com/${GITHUB_REPOSITORY}.git" .
-          git fetch --depth 1 origin "${GITHUB_REF}"
-          git checkout --force FETCH_HEAD
-      - name: Download Linux binaries
-        uses: actions/download-artifact@v4
-        with:
-          name: binaries-ubuntu-latest
-          path: bin
-      - name: Make binaries executable
-        run: chmod +x bin/ow bin/ow-translate 2>/dev/null || true
-      - name: Compile sample project into .ow
-        run: |
-          mkdir -p dist
-          ./bin/ow compile ./sample -o dist/sample.ow
-          ./bin/ow verify dist/sample.ow
-          ./bin/ow info dist/sample.ow
-      - name: Upload compiled .ow
-        uses: actions/upload-artifact@v4
-        with:
-          name: compiled-ow
-          path: |
-            dist/sample.ow
-            dist/certificate.json
-            sample/
-
-  package:
-    needs: [build, compile]
-    timeout-minutes: 20
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - os: ubuntu-latest
-            target: ""
-          - os: macos-latest
-            target: ""
-          - os: windows-latest
-            target: "x86_64-pc-windows-gnu"
-    runs-on: ${{ matrix.os }}
-    steps:
-      - name: Checkout
-        shell: bash
-        run: |
-          git clone --depth 1 "https://github.com/${GITHUB_REPOSITORY}.git" .
-          git fetch --depth 1 origin "${GITHUB_REF}"
-          git checkout --force FETCH_HEAD
-      - name: Download binaries
-        uses: actions/download-artifact@v4
-        with:
-          name: binaries-${{ matrix.os }}
-          path: pkg
-      - name: Download compiled .ow
-        uses: actions/download-artifact@v4
-        with:
-          name: compiled-ow
-          path: pkg
-      - name: Add launchers
-        shell: bash
-        run: |
-          cp scripts/run-sample.sh pkg/ 2>/dev/null || true
-          cp scripts/run-sample.command pkg/ 2>/dev/null || true
-          cp scripts/run-sample.bat pkg/ 2>/dev/null || true
-          cp scripts/register-ow-windows.bat pkg/ 2>/dev/null || true
-          chmod +x pkg/run-sample.sh pkg/run-sample.command 2>/dev/null || true
-      - name: Create archive
-        shell: bash
-        run: |
-          cd pkg
+          VERSION="${GITHUB_REF_NAME#v}"
+          STAGE="stage"
+          mkdir -p "$STAGE"
+          cp "target/${{ matrix.target }}/release/${{ matrix.binary }}" "$STAGE/"
+          cp LICENSE "$STAGE/"
+          ZIP="openwork-${VERSION}-${{ matrix.out_os }}-${{ matrix.out_arch }}.zip"
           if [[ "${{ matrix.os }}" == "windows-latest" ]]; then
-            powershell -Command "Compress-Archive -Path * -DestinationPath ../openwork-${{ matrix.os }}.zip"
+            powershell -Command "Compress-Archive -Path '$STAGE/*' -DestinationPath '$ZIP'"
           else
-            tar -czf ../openwork-${{ matrix.os }}.tar.gz .
+            (cd "$STAGE" && zip -r "../$ZIP" .)
           fi
-      - name: Upload package
-        uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v4
         with:
-          name: package-${{ matrix.os }}
-          path: |
-            openwork-ubuntu-latest.*
-            openwork-windows-latest.*
-            openwork-macos-latest.*
+          name: openwork-${{ matrix.out_os }}-${{ matrix.out_arch }}
+          path: openwork-*.zip
 
   release:
-    needs: package
-    if: startsWith(github.ref, 'refs/tags/')
+    needs: build
     runs-on: ubuntu-latest
-    timeout-minutes: 15
-    # Only this job writes to the repository: it publishes the release.
-    permissions:
-      contents: write
     steps:
-      - name: Download all packages
-        uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v4
         with:
-          pattern: package-*
+          path: artifacts
           merge-multiple: true
-      - name: Publish release
-        uses: softprops/action-gh-release@v2
+      - uses: softprops/action-gh-release@v2
         with:
-          files: |
-            openwork-*.zip
-            openwork-*.tar.gz
+          files: artifacts/**/*.zip

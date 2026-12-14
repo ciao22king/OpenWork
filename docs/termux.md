@@ -14,6 +14,14 @@ Termux `termux-open` helper to open files.
 
 ## Install
 
+One-line install:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/ciao22king/OpenWork/main/scripts/termux-install.sh | sh
+```
+
+Or build from source:
+
 ```sh
 pkg update
 pkg install rust golang clang binutils git

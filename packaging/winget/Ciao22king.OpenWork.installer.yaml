@@ -1,0 +1,15 @@
+PackageIdentifier: Ciao22king.OpenWork
+PackageVersion: 0.1.0
+InstallerLocale: en-US
+InstallerType: zip
+NestedInstallerType: portable
+NestedInstallerFiles:
+  - RelativeFilePath: ow.exe
+    PortableCommandAlias: ow
+Installers:
+  - Architecture: x64
+    InstallerUrl: https://github.com/ciao22king/OpenWork/releases/download/v0.1.0/openwork-0.1.0-windows-x64.zip
+    # TODO: replace with the real sha256 once the release asset exists
+    InstallerSha256: 0000000000000000000000000000000000000000000000000000000000000000
+ManifestType: installer
+ManifestVersion: 1.6.0

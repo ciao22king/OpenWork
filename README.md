@@ -4,6 +4,8 @@ OpenWork is a Rust framework and cross-platform runner for single-file `.ow`
 console applications. Build the runner for macOS, Linux, or Windows; the same
 UTF-8 `.ow` source runs on each platform.
 
+See [docs/install.md](docs/install.md) for install instructions.
+
 ## Workspace layout
 
 - [`framework/`](framework): the `.ow` lexer, parser, validator, and runtime.

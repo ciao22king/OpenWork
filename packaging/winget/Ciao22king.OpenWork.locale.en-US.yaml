@@ -1,0 +1,15 @@
+PackageIdentifier: Ciao22king.OpenWork
+PackageVersion: 0.1.0
+PackageLocale: en-US
+Publisher: Ciao22king
+PackageName: OpenWork
+License: Apache-2.0
+ShortDescription: Cross-platform .ow app runner
+Moniker: ow
+Tags:
+  - console
+  - framework
+  - runner
+  - interpreter
+ManifestType: defaultLocale
+ManifestVersion: 1.6.0
