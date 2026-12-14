@@ -114,8 +114,6 @@ jobs:
         include:
           - os: ubuntu-latest
             target: ""
-          - os: macos-latest
-            target: ""
           - os: windows-latest
             target: "x86_64-pc-windows-gnu"
     runs-on: ${{ matrix.os }}
@@ -523,26 +521,20 @@ jobs:
         uses: Swatinem/rust-cache@2201cc584a476d1b508be977bbe4b7d1c7a52e9c  # v2.9.3
       - name: Build ow
         run: cargo build --release
-      - name: Run every language
-        run: |
-          for language in python javascript rust c cpp go shell java perl; do
-            echo "::group::lang $language"
-            sh scripts/test-language.sh "$language" target/release/ow
-            echo "::endgroup::"
-          done
+      - name: Run the language
+        run: scripts/test-language.sh "${{ matrix.lang }}" target/release/ow
       - name: Remove the build output
         if: always()
         run: rm -rf target "${TMPDIR:-/tmp}/openwork" "${TMPDIR:-/tmp}"/ow-lang.*
-
-  languages-macos:
-    # macOS ships Python, Node, a C compiler, Go through setup-go, Java and Perl,
-    # so these languages also run on the second platform. They run one after
-    # another in a single job: a public repository may run only a few macOS jobs
-    # at the same time, and a matrix of ten sat in the queue until GitHub
-    # cancelled it. One job uses fewer macOS minutes and always gets a runner.
-    name: languages (macOS)
+  macos:
+    # Everything that needs macOS runs here, one step after another: the Rust
+    # tests, the language checks, the release build with its artifact and
+    # setup.sh. A public repository gets only a few macOS runners at the same
+    # time, and separate macOS jobs sat in the queue until GitHub cancelled
+    # them. One job always gets a runner and uses fewer macOS minutes.
+    name: macOS (tests, languages, release, setup)
     runs-on: macos-latest
-    timeout-minutes: 45
+    timeout-minutes: 60
     steps:
       - name: Checkout
         shell: bash
@@ -562,15 +554,33 @@ jobs:
           cache: false
       - name: Cache Cargo
         uses: Swatinem/rust-cache@2201cc584a476d1b508be977bbe4b7d1c7a52e9c  # v2.9.3
+      - name: Test the workspace
+        run: cargo test --workspace --all-features
       - name: Build ow
         run: cargo build --release
       - name: Run every language
         run: |
-          for language in python javascript rust c cpp go shell java perl; do
+          for language in python javascript rust c cpp go shell java perl swift; do
             echo "::group::lang $language"
             sh scripts/test-language.sh "$language" target/release/ow
             echo "::endgroup::"
           done
+      - name: Run the release binary
+        run: |
+          target/release/ow --version
+          target/release/ow run examples/hello.ow >/dev/null
+      - name: Upload the binaries
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2
+        with:
+          name: release-macos-latest
+          path: target/release/ow
+          if-no-files-found: error
+      - name: Test setup.sh
+        run: |
+          export OW_PREFIX="$RUNNER_TEMP/ow-prefix"
+          ./setup.sh
+          "$OW_PREFIX/bin/ow" --version
+          "$OW_PREFIX/bin/ow" run examples/hello.ow >/dev/null
       - name: Remove the build output
         if: always()
         run: rm -rf target "${TMPDIR:-/tmp}/openwork" "${TMPDIR:-/tmp}"/ow-lang.*
@@ -650,7 +660,7 @@ jobs:
 
   swift:
     # Swift on Linux needs a large toolchain download, so it runs in its own
-    # job with a cache. macOS also runs Swift in `languages-macos`, so a
+    # job with a cache. macOS also runs Swift in the `macos` job, so a
     # problem in this download never hides a Swift bug.
     name: swift (Linux)
     runs-on: ubuntu-24.04
@@ -880,8 +890,6 @@ jobs:
         include:
           - os: ubuntu-latest
             target: ""
-          - os: macos-latest
-            target: ""
           - os: windows-latest
             target: "x86_64-pc-windows-gnu"
     runs-on: ${{ matrix.os }}
@@ -971,7 +979,6 @@ jobs:
       matrix:
         os:
           - ubuntu-latest
-          - macos-latest
           - windows-latest
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
@@ -1054,7 +1061,7 @@ jobs:
       - go
       - c-core
       - languages
-      - languages-macos
+      - macos
       - sdks
       - swift
       - e2e

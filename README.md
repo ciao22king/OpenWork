@@ -49,9 +49,14 @@ says what it checks:
   crates.
 - `msrv`: build and test with Rust 1.70, the oldest supported version. This
   job checks that the crates and the README name the same version.
-- `test` (Ubuntu, macOS, Windows): `cargo test --workspace --all-features`,
-  the release build, every command end to end, the Go race tests and the
-  sample project. A skipped test fails the job on Ubuntu.
+- `test` (Ubuntu, Windows): `cargo test --workspace --all-features`, the
+  release build, every command end to end, the Go race tests and the sample
+  project. A skipped test fails the job on Ubuntu.
+- `macOS`: everything that needs macOS in one job, one step after another: the
+  Rust tests, the nine languages, the release build with its artifact, and
+  `setup.sh`. A public repository gets only a few macOS runners at the same
+  time, and separate macOS jobs waited in the queue until GitHub cancelled
+  them; one job always gets a runner.
 - `test, one thread`: the same tests with `--test-threads=1`, and the tests
   that share a project folder three times in a row.
 - `coverage`: `cargo llvm-cov` for Rust and `go test -coverprofile` for Go.
@@ -64,12 +69,9 @@ says what it checks:
 - `c core`: the C core with `-Wall -Wextra -Werror -pedantic` on GCC and
   Clang, and its tests under AddressSanitizer and UndefinedBehaviorSanitizer.
 - `lang <language>`: one job for each of the sixteen languages that need no
-  large download, on Ubuntu; nine of them also run on macOS, one after another
-  in a single job, because a public repository gets only a few macOS runners at
-  the same time. Each job creates
-  a project with `ow new`, compiles it, runs it with arguments, checks the
-  exit code, a broken source and a second run from the cache. `sdks` runs Dart
-  and Kotlin, `swift` runs Swift on Linux.
+  large download. Each job creates a project with `ow new`, compiles it, runs
+  it with arguments, checks the exit code, a broken source and a second run
+  from the cache. `sdks` runs Dart and Kotlin, `swift` runs Swift on Linux.
 - `end to end`: projects in folders with spaces, accents and special
   characters, a move, a cache hit, a rebuild, a deleted cache and the exit
   codes.
@@ -80,11 +82,11 @@ says what it checks:
 - `scripts and workflow files`: `shellcheck`, `actionlint`, `yamllint` and the
   PowerShell parser on `setup.ps1`.
 - `security`: `cargo deny check`, `cargo audit` and `gitleaks`.
-- `release build` (Ubuntu, macOS, Windows): a release build with its
-  artifacts, and a run of the built binary. This verifies the release build; it
-  publishes nothing.
-- `setup` (Ubuntu, macOS, Windows): `setup.sh`, `setup.ps1` and the `curl`
-  install.
+- `release build` (Ubuntu, Windows): a release build with its artifacts, and a
+  run of the built binary. This verifies the release build; it publishes
+  nothing. The macOS binary comes from the `macOS` job.
+- `setup` (Ubuntu, Windows): `setup.sh`, `setup.ps1` and the `curl` install.
+  The `macOS` job runs `setup.sh` too.
 
 Two steps report a problem without failing the build, and both say why in the
 workflow: `cargo audit` (the advisory database is a network service, and
