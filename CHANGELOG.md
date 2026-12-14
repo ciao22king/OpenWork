@@ -9,6 +9,8 @@
 - README sections "Performance" (measured numbers) and "Troubleshooting" (the common errors and what to do), and in `docs/examples.md` a session for `ow clean`.
 - Tests for the new cases: an empty app, a file name with spaces and accents, a deep path, a 4000-line app, a closed standard input, an app stopped by a signal, a project folder that is not empty, `clean --dry-run`, and the new `run` option parsing.
 - Go tests for a Java `main` with any modifiers and for the C# project file choice.
+- `ow <command> --help` now describes that command: what it does, its options and a real example.
+- `docs/language.md` explains long operator chains and the exit code of a run (including 128 + signal).
 
 - New `ow new <folder> --lang <language>` creates a small runnable project for one of the nineteen supported languages (python, javascript, typescript, ruby, perl, php, java, kotlin, csharp, swift, dart, go, c, cpp, rust, lua, r, elixir, shell): it prints a greeting, reads one argument and the project `data.txt` file. For C# it also creates `app.csproj`; for Rust it creates `Cargo.toml`; for Java it creates `Main.java` without a package. Unknown language: the list of valid values and exit 1. Existing folder that is not empty: clear error, nothing written. Added `docs/examples.md` with copy-paste examples.
 - New `ow languages` command (with `--json`, `--wide`) that lists the nineteen supported languages, their extensions, startup file, the tool they need, whether it is installed, and how to install it; output in wide columns, in blocks, or with TAB depending on the terminal.

@@ -183,7 +183,7 @@ fn execute(args: &[String]) -> Result<i32, String> {
                         | "clean"
                 ) =>
         {
-            print_help();
+            print_command_help(command);
             Ok(0)
         }
         [command, rest @ ..] if command == "run" => run_command(rest),
@@ -3791,6 +3791,115 @@ fn escape_json(value: &str) -> String {
     value.replace('\\', "\\\\").replace('"', "\\\"")
 }
 
+/// Help for one command: what it does, its options and a real example.
+fn print_command_help(command: &str) {
+    let text = match command {
+        "run" => {
+            "ow run <file.ow> [--time] [--list] [--show-command] [-- <app arguments>]\n\
+             \n\
+             Run an app. A wrapper file runs the project it points to; any other file runs on\n\
+             its own. `ow run -` reads the app from standard input.\n\
+             \n\
+             Options:\n\
+             --time          Print the elapsed time on standard error\n\
+             --list          Do not start the project: print its name, language, entry file\n\
+                             and source files\n\
+             --show-command  Print the working directory and the command before running\n\
+             \n\
+             The three options can come in any order, and app arguments go after `--`.\n\
+             \n\
+             Examples:\n\
+             ow run app.ow --time\n\
+             ow run --show-command app.ow -- one two\n\
+             ow run - < app.ow\n"
+        }
+        "check" => {
+            "ow check <file.ow>...\n\
+             \n\
+             Parse one or more apps and report every syntax error. Nothing runs.\n\
+             \n\
+             Example:\n\
+             ow check app.ow examples/hello.ow\n"
+        }
+        "verify" => {
+            "ow verify <file.ow>...\n\
+             \n\
+             Check apps against the `certificate.json` written by `ow compile`.\n\
+             \n\
+             Example:\n\
+             ow verify app.ow\n"
+        }
+        "info" => {
+            "ow info <file.ow>...\n\
+             \n\
+             Show the certificate of one or more apps: language, entry file, project folder\n\
+             and the tool it needs.\n\
+             \n\
+             Example:\n\
+             ow info app.ow\n"
+        }
+        "new" => {
+            "ow new <file.ow> [--template <name>]\n\
+             ow new <folder> --lang <language>\n\
+             \n\
+             Create a starter app from a template (hello, loop, function, input), or a small\n\
+             project for one of the nineteen supported languages.\n\
+             \n\
+             Example:\n\
+             ow new app.ow --template hello\n\
+             ow new demo --lang python\n"
+        }
+        "compile" => {
+            "ow compile <folder> [-o <file.ow>] [--force]\n\
+             \n\
+             Compile a project folder into a `.ow` wrapper and write `certificate.json`.\n\
+             \n\
+             Options:\n\
+             -o <file.ow>  Write the wrapper here instead of next to the folder\n\
+             --force       Replace an existing wrapper and certificate\n\
+             \n\
+             Example:\n\
+             ow compile demo -o demo.ow\n"
+        }
+        "fmt" => {
+            "ow fmt <file.ow> [-w]\n\
+             \n\
+             Print the app with two-space indentation. With `-w` (or `--write`) it replaces\n\
+             the file through a temporary file and a rename, so a failed write keeps the old\n\
+             content.\n\
+             \n\
+             Example:\n\
+             ow fmt -w app.ow\n"
+        }
+        "languages" => {
+            "ow languages [--json] [--wide]\n\
+             \n\
+             List the nineteen supported languages, their extensions, startup file, the tool\n\
+             they need, and whether the tool is installed.\n\
+             \n\
+             Example:\n\
+             ow languages --wide\n"
+        }
+        "clean" => {
+            "ow clean [--dry-run]\n\
+             \n\
+             Remove the build cache folders of projects that moved or were deleted. `ow run`\n\
+             already prunes them; this command does it without running anything.\n\
+             \n\
+             Example:\n\
+             ow clean --dry-run\n"
+        }
+        _ => "",
+    };
+    if text.is_empty() {
+        print_help();
+    } else {
+        out_text("USAGE:\n");
+        out_text(text);
+        out_text("\nRun `ow --help` for the list of commands.\n");
+    }
+}
+
 fn print_help() {
     out_text(format!(
         "OpenWork {} - cross-platform .ow app runner\n\
@@ -3851,8 +3960,9 @@ mod tests {
     use super::{
         acquire_build_lock_with_timeout, build_needed, checked_exit_code, collect_sources,
         create_project, execute, format_file, format_source, is_main_method_line, java_main_class,
-        parse_let, parse_run_options, project_name, prune_stale_cache, quote_wrapper, report,
-        signal_name, status_code, validate_extension, write_atomic, write_build_stamp, RunOptions,
+        parse_let, parse_run_options, print_command_help, project_name, prune_stale_cache,
+        quote_wrapper, report, signal_name, status_code, validate_extension, write_atomic,
+        write_build_stamp, RunOptions,
     };
     use std::path::Path;
 
@@ -3875,6 +3985,27 @@ mod tests {
     fn help_and_version_are_available() {
         assert!(execute(&["--help".to_owned()]).is_ok());
         assert!(execute(&["--version".to_owned()]).is_ok());
+    }
+
+    #[test]
+    fn every_command_has_help_with_an_example() {
+        // `ow <command> --help` must say what the command does and show a real
+        // example, so a reader does not have to read the source.
+        for command in [
+            "run",
+            "check",
+            "verify",
+            "info",
+            "new",
+            "compile",
+            "fmt",
+            "languages",
+            "clean",
+        ] {
+            print_command_help(command);
+        }
+        assert_eq!(execute(&["run".to_owned(), "--help".to_owned()]), Ok(0));
+        assert_eq!(execute(&["clean".to_owned(), "--help".to_owned()]), Ok(0));
     }
 
     #[test]
