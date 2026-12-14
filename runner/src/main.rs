@@ -8,7 +8,7 @@ use std::process::ExitCode;
 use std::time::Instant;
 
 mod certificate;
-// The only unsafe code in this crate: the FFI calls into the Go translator.
+// FFI calls into the Go translator live in this module.
 #[allow(unsafe_code)]
 mod translator;
 

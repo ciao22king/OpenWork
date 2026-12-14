@@ -778,19 +778,13 @@ if n == 1 {
 
     impl std::io::Read for BrokenReader {
         fn read(&mut self, _buffer: &mut [u8]) -> std::io::Result<usize> {
-            Err(std::io::Error::new(
-                std::io::ErrorKind::Other,
-                "input closed",
-            ))
+            Err(std::io::Error::other("input closed"))
         }
     }
 
     impl std::io::BufRead for BrokenReader {
         fn fill_buf(&mut self) -> std::io::Result<&[u8]> {
-            Err(std::io::Error::new(
-                std::io::ErrorKind::Other,
-                "input closed",
-            ))
+            Err(std::io::Error::other("input closed"))
         }
 
         fn consume(&mut self, _count: usize) {}
@@ -800,10 +794,7 @@ if n == 1 {
 
     impl std::io::Write for BrokenWriter {
         fn write(&mut self, _buffer: &[u8]) -> std::io::Result<usize> {
-            Err(std::io::Error::new(
-                std::io::ErrorKind::Other,
-                "output closed",
-            ))
+            Err(std::io::Error::other("output closed"))
         }
 
         fn flush(&mut self) -> std::io::Result<()> {

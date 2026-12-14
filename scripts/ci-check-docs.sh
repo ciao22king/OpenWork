@@ -41,6 +41,7 @@ echo "== no Italian words in the tracked text files"
 : >"$WORK/italian.txt"
 for file in $(git ls-files); do
   case $file in
+    scripts/ci-check-docs.sh | scripts/check-repo-text.sh) continue ;;
     *.md)
       # Skip fenced code blocks: a test string may hold any word.
       awk '/^```/{code = !code; next} code {next} {print FILENAME ":" FNR ":" $0}' "$file"

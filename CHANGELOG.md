@@ -4,7 +4,7 @@
 
 ### Added
 
-- New `ow new <folder> --lang <language>` creates a small runnable project for one of the nineteen supported languages (python, javascript, typescript, ruby, perl, php, java, kotlin, csharp, swift, dart, go, c, cpp, rust, lua, r, elixir, shell): it prints a greeting, reads one argument and the project `data.txt` file. For C# it also creates `app.csproj`; for Rust it creates `Cargo.toml`; for Java it creates `Main.java` without a package. Unknown language: the list of valid values and exit 1. Existing folder that is not empty: clear error, nothing written. Added `docs/esempi.md` with copy-paste examples.
+- New `ow new <folder> --lang <language>` creates a small runnable project for one of the nineteen supported languages (python, javascript, typescript, ruby, perl, php, java, kotlin, csharp, swift, dart, go, c, cpp, rust, lua, r, elixir, shell): it prints a greeting, reads one argument and the project `data.txt` file. For C# it also creates `app.csproj`; for Rust it creates `Cargo.toml`; for Java it creates `Main.java` without a package. Unknown language: the list of valid values and exit 1. Existing folder that is not empty: clear error, nothing written. Added `docs/examples.md` with copy-paste examples.
 - New `ow languages` command (with `--json`, `--wide`) that lists the nineteen supported languages, their extensions, startup file, the tool they need, whether it is installed, and how to install it; output in wide columns, in blocks, or with TAB depending on the terminal.
 - `ow run --show-command` prints the working directory and the exact command on standard error.
 - Messages about a missing tool name the exact command that is missing.
@@ -61,7 +61,7 @@
 - CI: `cargo llvm-cov` and `go test -coverprofile` fail below 95% of the lines or statements and upload their reports.
 - CI: the language jobs run `ow new`, `ow compile`, `ow run` with arguments, an app that exits with 7, a broken `.ow` file and a missing tool, each in its own job, so a broken language is visible in the job name.
 - `doc_examples_compile_and_run` now reads `README.md`, `CHANGELOG.md` and every document in `docs/`, not only `docs/linguaggio.md`.
-- `runner/tests/docs.rs` runs the README commands and compares the output that `docs/esempi.md` promises.
+- `runner/tests/docs.rs` runs the README commands and compares the output that `docs/examples.md` promises.
 - `c/tests/logic_test.c` tests the numeric core and runs under the address and undefined-behavior sanitizers in CI.
 - CI: on Ubuntu the versions of Python, Node.js, Ruby, PHP, JDK, Go, C, C++, Rust, and Bash are printed before the tests.
 - CI: a step fails when a language test is skipped on Ubuntu.

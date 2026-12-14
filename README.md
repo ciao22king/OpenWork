@@ -76,7 +76,7 @@ failed.
   project, two projects at the same time, and cache invalidation after an edit.
 - `Documents`: compiles and runs every `ow` block in `README.md`, `docs/*.md`
   and `CHANGELOG.md`, runs the README commands, compares the output promised in
-  `docs/esempi.md`, and checks that every language has a README row and a CI
+  `docs/examples.md`, and checks that every language has a README row and a CI
   job. A word list catches Italian text in the tracked files.
 - `Workflows and scripts`: `actionlint`, `yamllint`, `shellcheck -S warning`,
   a parse of every `.ps1`, and a check that no action follows a moving branch.
@@ -135,7 +135,7 @@ ow languages
 ow languages --json
 ```
 
-`ow new --lang <language>` creates a small runnable project for one of the nineteen supported languages: python, javascript, typescript, ruby, perl, php, java, kotlin, csharp, swift, dart, go, c, cpp, rust, lua, r, elixir, shell. See [docs/esempi.md](docs/esempi.md) for copy-paste examples.
+`ow new --lang <language>` creates a small runnable project for one of the nineteen supported languages: python, javascript, typescript, ruby, perl, php, java, kotlin, csharp, swift, dart, go, c, cpp, rust, lua, r, elixir, shell. See [docs/examples.md](docs/examples.md) for copy-paste examples.
 
 `ow new` refuses to overwrite an existing file. Application arguments are
 available to the program by zero-based index: `arg(0)` returns the first value.

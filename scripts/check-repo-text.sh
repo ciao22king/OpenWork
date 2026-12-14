@@ -35,8 +35,8 @@ while IFS= read -r file; do
   [ -f "$file" ] || continue
   case $file in
     *.png | *.jpg | *.jpeg | *.gif | *.ico | *.zip | *.gz | *.tar) continue ;;
-    # This file holds the word list itself, so it is not text to check.
-    scripts/check-repo-text.sh) continue ;;
+    # These files hold the word lists themselves, so they are not text to check.
+    scripts/check-repo-text.sh | scripts/ci-check-docs.sh) continue ;;
   esac
   if printf '%s\n' "$file" | grep -Eiwq "$italian"; then
     echo "Italian word in a file name: $file"

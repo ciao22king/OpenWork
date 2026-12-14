@@ -50,7 +50,7 @@ fn blocks(text: &str, tag: &str) -> Vec<String> {
     found
 }
 
-/// One section of `docs/esempi.md`: the shell block and the output it promises.
+/// One section of `docs/examples.md`: the shell block and the output it promises.
 struct Example {
     heading: String,
     command: String,
@@ -124,14 +124,16 @@ fn language_info(heading: &str) -> Option<(&'static str, &'static str)> {
 }
 
 fn tool_present(tool: &str) -> bool {
-    let candidates: Vec<&str> = match tool {
-        "lua" => vec!["lua", "lua5.4", "lua5.3"],
-        "python3" => vec!["python3", "python"],
-        other => vec![other],
+    let (candidates, argument): (Vec<&str>, &str) = match tool {
+        "lua" => (vec!["lua", "lua5.4", "lua5.3"], "--version"),
+        "python3" => (vec!["python3", "python"], "--version"),
+        "go" => (vec!["go"], "version"),
+        "cargo" => (vec!["cargo"], "--version"),
+        other => (vec![other], "--version"),
     };
     candidates.iter().any(|candidate| {
         Command::new(candidate)
-            .arg("--version")
+            .arg(argument)
             .output()
             .map(|output| output.status.success())
             .unwrap_or(false)
@@ -223,11 +225,11 @@ fn readme_commands_run() {
 
 #[test]
 fn language_examples_print_the_documented_output() {
-    let text = std::fs::read_to_string(root().join("docs/esempi.md")).unwrap();
+    let text = std::fs::read_to_string(root().join("docs/examples.md")).unwrap();
     let examples = language_examples(&text);
     assert!(
         examples.len() >= 19,
-        "only {} examples found in docs/esempi.md",
+        "only {} examples found in docs/examples.md",
         examples.len()
     );
     let total = examples.len();
