@@ -148,12 +148,15 @@ impl<W: Write> Engine<'_, '_, W> {
             match statement {
                 Statement::Let { name, value, .. } => {
                     let value = self.evaluate(value)?;
-                    self.scopes
-                        .last_mut()
-                        .ok_or_else(|| {
-                            Error::new(statement_line(statement), "internal error: no scope")
-                        })?
-                        .insert(name.clone(), value);
+                    // The root scope is always on the stack. If it is not, that
+                    // is a bug: report it instead of stopping the host.
+                    let Some(scope) = self.scopes.last_mut() else {
+                        return Err(Error::new(
+                            statement_line(statement),
+                            "internal error: the scope stack is empty",
+                        ));
+                    };
+                    scope.insert(name.clone(), value);
                 }
                 Statement::Set { name, value, .. } => {
                     let value = self.evaluate(value)?;

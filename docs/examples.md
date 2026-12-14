@@ -293,3 +293,30 @@ Expected output:
 Hello, ciao!
 hello from data.txt
 ```
+
+## Clean the build cache
+
+Compiled files live in the temporary folder, one folder per project. When a
+project moves or is deleted, its folder is no longer used. `ow clean` removes
+those folders; `--dry-run` lists them and removes nothing.
+
+```sh
+ow new example --lang python
+ow compile example
+ow run example.ow -- ciao
+ow clean --dry-run
+```
+
+## Check the environment
+
+`ow doctor` says for every one of the nineteen languages whether its tool is
+there, which version it is, and how to install it when it is missing. Add
+`--lang <language>` for one language, `--json` for a script, and
+`--allow-missing` to keep exit 0 when something is missing.
+
+```sh
+ow new example --lang python
+ow compile example
+ow run example.ow -- ciao
+ow doctor --lang python
+```

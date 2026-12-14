@@ -1,13 +1,13 @@
 #![deny(unsafe_code)]
-// Production code reports errors instead of panicking. Unit tests may use
-// `unwrap`, so the lints apply only outside them.
 #![cfg_attr(
     not(test),
     deny(clippy::unwrap_used, clippy::expect_used, clippy::panic)
 )]
+// A library crate must not stop its host with a panic: return an `Error`
+// instead. The tests use `unwrap` and `panic` on purpose, so the attribute is
+// off for them, and the runner binary is not covered here.
 
 mod lexer;
-// The only unsafe code in this crate: the FFI calls into the C logic core.
 #[allow(unsafe_code)]
 mod logic;
 mod parser;
@@ -638,9 +638,23 @@ if n == 1 {
         let unary = format!("print {}true", "!".repeat(129));
         let error = check(&unary).unwrap_err();
         assert!(error.message.contains("expression nesting limit"));
+    }
 
-        let binary = format!("print {}", vec!["1"; 130].join(" + "));
-        let error = check(&binary).unwrap_err();
+    #[test]
+    fn accepts_a_long_flat_chain() {
+        // `1 + 1 + ...` is a chain, not nesting: the terms sit side by side and
+        // the old limit of 128 refused it for no good reason.
+        let source = format!("print {}", vec!["1"; 300].join(" + "));
+        check(&source).unwrap();
+        let mut output = Vec::new();
+        run(&source, &mut output).unwrap();
+        assert_eq!(String::from_utf8(output).unwrap(), "300\n");
+    }
+
+    #[test]
+    fn refuses_an_absurdly_long_chain_with_a_clear_error() {
+        let source = format!("print {}", vec!["1"; 5000].join(" + "));
+        let error = check(&source).unwrap_err();
         assert!(error.message.contains("expression nesting limit"));
     }
 
@@ -764,13 +778,19 @@ if n == 1 {
 
     impl std::io::Read for BrokenReader {
         fn read(&mut self, _buffer: &mut [u8]) -> std::io::Result<usize> {
-            Err(std::io::Error::other("input closed"))
+            Err(std::io::Error::new(
+                std::io::ErrorKind::Other,
+                "input closed",
+            ))
         }
     }
 
     impl std::io::BufRead for BrokenReader {
         fn fill_buf(&mut self) -> std::io::Result<&[u8]> {
-            Err(std::io::Error::other("input closed"))
+            Err(std::io::Error::new(
+                std::io::ErrorKind::Other,
+                "input closed",
+            ))
         }
 
         fn consume(&mut self, _count: usize) {}
@@ -780,7 +800,10 @@ if n == 1 {
 
     impl std::io::Write for BrokenWriter {
         fn write(&mut self, _buffer: &[u8]) -> std::io::Result<usize> {
-            Err(std::io::Error::other("output closed"))
+            Err(std::io::Error::new(
+                std::io::ErrorKind::Other,
+                "output closed",
+            ))
         }
 
         fn flush(&mut self) -> std::io::Result<()> {
@@ -1472,49 +1495,9 @@ print sum
         let _ = std::fs::remove_dir_all(&path);
     }
 
-    /// Every `ow` code block in the documents must compile and run. The
-    /// documents are the first thing a reader tries, so an edit that breaks a
-    /// block breaks this test.
-    #[test]
-    fn doc_examples_compile_and_run() {
-        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
-        let mut files = vec![root.join("README.md"), root.join("CHANGELOG.md")];
-        let mut docs: Vec<std::path::PathBuf> = std::fs::read_dir(root.join("docs"))
-            .unwrap()
-            .map(|entry| entry.unwrap().path())
-            .filter(|path| path.extension().is_some_and(|ext| ext == "md"))
-            .collect();
-        docs.sort();
-        assert!(!docs.is_empty(), "no document found in docs/");
-        files.extend(docs);
-
-        let mut total = 0;
-        for file in &files {
-            let text = std::fs::read_to_string(file).unwrap();
-            let name = file.file_name().unwrap().to_string_lossy().into_owned();
-            for (i, block) in ow_blocks(&text).iter().enumerate() {
-                total += 1;
-                let program = super::compile(block).unwrap_or_else(|e| {
-                    panic!(
-                        "{name}, block {} does not compile: {}\n---\n{}",
-                        i, e, block
-                    )
-                });
-                let mut output = Vec::new();
-                let mut runtime = super::Runtime::default();
-                runtime
-                    .execute(&program, &[], &mut output)
-                    .unwrap_or_else(|e| {
-                        panic!("{name}, block {} does not run: {}\n---\n{}", i, e, block)
-                    });
-            }
-        }
-        assert!(total >= 10, "only {total} ow code blocks found");
-    }
-
-    /// Return the body of every code block tagged `ow`.
-    pub(crate) fn ow_blocks(text: &str) -> Vec<String> {
-        let mut blocks = Vec::new();
+    /// The ```ow blocks of a document, in order.
+    fn ow_blocks(text: &str) -> Vec<String> {
+        let mut blocks: Vec<String> = Vec::new();
         let mut in_block = false;
         let mut current = String::new();
         let mut lang = String::new();
@@ -1536,6 +1519,44 @@ print sum
             }
         }
         blocks
+    }
+
+    /// Every ```ow block in README.md, CHANGELOG.md and docs/*.md must compile
+    /// and run. A document that drifts away from the language turns CI red.
+    #[test]
+    fn doc_examples_compile_and_run() {
+        let root = concat!(env!("CARGO_MANIFEST_DIR"), "/..");
+        let mut files = vec![format!("{root}/README.md"), format!("{root}/CHANGELOG.md")];
+        let mut docs: Vec<std::path::PathBuf> = std::fs::read_dir(format!("{root}/docs"))
+            .unwrap()
+            .filter_map(|entry| entry.ok())
+            .map(|entry| entry.path())
+            .filter(|path| path.extension().is_some_and(|ext| ext == "md"))
+            .collect();
+        docs.sort();
+        files.extend(docs.iter().map(|path| path.display().to_string()));
+
+        let mut total = 0;
+        for file in &files {
+            let text =
+                std::fs::read_to_string(file).unwrap_or_else(|e| panic!("cannot read {file}: {e}"));
+            for (index, block) in ow_blocks(&text).iter().enumerate() {
+                total += 1;
+                let program = super::compile(block).unwrap_or_else(|e| {
+                    panic!("{file}: example {index} does not compile: {e}\n---\n{block}")
+                });
+                let mut output = Vec::new();
+                super::Runtime::default()
+                    .execute(&program, &[], &mut output)
+                    .unwrap_or_else(|e| {
+                        panic!("{file}: example {index} does not run: {e}\n---\n{block}")
+                    });
+            }
+        }
+        assert!(
+            total >= 17,
+            "only {total} ow examples found in the documents"
+        );
     }
 
     #[test]

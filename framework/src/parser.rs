@@ -5,6 +5,11 @@ use crate::Error;
 
 const MAX_EXPRESSION_NESTING: usize = 128;
 
+// A flat chain such as `1 + 1 + 1 + ...` is not nesting: every term sits at the
+// same level. The limit for a chain is much higher than the nesting limit, and
+// it only stops input that would need an unreasonable amount of memory.
+const MAX_CHAIN_OPERATORS: usize = 4096;
+
 #[derive(Debug, Clone)]
 pub(crate) struct Expression {
     pub(crate) kind: ExpressionKind,
@@ -223,6 +228,16 @@ fn collect_functions(
     Ok(())
 }
 
+/// The scope at the top of the stack. Every caller pushes a scope first, so
+/// the stack is never empty; an empty stack is a bug that returns an error
+/// instead of stopping the host program.
+fn top_scope(scopes: &mut [HashSet<String>], line: usize) -> Result<&mut HashSet<String>, Error> {
+    match scopes.last_mut() {
+        Some(scope) => Ok(scope),
+        None => Err(Error::new(line, "internal error: the scope stack is empty")),
+    }
+}
+
 fn validate_statements(
     statements: &[Statement],
     scopes: &mut Vec<HashSet<String>>,
@@ -232,9 +247,7 @@ fn validate_statements(
         match statement {
             Statement::Let { name, value, line } => {
                 validate_expression(value, scopes, functions)?;
-                let Some(current_scope) = scopes.last_mut() else {
-                    return Err(Error::new(*line, "internal error: no scope"));
-                };
+                let current_scope = top_scope(scopes, *line)?;
                 if !current_scope.insert(name.clone()) {
                     return Err(Error::new(
                         *line,
@@ -294,9 +307,7 @@ fn validate_statements(
                     }
                 }
                 scopes.push(HashSet::new());
-                let Some(current) = scopes.last_mut() else {
-                    return Err(Error::new(*line, "internal error: no scope"));
-                };
+                let current = top_scope(scopes, *line)?;
                 if !current.insert(name.clone()) {
                     scopes.pop();
                     return Err(Error::new(
@@ -320,9 +331,7 @@ fn validate_statements(
                 try_result?;
 
                 scopes.push(HashSet::new());
-                let Some(current) = scopes.last_mut() else {
-                    return Err(Error::new(*line, "internal error: no scope"));
-                };
+                let current = top_scope(scopes, *line)?;
                 if !current.insert(catch_name.clone()) {
                     scopes.pop();
                     return Err(Error::new(
@@ -354,10 +363,7 @@ fn validate_statements(
                             break;
                         }
                     }
-                    let Some(current) = scopes.last_mut() else {
-                        result = Err(Error::new(*line, "internal error: no scope"));
-                        break;
-                    };
+                    let current = top_scope(scopes, *line)?;
                     if !current.insert(param.clone()) {
                         result = Err(Error::new(*line, format!("duplicate parameter `{param}`")));
                         break;
@@ -445,17 +451,18 @@ fn validate_expression(
             } else if is_builtin {
                 let expected = match name.as_str() {
                     "arg" | "len" | "str" | "num" | "upper" | "lower" | "trim" | "abs" | "sqrt" => {
-                        "1 argument"
+                        Some("1 argument")
                     }
                     "contains" | "starts" | "ends" | "min" | "max" | "index" | "repeat" | "pow"
-                    | "append" | "gcd" | "lcm" | "join" => "2 arguments",
-                    "replace" | "sub" | "clamp" => "3 arguments",
-                    "input" => "0 or 1 argument",
-                    "os" | "home" | "sep" | "cwd" => "0 arguments",
-                    "env" | "open" | "read" => "1 argument",
-                    "split" => "1 or 2 arguments",
-                    _ => "1 argument",
+                    | "append" | "gcd" | "lcm" | "join" => Some("2 arguments"),
+                    "replace" | "sub" | "clamp" => Some("3 arguments"),
+                    "input" => Some("0 or 1 argument"),
+                    "os" | "home" | "sep" | "cwd" => Some("0 arguments"),
+                    "env" | "open" | "read" => Some("1 argument"),
+                    "split" => Some("1 or 2 arguments"),
+                    _ => None,
                 };
+                let expected = expected.unwrap_or("1 argument");
                 let allowed = match name.as_str() {
                     "contains" | "starts" | "ends" | "min" | "max" | "index" | "repeat" | "pow"
                     | "append" | "gcd" | "lcm" | "join" => arguments.len() == 2,
@@ -885,7 +892,7 @@ impl Parser {
             if precedence < minimum_precedence {
                 break;
             }
-            if operator_count >= MAX_EXPRESSION_NESTING {
+            if operator_count >= MAX_CHAIN_OPERATORS {
                 let token = self.peek();
                 return Err(Error::at(
                     token.line,

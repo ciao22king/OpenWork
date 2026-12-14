@@ -8,6 +8,7 @@ import "C"
 import (
 	_ "embed"
 	"fmt"
+	"io"
 	"os"
 	"strings"
 	"unsafe"
@@ -57,7 +58,7 @@ func LastIgnoredLanguages() *C.char {
 	return C.CString(translator.LastIgnoredLanguages())
 }
 
-func usage(w *os.File) {
+func usage(w io.Writer) {
 	fmt.Fprintln(w, "usage: ow-translate <directory>")
 	fmt.Fprintln(w)
 	fmt.Fprintln(w, "Translate a project directory into an OpenWork (.ow) wrapper.")
@@ -73,35 +74,41 @@ func versionString() string {
 	return strings.TrimSpace(string(versionBytes))
 }
 
-func main() {
-	args := os.Args[1:]
+// run does the work of the program and returns the exit code, so a test can
+// call it directly instead of starting a second process.
+func run(args []string, stdout, stderr io.Writer) int {
 	if len(args) == 0 {
-		usage(os.Stderr)
-		os.Exit(2)
+		usage(stderr)
+		return 2
 	}
 	if len(args) == 1 {
 		switch args[0] {
 		case "--help", "-h":
-			usage(os.Stdout)
-			os.Exit(0)
+			usage(stdout)
+			return 0
 		case "--version":
-			fmt.Printf("ow-translate %s\n", versionString())
-			os.Exit(0)
+			fmt.Fprintf(stdout, "ow-translate %s\n", versionString())
+			return 0
 		}
 		if strings.HasPrefix(args[0], "-") {
-			fmt.Fprintf(os.Stderr, "ow-translate: invalid option %s\n", args[0])
-			usage(os.Stderr)
-			os.Exit(1)
+			fmt.Fprintf(stderr, "ow-translate: invalid option %s\n", args[0])
+			usage(stderr)
+			return 1
 		}
 	}
 	if len(args) != 1 {
-		usage(os.Stderr)
-		os.Exit(2)
+		usage(stderr)
+		return 2
 	}
 	wrapper, err := translator.Generate(args[0])
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "ow-translate: %v\n", err)
-		os.Exit(1)
+		fmt.Fprintf(stderr, "ow-translate: %v\n", err)
+		return 1
 	}
-	fmt.Print(wrapper)
+	fmt.Fprint(stdout, wrapper)
+	return 0
+}
+
+func main() {
+	os.Exit(run(os.Args[1:], os.Stdout, os.Stderr))
 }

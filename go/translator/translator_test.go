@@ -245,3 +245,81 @@ func TestAProjectWithOnlyASwiftPackageFailsClearly(t *testing.T) {
 		t.Fatalf("got %v", err)
 	}
 }
+
+func TestJavaMainMethodWithAnyModifiersIsFound(t *testing.T) {
+	for _, declaration := range []string{
+		"public static void main(String[] args) { }",
+		"static void main(String[] args) { }",
+		"public static final void main(String[] args) { }",
+		"static void main (String[] args) { }",
+	} {
+		root := t.TempDir()
+		writeFile(t, root, "App.java", "public class App {\n  "+declaration+"\n}\n")
+		sources, err := Scan(root)
+		if err != nil {
+			t.Fatal(err)
+		}
+		startup, err := decideForLanguage(root, "java", sources)
+		if err != nil {
+			t.Fatalf("%s: %v", declaration, err)
+		}
+		if startup != "App.java" {
+			t.Fatalf("%s: startup = %q", declaration, startup)
+		}
+	}
+}
+
+func TestJavaWithoutAMainMethodFailsWithAdvice(t *testing.T) {
+	root := t.TempDir()
+	writeFile(t, root, "App.java", "public class App {\n  // public static void main(String[] args) {}\n  void run() { }\n}\n")
+	sources, err := Scan(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := decideForLanguage(root, "java", sources); err == nil {
+		t.Fatal("expected an error")
+	} else if !strings.Contains(err.Error(), "static `main` method") {
+		t.Fatalf("error does not name the main method: %v", err)
+	}
+}
+
+func TestCSharpTakesTheProjectNamedLikeTheFolder(t *testing.T) {
+	root := t.TempDir()
+	app := filepath.Join(root, "app")
+	writeFile(t, root, "app/Alpha.csproj", "<Project/>\n")
+	writeFile(t, root, "app/app.csproj", "<Project/>\n")
+	writeFile(t, root, "app/Program.cs", "class P { static void Main() {} }\n")
+	sources, err := Scan(app)
+	if err != nil {
+		t.Fatal(err)
+	}
+	startup, err := decideForLanguage(app, "csharp", sources)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Alphabetical order would pick Alpha.csproj and build the wrong project.
+	if startup != "app.csproj" {
+		t.Fatalf("startup = %q", startup)
+	}
+}
+
+func TestCSharpWithNoMatchingProjectSaysWhatToDo(t *testing.T) {
+	root := t.TempDir()
+	writeFile(t, root, "demo/Alpha.csproj", "<Project/>\n")
+	writeFile(t, root, "demo/Beta.csproj", "<Project/>\n")
+	writeFile(t, root, "demo/Program.cs", "class P { static void Main() {} }\n")
+	sources, err := Scan(filepath.Join(root, "demo"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = decideForLanguage(filepath.Join(root, "demo"), "csharp", sources)
+	if err == nil {
+		t.Fatal("expected an error")
+	}
+	message := err.Error()
+	for _, want := range []string{"Alpha.csproj", "Beta.csproj", "demo.csproj"} {
+		if !strings.Contains(message, want) {
+			t.Fatalf("error does not mention %q: %v", want, message)
+		}
+	}
+}

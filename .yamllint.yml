@@ -1,0 +1,12 @@
+---
+# Rules for `yamllint`. CI runs this on every YAML file in the repository.
+extends: default
+rules:
+  line-length: disable
+  comments-indentation: disable
+  document-start: disable
+  truthy:
+    allowed-values: ["true", "false", "on"]
+  indentation:
+    spaces: 2
+    indent-sequences: consistent

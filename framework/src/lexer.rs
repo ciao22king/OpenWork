@@ -198,8 +198,9 @@ pub(crate) fn lex(source: &str) -> Result<Vec<Token>, Error> {
                 index += 2;
             }
             b'.' => {
-                // The index always sits on a character boundary.
-                let character = source[index..].chars().next().unwrap_or('\u{FFFD}');
+                let Some(character) = char_at(source, index) else {
+                    return Err(Error::at(line, column, "unexpected end of input"));
+                };
                 return Err(Error::at(
                     line,
                     column,
@@ -207,8 +208,9 @@ pub(crate) fn lex(source: &str) -> Result<Vec<Token>, Error> {
                 ));
             }
             _ => {
-                // The index always sits on a character boundary.
-                let character = source[index..].chars().next().unwrap_or('\u{FFFD}');
+                let Some(character) = char_at(source, index) else {
+                    return Err(Error::at(line, column, "unexpected end of input"));
+                };
                 return Err(Error::at(
                     line,
                     column,
@@ -226,6 +228,12 @@ pub(crate) fn lex(source: &str) -> Result<Vec<Token>, Error> {
     Ok(tokens)
 }
 
+/// The character at `index`. The callers keep the index inside the text, so a
+/// `None` here is a bug that becomes an error, never a panic.
+fn char_at(source: &str, index: usize) -> Option<char> {
+    source[index..].chars().next()
+}
+
 fn push(tokens: &mut Vec<Token>, kind: TokenKind, line: usize, column: usize, index: &mut usize) {
     tokens.push(Token { kind, line, column });
     *index += 1;
@@ -239,8 +247,8 @@ fn lex_string(source: &str, start: usize, line: usize) -> Result<(TokenKind, usi
     let n = source.len();
     let mut i = base;
     while i < n {
-        let Some(ch) = source[i..].chars().next() else {
-            break;
+        let Some(ch) = char_at(source, i) else {
+            return Err(Error::at(line, column_at(source, i), "unterminated string"));
         };
         if ch == '"' {
             if interpolated {
@@ -264,7 +272,14 @@ fn lex_string(source: &str, start: usize, line: usize) -> Result<(TokenKind, usi
         if ch == '\\' {
             // escape
             let next_start = i + ch.len_utf8();
-            let Some(next) = source[next_start..].chars().next() else {
+            if next_start >= n {
+                return Err(Error::at(
+                    line,
+                    column_at(source, i),
+                    "unterminated string escape",
+                ));
+            }
+            let Some(next) = char_at(source, next_start) else {
                 return Err(Error::at(
                     line,
                     column_at(source, i),
@@ -331,24 +346,29 @@ fn lex_string(source: &str, start: usize, line: usize) -> Result<(TokenKind, usi
                 let mut depth: usize = 0;
                 let mut inner = String::new();
                 while i < n {
-                    let Some(c2) = source[i..].chars().next() else {
-                        break;
+                    let Some(c2) = char_at(source, i) else {
+                        return Err(Error::at(
+                            line,
+                            column_at(source, i),
+                            "unterminated string interpolation",
+                        ));
                     };
                     if c2 == '"' {
                         // copy string literal verbatim
                         inner.push('"');
                         i += c2.len_utf8();
                         while i < n {
-                            let Some(c3) = source[i..].chars().next() else {
-                                break;
+                            let Some(c3) = char_at(source, i) else {
+                                return Err(Error::at(
+                                    line,
+                                    column_at(source, i),
+                                    "unterminated string interpolation",
+                                ));
                             };
                             inner.push(c3);
                             i += c3.len_utf8();
                             if c3 == '\\' {
-                                if i < n {
-                                    let Some(c4) = source[i..].chars().next() else {
-                                        break;
-                                    };
+                                if let Some(c4) = char_at(source, i) {
                                     inner.push(c4);
                                     i += c4.len_utf8();
                                 }

@@ -1,7 +1,7 @@
 #![deny(unsafe_code)]
 
 use std::env;
-use std::fs::{self, OpenOptions};
+use std::fs::{self};
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -76,6 +76,64 @@ fn checked_exit_code(code: i32) -> Result<u8, String> {
     })
 }
 
+/// The exit code of a finished app, in the form a shell reports it.
+///
+/// A process that ends on its own gives its exit code. A process stopped by a
+/// signal has no exit code: the shell reports 128 plus the signal number, and
+/// so does `ow`, with one line that names the signal.
+fn status_code(status: &std::process::ExitStatus) -> i32 {
+    if let Some(code) = status.code() {
+        return code;
+    }
+    match signal_number(status) {
+        Some(signal) => {
+            eprintln!(
+                "ow: the app was stopped by {} (signal {}); reporting 128 + {} = {}",
+                signal_name(signal),
+                signal,
+                signal,
+                128 + signal
+            );
+            128 + signal
+        }
+        None => {
+            eprintln!("ow: the app ended without an exit code; reporting 1");
+            1
+        }
+    }
+}
+
+#[cfg(unix)]
+fn signal_number(status: &std::process::ExitStatus) -> Option<i32> {
+    use std::os::unix::process::ExitStatusExt;
+    status.signal()
+}
+
+#[cfg(not(unix))]
+fn signal_number(_status: &std::process::ExitStatus) -> Option<i32> {
+    None
+}
+
+/// The usual names, so the message says `SIGTERM` and not only `15`.
+fn signal_name(signal: i32) -> &'static str {
+    match signal {
+        1 => "SIGHUP",
+        2 => "SIGINT",
+        3 => "SIGQUIT",
+        4 => "SIGILL",
+        5 => "SIGTRAP",
+        6 => "SIGABRT",
+        7 => "SIGBUS",
+        8 => "SIGFPE",
+        9 => "SIGKILL",
+        11 => "SIGSEGV",
+        13 => "SIGPIPE",
+        14 => "SIGALRM",
+        15 => "SIGTERM",
+        _ => "a signal",
+    }
+}
+
 /// Read the arguments as text. `std::env::args` panics on a byte that is not
 /// valid UTF-8, so a strange file name could stop the program at once.
 fn collect_args() -> Result<Vec<String>, String> {
@@ -118,117 +176,25 @@ fn execute(args: &[String]) -> Result<i32, String> {
             if (flag == "--help" || flag == "-h")
                 && matches!(
                     command.as_str(),
-                    "run" | "check" | "verify" | "info" | "new" | "compile" | "fmt" | "languages"
+                    "run"
+                        | "check"
+                        | "verify"
+                        | "info"
+                        | "new"
+                        | "compile"
+                        | "fmt"
+                        | "languages"
+                        | "clean"
+                        | "doctor"
                 ) =>
         {
-            print_help();
+            print_command_help(command);
             Ok(0)
         }
-        [command, path] if command == "run" && path == "-" => run_standard_input(&[], false),
-        [command, flag, path] if command == "run" && flag == "--time" && path == "-" => {
-            run_standard_input(&[], true)
-        }
-        [command, path, flag] if command == "run" && path == "-" && flag == "--time" => {
-            run_standard_input(&[], true)
-        }
-        [command, path, separator, program_args @ ..]
-            if command == "run" && path == "-" && separator == "--" =>
-        {
-            run_standard_input(program_args, false)
-        }
-        [command, path, flag, separator, program_args @ ..]
-            if command == "run" && path == "-" && flag == "--time" && separator == "--" =>
-        {
-            run_standard_input(program_args, true)
-        }
-        [command, flag, path, separator, program_args @ ..]
-            if command == "run" && flag == "--time" && path == "-" && separator == "--" =>
-        {
-            run_standard_input(program_args, true)
-        }
-        [command, flag, path] if command == "run" && flag == "--list" => {
-            run_file(path, &[], false, true)
-        }
-        [command, path, flag] if command == "run" && flag == "--list" => {
-            run_file(path, &[], false, true)
-        }
-        [command, flag, path] if command == "run" && flag == "--show-command" => {
-            SHOW_COMMAND.store(true, Ordering::Relaxed);
-            run_file(path, &[], false, false)
-        }
-        [command, path, flag] if command == "run" && flag == "--show-command" => {
-            SHOW_COMMAND.store(true, Ordering::Relaxed);
-            run_file(path, &[], false, false)
-        }
-        [command, flag, path, separator, program_args @ ..]
-            if command == "run" && flag == "--show-command" && separator == "--" =>
-        {
-            SHOW_COMMAND.store(true, Ordering::Relaxed);
-            run_file(path, program_args, false, false)
-        }
-        [command, path, flag, separator, program_args @ ..]
-            if command == "run" && flag == "--show-command" && separator == "--" =>
-        {
-            SHOW_COMMAND.store(true, Ordering::Relaxed);
-            run_file(path, program_args, false, false)
-        }
-        [command, path] if command == "run" => run_file(path, &[], false, false),
-        [command, flag, path] if command == "run" && flag == "--time" => {
-            run_file(path, &[], true, false)
-        }
-        [command, path, flag] if command == "run" && flag == "--time" => {
-            run_file(path, &[], true, false)
-        }
-        [command, path, separator, program_args @ ..] if command == "run" && separator == "--" => {
-            run_file(path, program_args, false, false)
-        }
-        [command, path, flag, separator, program_args @ ..]
-            if command == "run" && flag == "--time" && separator == "--" =>
-        {
-            run_file(path, program_args, true, false)
-        }
-        [command, path, flag, separator, program_args @ ..]
-            if command == "run" && flag == "--list" && separator == "--" =>
-        {
-            run_file(path, program_args, false, true)
-        }
-        [command, flag, path, separator, program_args @ ..]
-            if command == "run" && flag == "--list" && separator == "--" =>
-        {
-            run_file(path, program_args, false, true)
-        }
-        // `--list` and `--time` do not interfere: the listing is a normal run
-        // that also reports how long it took.
-        [command, first, second, path]
-            if command == "run"
-                && ((first == "--list" && second == "--time")
-                    || (first == "--time" && second == "--list")) =>
-        {
-            run_file(path, &[], true, true)
-        }
-        [command, path, first, second]
-            if command == "run"
-                && ((first == "--list" && second == "--time")
-                    || (first == "--time" && second == "--list")) =>
-        {
-            run_file(path, &[], true, true)
-        }
-        [command, first, second, path, separator, program_args @ ..]
-            if command == "run"
-                && ((first == "--list" && second == "--time")
-                    || (first == "--time" && second == "--list"))
-                && separator == "--" =>
-        {
-            run_file(path, program_args, true, true)
-        }
-        [command, path, first, second, separator, program_args @ ..]
-            if command == "run"
-                && ((first == "--list" && second == "--time")
-                    || (first == "--time" && second == "--list"))
-                && separator == "--" =>
-        {
-            run_file(path, program_args, true, true)
-        }
+        [command, rest @ ..] if command == "run" => run_command(rest),
+        [command, rest @ ..] if command == "doctor" => doctor_command(rest),
+        [command] if command == "clean" => clean_cache(false),
+        [command, flag] if command == "clean" && flag == "--dry-run" => clean_cache(true),
         [command, files @ ..] if command == "check" && !files.is_empty() => check_files(files),
         [command, path] if command == "new" => create_file(path, "hello"),
         [command, path, flag, name] if command == "new" && (flag == "--lang" || flag == "-l") => {
@@ -346,6 +312,103 @@ fn out_line(text: impl std::fmt::Display) {
 /// Print text without a closing newline, and ignore a closed pipe.
 fn out_text(text: impl std::fmt::Display) {
     let _ = write!(io::stdout(), "{text}");
+}
+
+/// Options of `ow run`, after parsing.
+#[derive(Debug, PartialEq, Eq)]
+struct RunOptions {
+    path: String,
+    arguments: Vec<String>,
+    timed: bool,
+    list: bool,
+    show_command: bool,
+}
+
+/// Parse `ow run` options. The three flags can come in any order, before or
+/// after the file, and each one only once. Every error says what to do.
+fn parse_run_options(args: &[String]) -> Result<RunOptions, String> {
+    let mut timed = false;
+    let mut list = false;
+    let mut show_command = false;
+    let mut path: Option<String> = None;
+    let mut arguments: Vec<String> = Vec::new();
+    let mut after_separator = false;
+    for argument in args {
+        if after_separator {
+            arguments.push(argument.clone());
+            continue;
+        }
+        match argument.as_str() {
+            "--" => after_separator = true,
+            "--time" if !timed => timed = true,
+            "--time" => {
+                return Err(
+                    "`--time` is given more than once: keep one copy and run again".to_owned(),
+                )
+            }
+            "--list" if !list => list = true,
+            "--list" => {
+                return Err(
+                    "`--list` is given more than once: keep one copy and run again".to_owned(),
+                )
+            }
+            "--show-command" if !show_command => show_command = true,
+            "--show-command" => {
+                return Err(
+                    "`--show-command` is given more than once: keep one copy and run again"
+                        .to_owned(),
+                )
+            }
+            // `-` alone means standard input, so it is a path and not a flag.
+            flag if flag.starts_with('-') && flag != "-" => {
+                return Err(format!(
+                    "unknown option `{flag}` for `run`: known options are --time, --list and --show-command, and app arguments go after `--`. Run `ow --help` to see the usage"
+                ))
+            }
+            other => {
+                if let Some(existing) = &path {
+                    return Err(format!(
+                        "`run` takes one file, but got `{existing}` and `{other}`: pass one file and put the app arguments after `--`"
+                    ));
+                }
+                path = Some(other.to_owned());
+            }
+        }
+    }
+    let Some(path) = path else {
+        return Err(
+            "`run` needs a file: use `ow run app.ow`, or `ow run -` to read the app from standard input".to_owned(),
+        );
+    };
+    if path == "-" && list {
+        return Err(
+            "`--list` needs a project file: read the app from standard input with `ow run -` instead"
+                .to_owned(),
+        );
+    }
+    Ok(RunOptions {
+        path,
+        arguments,
+        timed,
+        list,
+        show_command,
+    })
+}
+
+fn run_command(args: &[String]) -> Result<i32, String> {
+    let options = parse_run_options(args)?;
+    if options.show_command {
+        SHOW_COMMAND.store(true, Ordering::Relaxed);
+    }
+    if options.path == "-" {
+        return run_standard_input(&options.arguments, options.timed);
+    }
+    run_file(
+        &options.path,
+        &options.arguments,
+        options.timed,
+        options.list,
+    )
 }
 
 fn run_file(path: &str, args: &[String], timed: bool, list: bool) -> Result<i32, String> {
@@ -536,7 +599,7 @@ fn run_python_project(
             format!("could not run {}: {error}", entry_path.display())
         }
     })?;
-    Ok(status.code().unwrap_or(1))
+    Ok(status_code(&status))
 }
 
 /// Find a usable Python interpreter on PATH.
@@ -666,7 +729,7 @@ fn run_java_project(
             format!("could not run Java project: {error}")
         }
     })?;
-    Ok(status.code().unwrap_or(1))
+    Ok(status_code(&status))
 }
 
 /// Guess the fully qualified main class name from a Java source file.
@@ -686,7 +749,7 @@ fn java_main_class(path: &Path) -> Result<String, String> {
     }
     // A file can declare helper classes before the class that holds `main`.
     // Remember every class with its line, then use the last one declared at or
-    // before `static void main`.
+    // before the main method.
     let mut classes: Vec<(usize, String)> = Vec::new();
     for (index, line) in content.lines().enumerate() {
         let trimmed = line.trim();
@@ -712,10 +775,7 @@ fn java_main_class(path: &Path) -> Result<String, String> {
             path.display()
         ));
     }
-    let class_name = match content
-        .lines()
-        .position(|line| line.contains("static void main"))
-    {
+    let class_name = match content.lines().position(is_main_method_line) {
         Some(main_line) => classes
             .iter()
             .rev()
@@ -729,6 +789,16 @@ fn java_main_class(path: &Path) -> Result<String, String> {
     } else {
         Ok(format!("{}.{}", package_name, class_name))
     }
+}
+
+/// True for a line that declares a Java `main` method.
+///
+/// The modifiers do not matter: `public static void main`, `static void main`
+/// and `public static final void main` all count, because Java only asks for a
+/// static method called `main` that takes a `String[]`.
+fn is_main_method_line(line: &str) -> bool {
+    let code = line.split("//").next().unwrap_or(line);
+    (code.contains("void main(") || code.contains("void main (")) && code.contains("static")
 }
 
 fn missing_java_message() -> String {
@@ -844,7 +914,7 @@ fn run_kotlin_project(
                 format!("could not run Kotlin project: {error}")
             }
         })?;
-        Ok(status.code().unwrap_or(1))
+        Ok(status_code(&status))
     } else {
         // Old kotlin runner: execute the startup file directly.
         let mut command = std::process::Command::new("kotlin");
@@ -865,7 +935,7 @@ fn run_kotlin_project(
                 format!("could not run {}: {error}", entry_path.display())
             }
         })?;
-        Ok(status.code().unwrap_or(1))
+        Ok(status_code(&status))
     }
 }
 
@@ -913,7 +983,7 @@ fn run_shell_project(
             format!("could not run {}: {error}", entry_path.display())
         }
     })?;
-    Ok(status.code().unwrap_or(1))
+    Ok(status_code(&status))
 }
 
 /// Find a usable Bash on PATH.
@@ -951,21 +1021,6 @@ fn run_csharp_project(
     if !csproj_path.is_file() {
         return Err(format!("startup file not found: {}", csproj_path.display()));
     }
-    match std::process::Command::new("dotnet")
-        .arg("--version")
-        .env("DOTNET_NOLOGO", "true")
-        .env("DOTNET_CLI_TELEMETRY_OPTOUT", "1")
-        .env("DOTNET_SKIP_FIRST_TIME_EXPERIENCE", "1")
-        .output()
-    {
-        Ok(output) if output.status.success() => {}
-        Ok(_) => return Err(missing_dotnet_message()),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-            return Err(missing_dotnet_message());
-        }
-        Err(error) => return Err(format!("could not check for dotnet: {error}")),
-    }
-
     let mut inputs = collect_sources(&project_dir, &["cs"]);
     inputs.push(csproj_path.clone());
     use std::collections::hash_map::DefaultHasher;
@@ -978,18 +1033,36 @@ fn run_csharp_project(
     note_project(&cache_dir, &project_dir);
     let _build_lock = acquire_build_lock(&cache_dir)?;
     if build_needed(&marker, &inputs) {
+        // The check for the tool runs only when a build is needed: a run from
+        // the cache must not start an extra process.
+        match std::process::Command::new("dotnet")
+            .arg("--version")
+            .env("DOTNET_NOLOGO", "true")
+            .env("DOTNET_CLI_TELEMETRY_OPTOUT", "1")
+            .env("DOTNET_SKIP_FIRST_TIME_EXPERIENCE", "1")
+            .output()
+        {
+            Ok(output) if output.status.success() => {}
+            Ok(_) => return Err(missing_dotnet_message()),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                return Err(missing_dotnet_message());
+            }
+            Err(error) => return Err(format!("could not check for dotnet: {error}")),
+        }
         eprintln!("building C# project...");
         let start = Instant::now();
-        let status = std::process::Command::new("dotnet")
+        // `dotnet build` writes to stdout, but `ow run` owns stdout for the
+        // app, so the build text goes to stderr. The output is collected and
+        // then written to stderr: `Stdio::from(Stderr)` needs Rust 1.74 and
+        // this project supports 1.75.
+        let output = std::process::Command::new("dotnet")
             .arg("build")
             .arg(&csproj_path)
             .current_dir(&project_dir)
             .env("DOTNET_NOLOGO", "true")
             .env("DOTNET_CLI_TELEMETRY_OPTOUT", "1")
             .env("DOTNET_SKIP_FIRST_TIME_EXPERIENCE", "1")
-            .stdout(std::process::Stdio::from(std::io::stderr()))
-            .stderr(std::process::Stdio::inherit())
-            .status()
+            .output()
             .map_err(|error| {
                 if error.kind() == std::io::ErrorKind::NotFound {
                     missing_dotnet_message()
@@ -997,7 +1070,10 @@ fn run_csharp_project(
                     format!("could not run dotnet: {error}")
                 }
             })?;
-        if !status.success() {
+        let mut build_text = io::stderr();
+        let _ = build_text.write_all(&output.stdout);
+        let _ = build_text.write_all(&output.stderr);
+        if !output.status.success() {
             return Ok(1);
         }
         let _ = fs::write(&marker, b"");
@@ -1031,7 +1107,7 @@ fn run_csharp_project(
             format!("could not run C# project: {error}")
         }
     })?;
-    Ok(status.code().unwrap_or(1))
+    Ok(status_code(&status))
 }
 
 fn missing_dotnet_message() -> String {
@@ -1079,7 +1155,7 @@ fn run_lua_project(
             format!("could not run {}: {error}", entry_path.display())
         }
     })?;
-    Ok(status.code().unwrap_or(1))
+    Ok(status_code(&status))
 }
 
 /// Find a usable Lua interpreter on PATH.
@@ -1158,7 +1234,7 @@ fn run_dart_project(
             format!("could not run {}: {error}", entry_path.display())
         }
     })?;
-    Ok(status.code().unwrap_or(1))
+    Ok(status_code(&status))
 }
 
 fn missing_dart_message() -> String {
@@ -1206,7 +1282,7 @@ fn run_ruby_project(
             format!("could not run {}: {error}", entry_path.display())
         }
     })?;
-    Ok(status.code().unwrap_or(1))
+    Ok(status_code(&status))
 }
 
 /// Find a usable Ruby interpreter on PATH.
@@ -1264,7 +1340,7 @@ fn run_php_project(
             format!("could not run {}: {error}", entry_path.display())
         }
     })?;
-    Ok(status.code().unwrap_or(1))
+    Ok(status_code(&status))
 }
 
 /// Find a usable PHP interpreter on PATH.
@@ -1322,7 +1398,7 @@ fn run_perl_project(
             format!("could not run {}: {error}", entry_path.display())
         }
     })?;
-    Ok(status.code().unwrap_or(1))
+    Ok(status_code(&status))
 }
 
 fn run_swift_project(
@@ -1364,7 +1440,7 @@ fn run_swift_project(
             format!("could not run {}: {error}", entry_path.display())
         }
     })?;
-    Ok(status.code().unwrap_or(1))
+    Ok(status_code(&status))
 }
 
 fn find_swift_interpreter() -> Result<String, String> {
@@ -1423,7 +1499,7 @@ fn run_r_project(
             format!("could not run {}: {error}", entry_path.display())
         }
     })?;
-    Ok(status.code().unwrap_or(1))
+    Ok(status_code(&status))
 }
 
 fn find_r_interpreter() -> Result<String, String> {
@@ -1481,7 +1557,7 @@ fn run_elixir_project(
             format!("could not run {}: {error}", entry_path.display())
         }
     })?;
-    Ok(status.code().unwrap_or(1))
+    Ok(status_code(&status))
 }
 
 fn find_elixir_interpreter() -> Result<String, String> {
@@ -1555,7 +1631,7 @@ fn run_javascript_project(
             format!("could not run {}: {error}", entry_path.display())
         }
     })?;
-    Ok(status.code().unwrap_or(1))
+    Ok(status_code(&status))
 }
 
 /// Find a usable Node.js interpreter on PATH.
@@ -1687,7 +1763,7 @@ fn run_typescript_project(
             format!("could not run TypeScript project: {error}")
         }
     })?;
-    Ok(status.code().unwrap_or(1))
+    Ok(status_code(&status))
 }
 
 fn missing_tsc_message() -> String {
@@ -1778,7 +1854,7 @@ fn run_go_project(
     let status = command
         .status()
         .map_err(|error| format!("could not run Go project: {error}"))?;
-    Ok(status.code().unwrap_or(1))
+    Ok(status_code(&status))
 }
 
 fn missing_go_message() -> String {
@@ -1894,6 +1970,51 @@ fn prune_stale_cache_once(keep: &Path) {
     prune_stale_cache(&cache_root(), keep);
 }
 
+/// Remove build cache folders whose project folder is gone, so a moved or
+/// deleted project does not leave its compiled files in the temporary folder.
+fn clean_cache(dry_run: bool) -> Result<i32, String> {
+    let root = cache_root();
+    let mut found = 0usize;
+    let mut removed = 0usize;
+    if let Ok(entries) = fs::read_dir(&root) {
+        let mut paths: Vec<std::path::PathBuf> =
+            entries.flatten().map(|entry| entry.path()).collect();
+        paths.sort();
+        for path in paths {
+            if !path.is_dir() {
+                continue;
+            }
+            let recorded = fs::read_to_string(path.join("project")).unwrap_or_default();
+            let project = recorded.trim();
+            if !project.is_empty() && Path::new(project).is_dir() {
+                continue;
+            }
+            // A build in progress owns the folder.
+            if path.join(".build.lock").exists() {
+                continue;
+            }
+            found += 1;
+            if dry_run {
+                out_line(format_args!("would remove {}", path.display()));
+            } else if fs::remove_dir_all(&path).is_ok() {
+                removed += 1;
+            }
+        }
+    }
+    if dry_run {
+        out_line(format_args!(
+            "{found} unused cache folders in {} (dry run: nothing removed)",
+            root.display()
+        ));
+    } else {
+        out_line(format_args!(
+            "Removed {removed} of {found} unused cache folders from {}",
+            root.display()
+        ));
+    }
+    Ok(0)
+}
+
 /// Remove cache folders whose project folder no longer exists. A folder that
 /// still has a build lock belongs to a running build and is left alone.
 fn prune_stale_cache(root: &Path, keep: &Path) {
@@ -2003,26 +2124,27 @@ fn run_c_project(
         return Err(format!("no C sources for project `{}`", project));
     }
     let compiler = env::var("CC").unwrap_or_else(|_| "cc".to_owned());
-    let mut compiler_parts = compiler.split_whitespace();
-    let compiler_program = compiler_parts.next().unwrap_or("cc");
-    match std::process::Command::new(compiler_program)
-        .args(compiler_parts)
-        .arg("--version")
-        .output()
-    {
-        Ok(_) => {}
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-            return Err(
-                "C compiler not found. Install build-essential (Debian/Ubuntu), Xcode Command Line Tools (macOS), or MSVC (Windows)."
-                    .to_owned(),
-            );
-        }
-        Err(error) => return Err(format!("could not check for the C compiler: {error}")),
-    }
     let binary = cache_binary(&project_dir, "c-app");
     let _build_lock = acquire_build_lock(binary.parent().unwrap_or(&project_dir))?;
     let needs_compile = build_needed(&binary, &sources);
     if needs_compile {
+        // Only a real build needs the compiler, so a cached run starts one
+        // process fewer.
+        let mut probe_parts = compiler.split_whitespace();
+        match std::process::Command::new(probe_parts.next().unwrap_or("cc"))
+            .args(probe_parts)
+            .arg("--version")
+            .output()
+        {
+            Ok(_) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                return Err(
+                    "C compiler not found. Install build-essential (Debian/Ubuntu), Xcode Command Line Tools (macOS), or MSVC (Windows)."
+                        .to_owned(),
+                );
+            }
+            Err(error) => return Err(format!("could not check for the C compiler: {error}")),
+        }
         eprintln!("compiling C project...");
         let start = Instant::now();
         let mut compiler_parts = compiler.split_whitespace();
@@ -2070,7 +2192,7 @@ fn run_c_project(
     let status = command
         .status()
         .map_err(|error| format!("could not run {}: {error}", binary.display()))?;
-    Ok(status.code().unwrap_or(1))
+    Ok(status_code(&status))
 }
 
 /// Run a C++ project: compile it if needed, then run the resulting binary.
@@ -2160,7 +2282,7 @@ fn run_cpp_project(
     let status = command
         .status()
         .map_err(|error| format!("could not run {}: {error}", binary.display()))?;
-    Ok(status.code().unwrap_or(1))
+    Ok(status_code(&status))
 }
 
 /// Guess the debug binary path produced by Cargo for a project.
@@ -2275,7 +2397,7 @@ fn run_rust_project(
         let status = command
             .status()
             .map_err(|error| format!("could not run Cargo: {error}"))?;
-        return Ok(status.code().unwrap_or(1));
+        return Ok(status_code(&status));
     }
 
     let sources = collect_sources(&project_dir, &["rs"]);
@@ -2340,7 +2462,7 @@ fn run_rust_project(
     let status = command
         .status()
         .map_err(|error| format!("could not run {}: {error}", binary.display()))?;
-    Ok(status.code().unwrap_or(1))
+    Ok(status_code(&status))
 }
 
 /// Path of the file that records the build inputs next to an output file.
@@ -2528,22 +2650,27 @@ fn create_file(path: &str, template: &str) -> Result<i32, String> {
     let path = Path::new(path);
     validate_extension(path)?;
     let starter = starter_for(template)?;
-    let mut file = OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(path)
-        .map_err(|error| {
-            if error.kind() == std::io::ErrorKind::AlreadyExists {
-                format!(
-                    "{} already exists: choose another name or remove it",
-                    path.display()
-                )
-            } else {
-                format!("could not create {}: {error}", path.display())
-            }
-        })?;
-    file.write_all(starter.as_bytes())
-        .map_err(|error| format!("could not write {}: {error}", path.display()))?;
+    // The file appears complete or not at all: a failure while writing must not
+    // leave a starter that looks finished but is cut short.
+    if path.exists() {
+        return Err(format!(
+            "{} already exists: choose another name or remove it",
+            path.display()
+        ));
+    }
+    if let Some(parent) = path
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+    {
+        if !parent.is_dir() {
+            return Err(format!(
+                "could not create {}: the folder {} does not exist; create the folder first",
+                path.display(),
+                parent.display()
+            ));
+        }
+    }
+    write_atomic(path, starter.as_bytes())?;
     out_line(format_args!("Created {}", path.display()));
     Ok(0)
 }
@@ -2586,19 +2713,51 @@ fn create_project(directory: &str, language: &str) -> Result<i32, String> {
                 dir.display()
             ));
         }
-    } else {
-        fs::create_dir_all(dir)
-            .map_err(|error| format!("could not create {}: {error}", dir.display()))?;
     }
     let files = project_files(canonical)?;
-    for (relative, content) in &files {
-        let target = dir.join(relative);
-        if let Some(parent) = target.parent() {
-            fs::create_dir_all(parent)
-                .map_err(|error| format!("could not create {}: {error}", parent.display()))?;
+    // Build the whole project in a temporary folder next to the target and move
+    // it into place at the end, so a failed write never leaves half a project.
+    let parent = dir
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    fs::create_dir_all(parent)
+        .map_err(|error| format!("could not create {}: {error}", parent.display()))?;
+    let name = dir
+        .file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "project".to_owned());
+    let staging = parent.join(format!(".{}.tmp-{}", name, std::process::id()));
+    let _ = fs::remove_dir_all(&staging);
+    let write_all = || -> Result<(), String> {
+        fs::create_dir_all(&staging)
+            .map_err(|error| format!("could not create {}: {error}", staging.display()))?;
+        for (relative, content) in &files {
+            let target = staging.join(relative);
+            if let Some(parent) = target.parent() {
+                fs::create_dir_all(parent)
+                    .map_err(|error| format!("could not create {}: {error}", parent.display()))?;
+            }
+            fs::write(&target, content)
+                .map_err(|error| format!("could not write {}: {error}", target.display()))?;
         }
-        fs::write(&target, content)
-            .map_err(|error| format!("could not write {}: {error}", target.display()))?;
+        Ok(())
+    };
+    if let Err(message) = write_all() {
+        let _ = fs::remove_dir_all(&staging);
+        return Err(message);
+    }
+    if dir.exists() {
+        // The target is empty, so nothing is lost.
+        fs::remove_dir(dir)
+            .map_err(|error| format!("could not replace {}: {error}", dir.display()))?;
+    }
+    if let Err(error) = fs::rename(&staging, dir) {
+        let _ = fs::remove_dir_all(&staging);
+        return Err(format!(
+            "could not create {}: {error}. Check that the folder can be written and try again",
+            dir.display()
+        ));
     }
     out_line(format_args!(
         "Created project {} ({})",
@@ -2891,6 +3050,49 @@ fn starter_for(template: &str) -> Result<&'static str, String> {
     }
 }
 
+/// Write a file through a temporary neighbour and a rename.
+///
+/// A crash, a full disk or a write error can then never leave a half-written
+/// file where the old one was: the file either keeps its old content or gets
+/// the new content.
+fn write_atomic(path: &Path, contents: &[u8]) -> Result<(), String> {
+    use std::sync::atomic::AtomicU64;
+    static COUNTER: AtomicU64 = AtomicU64::new(0);
+    let parent = path
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    let name = path
+        .file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "file".to_owned());
+    // A read-only file cannot be replaced, and a rename would say nothing
+    // useful about why, so the answer comes before the write.
+    if let Ok(metadata) = fs::metadata(path) {
+        if metadata.permissions().readonly() {
+            return Err(format!(
+                "could not write {}: the file is read-only; change its permissions and try again",
+                path.display()
+            ));
+        }
+    }
+    let temporary = parent.join(format!(
+        ".{}.tmp-{}-{}",
+        name,
+        std::process::id(),
+        COUNTER.fetch_add(1, Ordering::Relaxed)
+    ));
+    if let Err(error) = fs::write(&temporary, contents) {
+        let _ = fs::remove_file(&temporary);
+        return Err(format!("could not write {}: {error}", path.display()));
+    }
+    if let Err(error) = fs::rename(&temporary, path) {
+        let _ = fs::remove_file(&temporary);
+        return Err(format!("could not write {}: {error}", path.display()));
+    }
+    Ok(())
+}
+
 fn format_file(path: &str, write: bool) -> Result<i32, String> {
     let path = Path::new(path);
     validate_extension(path)?;
@@ -2898,8 +3100,7 @@ fn format_file(path: &str, write: bool) -> Result<i32, String> {
         .map_err(|error| format!("could not read {}: {error}", path.display()))?;
     let formatted = format_source(&source);
     if write {
-        fs::write(path, &formatted)
-            .map_err(|error| format!("could not write {}: {error}", path.display()))?;
+        write_atomic(path, formatted.as_bytes())?;
         out_line(format_args!("Formatted {}", path.display()));
     } else {
         out_text(&formatted);
@@ -3350,7 +3551,7 @@ const LANGUAGES: &[LanguageRow] = &[
     LanguageRow {
         name: "Java",
         extensions: ".java",
-        startup: "Main.java with public static void main, or the only .java with main",
+        startup: "Main.java with a static main method, or the only .java with main",
         tool: "java (javac)",
         install: "brew install openjdk | apt-get install default-jdk | https://adoptium.net",
         probes: &[&["java", "-version"], &["javac", "-version"]],
@@ -3487,6 +3688,216 @@ fn run_probe(probe: &[&str]) -> bool {
         .unwrap_or(false)
 }
 
+/// The short name of a language, as `--lang` writes it.
+fn language_slug(row: &LanguageRow) -> String {
+    match row.name {
+        "C#" => "csharp".to_owned(),
+        "C++" => "cpp".to_owned(),
+        other => other.to_lowercase(),
+    }
+}
+
+/// The first line a tool prints about itself, or an empty text when the tool
+/// is not there. Both streams are read: some tools write the version on
+/// standard error.
+fn tool_version(probe: &[&str]) -> Option<String> {
+    if probe.is_empty() {
+        return None;
+    }
+    let output = std::process::Command::new(probe[0])
+        .args(&probe[1..])
+        .stdin(std::process::Stdio::null())
+        .output()
+        .ok()?;
+    for stream in [&output.stdout[..], &output.stderr[..]] {
+        let Ok(text) = std::str::from_utf8(stream) else {
+            continue;
+        };
+        if let Some(line) = text.lines().map(str::trim).find(|line| !line.is_empty()) {
+            let mut line = line.to_owned();
+            if line.chars().count() > 60 {
+                line = line.chars().take(60).collect::<String>() + "...";
+            }
+            return Some(line);
+        }
+    }
+    Some(String::new())
+}
+
+/// One line of the `ow doctor` report.
+#[derive(Debug)]
+struct DoctorEntry {
+    language: String,
+    tool: String,
+    found: bool,
+    version: String,
+    install: String,
+}
+
+/// Check every language, or the one the user asked for.
+fn doctor_entries(only: Option<&str>) -> Result<Vec<DoctorEntry>, String> {
+    if let Some(only) = only {
+        let wanted = only.trim().to_lowercase();
+        if !LANGUAGES
+            .iter()
+            .any(|row| language_slug(row) == wanted || row.name.eq_ignore_ascii_case(&wanted))
+        {
+            let names: Vec<String> = LANGUAGES.iter().map(language_slug).collect();
+            return Err(format!(
+                "unknown language `{only}`: use one of {}",
+                names.join(", ")
+            ));
+        }
+    }
+    let mut entries = Vec::new();
+    for row in LANGUAGES {
+        let slug = language_slug(row);
+        if let Some(only) = only {
+            if !slug.eq_ignore_ascii_case(only.trim())
+                && !row.name.eq_ignore_ascii_case(only.trim())
+            {
+                continue;
+            }
+        }
+        let found = probe_found(row);
+        let version = row
+            .probes
+            .first()
+            .and_then(|probe| tool_version(probe))
+            .unwrap_or_default();
+        entries.push(DoctorEntry {
+            language: slug,
+            tool: row.tool.to_owned(),
+            found,
+            version,
+            install: row.install.to_owned(),
+        });
+    }
+    Ok(entries)
+}
+
+/// The JSON report, for scripts.
+fn doctor_json(entries: &[DoctorEntry]) -> String {
+    let mut body = String::from("{\"languages\":[");
+    for (index, entry) in entries.iter().enumerate() {
+        if index > 0 {
+            body.push(',');
+        }
+        body.push_str(&format!(
+            "{{\"language\":\"{}\",\"tool\":\"{}\",\"status\":\"{}\",\"version\":\"{}\",\"install\":\"{}\"}}",
+            escape_json(&entry.language),
+            escape_json(&entry.tool),
+            if entry.found { "found" } else { "missing" },
+            escape_json(&entry.version),
+            escape_json(&entry.install)
+        ));
+    }
+    let missing = entries.iter().filter(|entry| !entry.found).count();
+    body.push_str(&format!(
+        "],\"found\":{},\"missing\":{}}}",
+        entries.len() - missing,
+        missing
+    ));
+    body
+}
+
+/// `ow doctor`: say for every language whether its tool is there, which
+/// version it is and how to install it when it is missing.
+fn doctor_command(args: &[String]) -> Result<i32, String> {
+    let mut json = false;
+    let mut allow_missing = false;
+    let mut only: Option<String> = None;
+    let mut index = 0;
+    while index < args.len() {
+        match args[index].as_str() {
+            "--json" => json = true,
+            "--allow-missing" => allow_missing = true,
+            "--lang" => {
+                index += 1;
+                let Some(value) = args.get(index) else {
+                    return Err(
+                        "`--lang` needs a language: for example `ow doctor --lang python`".to_owned(),
+                    );
+                };
+                only = Some(value.clone());
+            }
+            other => {
+                return Err(format!(
+                    "unknown option `{other}` for `doctor`: known options are --json, --lang <language> and --allow-missing. Run `ow doctor --help` to see the usage"
+                ))
+            }
+        }
+        index += 1;
+    }
+    let entries = doctor_entries(only.as_deref())?;
+    if json {
+        out_line(doctor_json(&entries));
+    } else {
+        // Colour only on a terminal that can show it, so a pipe stays plain.
+        let colour = io::stdout().is_terminal()
+            && env::var_os("NO_COLOR").is_none()
+            && env::var("TERM").map(|term| term != "dumb").unwrap_or(false);
+        let (green, red, reset) = if colour {
+            ("\u{1b}[32m", "\u{1b}[31m", "\u{1b}[0m")
+        } else {
+            ("", "", "")
+        };
+        for entry in &entries {
+            if entry.found {
+                let version = if entry.version.is_empty() {
+                    "version unknown".to_owned()
+                } else {
+                    entry.version.clone()
+                };
+                out_line(format_args!(
+                    "{:<12} {}ok{}        {:<30} ({})",
+                    entry.language, green, reset, version, entry.tool
+                ));
+            } else {
+                out_line(format_args!(
+                    "{:<12} {}missing{}   install: {}",
+                    entry.language, red, reset, entry.install
+                ));
+            }
+        }
+        let missing: Vec<&str> = entries
+            .iter()
+            .filter(|entry| !entry.found)
+            .map(|entry| entry.language.as_str())
+            .collect();
+        if missing.is_empty() {
+            out_line(format_args!(
+                "\n{} of {} tools found: everything is ready.",
+                entries.len(),
+                entries.len()
+            ));
+        } else {
+            out_line(format_args!(
+                "\n{} of {} tools found. Missing: {}",
+                entries.len() - missing.len(),
+                entries.len(),
+                missing.join(", ")
+            ));
+        }
+    }
+    let code = doctor_status(&entries, allow_missing);
+    if code != 0 && !json {
+        eprintln!(
+            "ow: a tool is missing: install it, or run `ow doctor --allow-missing` to report without failing"
+        );
+    }
+    Ok(code)
+}
+
+/// 1 when a tool is missing and the user did not allow that, 0 otherwise.
+fn doctor_status(entries: &[DoctorEntry], allow_missing: bool) -> i32 {
+    if entries.iter().any(|entry| !entry.found) && !allow_missing {
+        1
+    } else {
+        0
+    }
+}
+
 fn languages_command(json: bool, wide: bool) -> Result<i32, String> {
     let mut missing = Vec::new();
     if json {
@@ -3596,6 +4007,133 @@ fn escape_json(value: &str) -> String {
     value.replace('\\', "\\\\").replace('"', "\\\"")
 }
 
+/// Help for one command: what it does, its options and a real example.
+fn print_command_help(command: &str) {
+    let text = match command {
+        "run" => {
+            "ow run <file.ow> [--time] [--list] [--show-command] [-- <app arguments>]\n\
+             \n\
+             Run an app. A wrapper file runs the project it points to; any other file runs on\n\
+             its own. `ow run -` reads the app from standard input.\n\
+             \n\
+             Options:\n\
+             --time          Print the elapsed time on standard error\n\
+             --list          Do not start the project: print its name, language, entry file\n\
+                             and source files\n\
+             --show-command  Print the working directory and the command before running\n\
+             \n\
+             The three options can come in any order, and app arguments go after `--`.\n\
+             \n\
+             Examples:\n\
+             ow run app.ow --time\n\
+             ow run --show-command app.ow -- one two\n\
+             ow run - < app.ow\n"
+        }
+        "check" => {
+            "ow check <file.ow>...\n\
+             \n\
+             Parse one or more apps and report every syntax error. Nothing runs.\n\
+             \n\
+             Example:\n\
+             ow check app.ow examples/hello.ow\n"
+        }
+        "verify" => {
+            "ow verify <file.ow>...\n\
+             \n\
+             Check apps against the `certificate.json` written by `ow compile`.\n\
+             \n\
+             Example:\n\
+             ow verify app.ow\n"
+        }
+        "info" => {
+            "ow info <file.ow>...\n\
+             \n\
+             Show the certificate of one or more apps: language, entry file, project folder\n\
+             and the tool it needs.\n\
+             \n\
+             Example:\n\
+             ow info app.ow\n"
+        }
+        "new" => {
+            "ow new <file.ow> [--template <name>]\n\
+             ow new <folder> --lang <language>\n\
+             \n\
+             Create a starter app from a template (hello, loop, function, input), or a small\n\
+             project for one of the nineteen supported languages.\n\
+             \n\
+             Example:\n\
+             ow new app.ow --template hello\n\
+             ow new demo --lang python\n"
+        }
+        "compile" => {
+            "ow compile <folder> [-o <file.ow>] [--force]\n\
+             \n\
+             Compile a project folder into a `.ow` wrapper and write `certificate.json`.\n\
+             \n\
+             Options:\n\
+             -o <file.ow>  Write the wrapper here instead of next to the folder\n\
+             --force       Replace an existing wrapper and certificate\n\
+             \n\
+             Example:\n\
+             ow compile demo -o demo.ow\n"
+        }
+        "fmt" => {
+            "ow fmt <file.ow> [-w]\n\
+             \n\
+             Print the app with two-space indentation. With `-w` (or `--write`) it replaces\n\
+             the file through a temporary file and a rename, so a failed write keeps the old\n\
+             content.\n\
+             \n\
+             Example:\n\
+             ow fmt -w app.ow\n"
+        }
+        "languages" => {
+            "ow languages [--json] [--wide]\n\
+             \n\
+             List the nineteen supported languages, their extensions, startup file, the tool\n\
+             they need, and whether the tool is installed.\n\
+             \n\
+             Example:\n\
+             ow languages --wide\n"
+        }
+        "doctor" => {
+            "ow doctor [--json] [--lang <language>] [--allow-missing]\n\
+             \n\
+             Check the environment: for every one of the nineteen languages, say whether its\n\
+             tool is there, which version it is, and how to install it when it is missing.\n\
+             \n\
+             Options:\n\
+             --json          Print the report as JSON, for a script\n\
+             --lang <lang>   Check one language only, for example `--lang python`\n\
+             --allow-missing Exit 0 even when a tool is missing\n\
+             \n\
+             Without --allow-missing the command exits 1 when a tool is missing.\n\
+             \n\
+             Examples:\n\
+             ow doctor\n\
+             ow doctor --lang python\n\
+             ow doctor --json --allow-missing\n"
+        }
+        "clean" => {
+            "ow clean [--dry-run]\n\
+             \n\
+             Remove the build cache folders of projects that moved or were deleted. `ow run`\n\
+             already prunes them; this command does it without running anything.\n\
+             \n\
+             Example:\n\
+             ow clean --dry-run\n"
+        }
+        _ => "",
+    };
+    if text.is_empty() {
+        print_help();
+    } else {
+        out_text("USAGE:\n");
+        out_text(text);
+        out_text("\nRun `ow --help` for the list of commands.\n");
+    }
+}
+
 fn print_help() {
     out_text(format!(
         "OpenWork {} - cross-platform .ow app runner\n\
@@ -3612,6 +4150,8 @@ USAGE:\n\
   ow new <directory> --lang <language>   Create a minimal project for one language\n\
   ow compile <directory> [-o <file.ow>] [--force] Create the .ow wrapper and its certificate\n\
   ow fmt <file.ow> [-w]                      Format an app (write in place with -w)\n\
+  ow clean [--dry-run]                  Remove build cache folders whose project is gone\n\
+  ow doctor [--json] [--lang <language>] Check every language tool, version and install steps\n\
   ow --version                          Show version\n\
   ow --help                             Show this help\n\
 \n\
@@ -3622,8 +4162,16 @@ OPTIONS:\n\
   --force       Replace an existing .ow file and its certificate\n\
   --show-command Print the working directory and the command before running\n\
 \n\
-`--list` and `--time` can be used together; `--show-command` is accepted only\n\
-for a run of a project.",
+The three `run` options can come in any order, before or after the file, and\n\
+`--show-command` can be used together with `--time` and `--list`. App\n\
+arguments go after `--`.\n\
+\n\
+Examples:\n\
+  ow run app.ow --time                Run an app and print how long it took\n\
+  ow run --show-command app.ow -- a b Show the command, then run with arguments\n\
+  ow new demo --lang python           Create a minimal Python project in demo/\n\
+  ow compile demo                     Build the .ow wrapper and its certificate\n\
+  ow clean --dry-run                  List the cache folders a clean would remove",
         include_str!("../../go/cmd/ow-translate/VERSION").trim()
     ));
 }
@@ -3645,9 +4193,12 @@ mod tests {
         assert_eq!(framework_version, version);
     }
     use super::{
-        acquire_build_lock_with_timeout, build_needed, checked_exit_code, collect_sources, execute,
-        format_source, java_main_class, parse_let, project_name, prune_stale_cache, quote_wrapper,
-        report, validate_extension, write_build_stamp,
+        acquire_build_lock_with_timeout, build_needed, checked_exit_code, collect_sources,
+        create_project, doctor_command, doctor_entries, doctor_json, doctor_status, execute,
+        format_file, format_source, is_main_method_line, java_main_class, parse_let,
+        parse_run_options, print_command_help, project_name, prune_stale_cache, quote_wrapper,
+        report, signal_name, status_code, validate_extension, write_atomic, write_build_stamp,
+        DoctorEntry, RunOptions, LANGUAGES,
     };
     use std::path::Path;
 
@@ -3670,6 +4221,27 @@ mod tests {
     fn help_and_version_are_available() {
         assert!(execute(&["--help".to_owned()]).is_ok());
         assert!(execute(&["--version".to_owned()]).is_ok());
+    }
+
+    #[test]
+    fn every_command_has_help_with_an_example() {
+        // `ow <command> --help` must say what the command does and show a real
+        // example, so a reader does not have to read the source.
+        for command in [
+            "run",
+            "check",
+            "verify",
+            "info",
+            "new",
+            "compile",
+            "fmt",
+            "languages",
+            "clean",
+        ] {
+            print_command_help(command);
+        }
+        assert_eq!(execute(&["run".to_owned(), "--help".to_owned()]), Ok(0));
+        assert_eq!(execute(&["clean".to_owned(), "--help".to_owned()]), Ok(0));
     }
 
     #[test]
@@ -3931,25 +4503,82 @@ mod tests {
         assert!(checked_exit_code(300).unwrap_err().contains("0 to 255"));
     }
 
+    /// Give `path` the modification time of `reference`. `File::set_modified`
+    /// needs Rust 1.75 and this project supports 1.75, so the tests use the
+    /// system tool: `touch -r` on Unix, PowerShell on Windows.
+    fn copy_modified_time(reference: &Path, path: &Path) {
+        #[cfg(unix)]
+        let status = std::process::Command::new("touch")
+            .arg("-r")
+            .arg(reference)
+            .arg(path)
+            .status();
+        #[cfg(windows)]
+        let status = std::process::Command::new("powershell")
+            .arg("-NoProfile")
+            .arg("-Command")
+            .arg(format!(
+                "(Get-Item -LiteralPath '{}').LastWriteTime = (Get-Item -LiteralPath '{}').LastWriteTime",
+                path.display(),
+                reference.display()
+            ))
+            .status();
+        assert!(
+            status.map(|status| status.success()).unwrap_or(false),
+            "could not set the date of {}",
+            path.display()
+        );
+    }
+
+    /// Give `path` a date far in the past, so a lock looks abandoned.
+    fn make_modified_time_old(path: &Path) {
+        #[cfg(unix)]
+        let status = std::process::Command::new("touch")
+            .arg("-t")
+            .arg("202001010000.00")
+            .arg(path)
+            .status();
+        #[cfg(windows)]
+        let status = std::process::Command::new("powershell")
+            .arg("-NoProfile")
+            .arg("-Command")
+            .arg(format!(
+                "(Get-Item -LiteralPath '{}').LastWriteTime = [datetime]'2020-01-01T00:00:00'",
+                path.display()
+            ))
+            .status();
+        assert!(
+            status.map(|status| status.success()).unwrap_or(false),
+            "could not set the date of {}",
+            path.display()
+        );
+    }
+
     #[test]
     fn rebuilds_when_the_input_changed_without_a_newer_date() {
         let directory = std::env::temp_dir().join("openwork-stamp-test");
         let _ = std::fs::remove_dir_all(&directory);
         std::fs::create_dir_all(&directory).unwrap();
         let source = directory.join("main.py");
+        let reference = directory.join("reference");
         let binary = directory.join("app");
         std::fs::write(&source, "print(1)\n").unwrap();
+        std::fs::write(&reference, b"").unwrap();
         std::fs::write(&binary, b"").unwrap();
         write_build_stamp(&binary, std::slice::from_ref(&source));
         assert!(!build_needed(&binary, std::slice::from_ref(&source)));
 
-        // Same size, same date: only the contents differ, as on a file system
-        // with one-second timestamps.
-        let date = std::fs::metadata(&source).unwrap().modified().unwrap();
+        // Same size and the date the build recorded: only the contents
+        // differ, as on a file system with one-second timestamps.
         std::fs::write(&source, "print(2)\n").unwrap();
-        let file = std::fs::File::options().write(true).open(&source).unwrap();
-        file.set_modified(date).unwrap();
+        copy_modified_time(&reference, &source);
         assert!(build_needed(&binary, std::slice::from_ref(&source)));
+
+        // The same contents and a new date: no rebuild.
+        let stamp = write_build_stamp;
+        stamp(&binary, std::slice::from_ref(&source));
+        copy_modified_time(&source, &reference);
+        assert!(!build_needed(&binary, std::slice::from_ref(&source)));
 
         let _ = std::fs::remove_dir_all(&directory);
     }
@@ -4001,13 +4630,7 @@ mod tests {
         std::fs::create_dir_all(&directory).unwrap();
         let lock = directory.join(".build.lock");
         std::fs::write(&lock, b"").unwrap();
-        let old = std::time::SystemTime::now() - std::time::Duration::from_secs(120);
-        std::fs::File::options()
-            .write(true)
-            .open(&lock)
-            .unwrap()
-            .set_modified(old)
-            .unwrap();
+        make_modified_time_old(&lock);
 
         let held = acquire_build_lock_with_timeout(&directory, 50).unwrap();
         drop(held);
@@ -4241,7 +4864,322 @@ mod tests {
         .unwrap();
 
         assert_eq!(java_main_class(&source).unwrap(), "demo.App");
+        // A package-private main method counts too, and so does a `final` one.
+        std::fs::write(
+            &source,
+            "class Helper {\n}\npublic class App {\n  static void main(String[] args) {}\n}\n",
+        )
+        .unwrap();
+        assert_eq!(java_main_class(&source).unwrap(), "App");
+        std::fs::write(
+            &source,
+            "public class App {\n  public static final void main(String[] args) {}\n}\n",
+        )
+        .unwrap();
+        assert_eq!(java_main_class(&source).unwrap(), "App");
         let _ = std::fs::remove_dir_all(&directory);
+    }
+
+    #[test]
+    fn every_java_main_variant_is_a_main_method() {
+        for line in [
+            "  public static void main(String[] args) {",
+            "  static void main(String[] args) {",
+            "  public static final void main(String[] args) {",
+            "  static void main (String[] args) {",
+        ] {
+            assert!(is_main_method_line(line), "{line}");
+        }
+        for line in [
+            "  void run() {",
+            "  // static void main(String[] args) {",
+            "  String mainText = \"x\";",
+        ] {
+            assert!(!is_main_method_line(line), "{line}");
+        }
+    }
+
+    #[test]
+    fn doctor_reports_every_language() {
+        let entries = doctor_entries(None).unwrap();
+        assert_eq!(entries.len(), LANGUAGES.len());
+        let mut seen = std::collections::HashSet::new();
+        for entry in &entries {
+            assert!(!entry.language.is_empty());
+            assert!(!entry.tool.is_empty(), "{} has no tool", entry.language);
+            assert!(
+                !entry.install.is_empty(),
+                "{} has no install steps",
+                entry.language
+            );
+            assert!(
+                seen.insert(entry.language.clone()),
+                "{} twice",
+                entry.language
+            );
+        }
+        for expected in [
+            "python",
+            "javascript",
+            "csharp",
+            "cpp",
+            "r",
+            "swift",
+            "shell",
+        ] {
+            assert!(
+                seen.contains(expected),
+                "{expected} is missing from the report"
+            );
+        }
+    }
+
+    #[test]
+    fn doctor_filters_one_language() {
+        let entries = doctor_entries(Some("python")).unwrap();
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0].language, "python");
+        // The display name works too, in any case.
+        let entries = doctor_entries(Some("Python")).unwrap();
+        assert_eq!(entries.len(), 1);
+        let entries = doctor_entries(Some("csharp")).unwrap();
+        assert_eq!(entries[0].language, "csharp");
+    }
+
+    #[test]
+    fn doctor_rejects_an_unknown_language() {
+        let error = doctor_entries(Some("cobol")).unwrap_err();
+        assert!(error.contains("unknown language `cobol`"), "{error}");
+        assert!(error.contains("python"), "{error}");
+    }
+
+    #[test]
+    fn doctor_json_has_the_fields_a_script_reads() {
+        let entries = doctor_entries(Some("python")).unwrap();
+        let json = doctor_json(&entries);
+        for want in [
+            "\"languages\":",
+            "\"language\":\"python\"",
+            "\"tool\":",
+            "\"status\":",
+            "\"version\":",
+            "\"install\":",
+            "\"found\":",
+            "\"missing\":",
+        ] {
+            assert!(json.contains(want), "missing {want} in {json}");
+        }
+        assert!(json.ends_with('}'));
+    }
+
+    #[test]
+    fn doctor_exits_one_only_when_a_tool_is_missing() {
+        let found = DoctorEntry {
+            language: "python".to_owned(),
+            tool: "python3".to_owned(),
+            found: true,
+            version: "3.12".to_owned(),
+            install: "install it".to_owned(),
+        };
+        let missing = DoctorEntry {
+            found: false,
+            ..DoctorEntry {
+                language: "ruby".to_owned(),
+                tool: "ruby".to_owned(),
+                found: true,
+                version: String::new(),
+                install: "brew install ruby".to_owned(),
+            }
+        };
+        assert_eq!(doctor_status(std::slice::from_ref(&found), false), 0);
+        assert_eq!(doctor_status(std::slice::from_ref(&missing), false), 1);
+        assert_eq!(doctor_status(std::slice::from_ref(&missing), true), 0);
+        assert_eq!(doctor_status(&[found, missing], true), 0);
+    }
+
+    #[test]
+    fn doctor_options_say_what_to_do_when_they_are_wrong() {
+        let error = doctor_command(&["--nope".to_owned()]).unwrap_err();
+        assert!(error.contains("unknown option `--nope`"), "{error}");
+        assert!(error.contains("ow doctor --help"), "{error}");
+        let error = doctor_command(&["--lang".to_owned()]).unwrap_err();
+        assert!(error.contains("needs a language"), "{error}");
+        let error = doctor_command(&["--lang".to_owned(), "cobol".to_owned()]).unwrap_err();
+        assert!(error.contains("unknown language"), "{error}");
+    }
+
+    #[test]
+    fn doctor_runs_with_allow_missing_and_with_json() {
+        assert_eq!(
+            execute(&["doctor".to_owned(), "--allow-missing".to_owned()]),
+            Ok(0)
+        );
+        assert_eq!(
+            execute(&[
+                "doctor".to_owned(),
+                "--json".to_owned(),
+                "--allow-missing".to_owned(),
+                "--lang".to_owned(),
+                "python".to_owned(),
+            ]),
+            Ok(0)
+        );
+    }
+
+    #[test]
+    fn run_options_can_be_combined_in_any_order() {
+        let options = parse_run_options(&[
+            "--time".to_owned(),
+            "--show-command".to_owned(),
+            "--list".to_owned(),
+            "app.ow".to_owned(),
+            "--".to_owned(),
+            "a".to_owned(),
+        ])
+        .unwrap();
+        assert_eq!(
+            options,
+            RunOptions {
+                path: "app.ow".to_owned(),
+                arguments: vec!["a".to_owned()],
+                timed: true,
+                list: true,
+                show_command: true,
+            }
+        );
+        // Flags after the file work the same way.
+        let options =
+            parse_run_options(&["app.ow".to_owned(), "--show-command".to_owned()]).unwrap();
+        assert!(options.show_command);
+        // A lone `-` is standard input, not a flag.
+        let options = parse_run_options(&["-".to_owned()]).unwrap();
+        assert_eq!(options.path, "-");
+    }
+
+    #[test]
+    fn run_options_say_what_to_do_when_they_are_wrong() {
+        let unknown = parse_run_options(&["--nope".to_owned(), "app.ow".to_owned()]).unwrap_err();
+        assert!(unknown.contains("unknown option `--nope`"));
+        assert!(unknown.contains("ow --help"));
+        let twice =
+            parse_run_options(&["--time".to_owned(), "--time".to_owned(), "a.ow".to_owned()])
+                .unwrap_err();
+        assert!(twice.contains("more than once"));
+        let two = parse_run_options(&["a.ow".to_owned(), "b.ow".to_owned()]).unwrap_err();
+        assert!(two.contains("takes one file"));
+        assert!(two.contains("after `--`"));
+        let none = parse_run_options(&[]).unwrap_err();
+        assert!(none.contains("needs a file"));
+        let list_stdin = parse_run_options(&["--list".to_owned(), "-".to_owned()]).unwrap_err();
+        assert!(list_stdin.contains("--list` needs a project file"));
+    }
+
+    #[test]
+    fn writes_a_file_atomically() {
+        let directory = std::env::temp_dir().join("openwork-atomic-write-test");
+        let _ = std::fs::remove_dir_all(&directory);
+        std::fs::create_dir_all(&directory).unwrap();
+        let app = directory.join("out.ow");
+        write_atomic(&app, b"print 1\n").unwrap();
+        assert_eq!(std::fs::read_to_string(&app).unwrap(), "print 1\n");
+        write_atomic(&app, b"print 2\n").unwrap();
+        assert_eq!(std::fs::read_to_string(&app).unwrap(), "print 2\n");
+        // No temporary neighbour stays behind.
+        let names: Vec<String> = std::fs::read_dir(&directory)
+            .unwrap()
+            .flatten()
+            .map(|entry| entry.file_name().to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(names, vec!["out.ow".to_owned()]);
+        let _ = std::fs::remove_dir_all(&directory);
+    }
+
+    #[test]
+    fn formats_in_place_without_a_temporary_file() {
+        let directory = std::env::temp_dir().join("openwork-fmt-atomic-test");
+        let _ = std::fs::remove_dir_all(&directory);
+        std::fs::create_dir_all(&directory).unwrap();
+        let app = directory.join("out.ow");
+        std::fs::write(&app, "if true {\nprint 1\n}\n").unwrap();
+        format_file(&app.to_string_lossy(), true).unwrap();
+        assert_eq!(
+            std::fs::read_to_string(&app).unwrap(),
+            "if true {\n  print 1\n}\n"
+        );
+        let names: Vec<String> = std::fs::read_dir(&directory)
+            .unwrap()
+            .flatten()
+            .map(|entry| entry.file_name().to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(names, vec!["out.ow".to_owned()]);
+        let _ = std::fs::remove_dir_all(&directory);
+    }
+
+    #[test]
+    fn creates_a_project_in_one_step() {
+        let parent = std::env::temp_dir().join("openwork-project-atomic-test");
+        let _ = std::fs::remove_dir_all(&parent);
+        std::fs::create_dir_all(&parent).unwrap();
+        let target = parent.join("demo");
+        create_project(&target.to_string_lossy(), "python").unwrap();
+        assert!(target.join("main.py").is_file());
+        assert!(target.join("data.txt").is_file());
+        // Nothing of the staging folder is left next to the project.
+        let names: Vec<String> = std::fs::read_dir(&parent)
+            .unwrap()
+            .flatten()
+            .map(|entry| entry.file_name().to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(names, vec!["demo".to_owned()]);
+        // A folder that already holds files is refused and stays as it was.
+        std::fs::write(target.join("keep.txt"), "keep").unwrap();
+        let error = create_project(&target.to_string_lossy(), "python").unwrap_err();
+        assert!(error.contains("not empty"));
+        assert!(target.join("keep.txt").is_file());
+        // The refused call leaves no staging folder behind.
+        let names: Vec<String> = std::fs::read_dir(&parent)
+            .unwrap()
+            .flatten()
+            .map(|entry| entry.file_name().to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(names, vec!["demo".to_owned()]);
+        let _ = std::fs::remove_dir_all(&parent);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn reports_a_signal_as_128_plus_the_signal_number() {
+        let status = std::process::Command::new("sh")
+            .arg("-c")
+            .arg("kill -TERM $$")
+            .status()
+            .unwrap();
+        assert_eq!(status_code(&status), 143);
+        let status = std::process::Command::new("sh")
+            .arg("-c")
+            .arg("kill -INT $$")
+            .status()
+            .unwrap();
+        assert_eq!(status_code(&status), 130);
+        assert_eq!(signal_name(15), "SIGTERM");
+    }
+
+    #[test]
+    fn cleans_unused_cache_folders() {
+        let root = std::env::temp_dir().join("openwork-clean-test");
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("gone")).unwrap();
+        std::fs::write(root.join("gone").join("project"), "/no/such/project").unwrap();
+        std::fs::create_dir_all(root.join("live")).unwrap();
+        std::fs::write(
+            root.join("live").join("project"),
+            std::env::temp_dir().to_string_lossy().as_bytes(),
+        )
+        .unwrap();
+        prune_stale_cache(&root, &root.join("live"));
+        assert!(!root.join("gone").exists());
+        assert!(root.join("live").exists());
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]
