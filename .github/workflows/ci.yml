@@ -313,8 +313,10 @@ jobs:
           cargo test --workspace --all-features -- --test-threads=1 > /tmp/test-order.log 2>&1
           rc=$?
           if [ $rc -ne 0 ]; then
-            echo "===== TEST ORDER FAILED (last 20 lines) ====="
-            tail -n 20 /tmp/test-order.log
+            echo "===== TEST ORDER FAILED: failing tests ====="
+            grep -E "test result:|FAILED|panicked at" /tmp/test-order.log | head -40
+            echo "===== last 15 lines ====="
+            tail -n 15 /tmp/test-order.log
             echo "===== END ====="
           fi
           exit $rc
