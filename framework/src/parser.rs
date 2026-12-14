@@ -232,7 +232,9 @@ fn validate_statements(
         match statement {
             Statement::Let { name, value, line } => {
                 validate_expression(value, scopes, functions)?;
-                let current_scope = scopes.last_mut().expect("root scope always exists");
+                let Some(current_scope) = scopes.last_mut() else {
+                    return Err(Error::new(*line, "internal error: no scope"));
+                };
                 if !current_scope.insert(name.clone()) {
                     return Err(Error::new(
                         *line,
@@ -292,7 +294,9 @@ fn validate_statements(
                     }
                 }
                 scopes.push(HashSet::new());
-                let current = scopes.last_mut().expect("root scope always exists");
+                let Some(current) = scopes.last_mut() else {
+                    return Err(Error::new(*line, "internal error: no scope"));
+                };
                 if !current.insert(name.clone()) {
                     scopes.pop();
                     return Err(Error::new(
@@ -316,7 +320,9 @@ fn validate_statements(
                 try_result?;
 
                 scopes.push(HashSet::new());
-                let current = scopes.last_mut().expect("root scope always exists");
+                let Some(current) = scopes.last_mut() else {
+                    return Err(Error::new(*line, "internal error: no scope"));
+                };
                 if !current.insert(catch_name.clone()) {
                     scopes.pop();
                     return Err(Error::new(
@@ -348,7 +354,10 @@ fn validate_statements(
                             break;
                         }
                     }
-                    let current = scopes.last_mut().expect("root scope always exists");
+                    let Some(current) = scopes.last_mut() else {
+                        result = Err(Error::new(*line, "internal error: no scope"));
+                        break;
+                    };
                     if !current.insert(param.clone()) {
                         result = Err(Error::new(*line, format!("duplicate parameter `{param}`")));
                         break;
@@ -436,18 +445,17 @@ fn validate_expression(
             } else if is_builtin {
                 let expected = match name.as_str() {
                     "arg" | "len" | "str" | "num" | "upper" | "lower" | "trim" | "abs" | "sqrt" => {
-                        Some("1 argument")
+                        "1 argument"
                     }
                     "contains" | "starts" | "ends" | "min" | "max" | "index" | "repeat" | "pow"
-                    | "append" | "gcd" | "lcm" | "join" => Some("2 arguments"),
-                    "replace" | "sub" | "clamp" => Some("3 arguments"),
-                    "input" => Some("0 or 1 argument"),
-                    "os" | "home" | "sep" | "cwd" => Some("0 arguments"),
-                    "env" | "open" | "read" => Some("1 argument"),
-                    "split" => Some("1 or 2 arguments"),
-                    _ => None,
+                    | "append" | "gcd" | "lcm" | "join" => "2 arguments",
+                    "replace" | "sub" | "clamp" => "3 arguments",
+                    "input" => "0 or 1 argument",
+                    "os" | "home" | "sep" | "cwd" => "0 arguments",
+                    "env" | "open" | "read" => "1 argument",
+                    "split" => "1 or 2 arguments",
+                    _ => "1 argument",
                 };
-                let expected = expected.expect("builtin has an arity");
                 let allowed = match name.as_str() {
                     "contains" | "starts" | "ends" | "min" | "max" | "index" | "repeat" | "pow"
                     | "append" | "gcd" | "lcm" | "join" => arguments.len() == 2,

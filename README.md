@@ -19,7 +19,7 @@ UTF-8 `.ow` source runs on each platform.
 
 ## Build and test
 
-Install Rust 1.70 or newer and Go 1.21 or newer. The framework compiles the C
+Install Rust 1.75 or newer and Go 1.21 or newer. The framework compiles the C
 logic core with your system C compiler, so keep `cc` (GCC, Clang, or MSVC)
 available.
 
@@ -37,6 +37,59 @@ CI workflow runs it on Linux, macOS, and Windows.
 
 Go is needed only for the build. `runner/build.rs` builds the translator and
 links it into the `ow` binary, so `ow compile` works with no extra file.
+
+## CI
+
+Every push and every pull request runs `.github/workflows/ci.yml`. The job
+named `CI` depends on all the others, so its state is the state of the run: a
+green `CI` means that every job passed, and a red `CI` lists the jobs that
+failed.
+
+- `Rust format`, `Rust lints, docs and unsafe`: `cargo fmt --all --check`,
+  `cargo clippy --workspace --all-targets --all-features -- -D warnings`,
+  `cargo doc` with warnings as errors, and a check that `unsafe` stays in the
+  two FFI modules. The library denies `unwrap`, `expect` and `panic!`.
+- `Minimum Rust version`: builds and tests with the `rust-version` declared in
+  `Cargo.toml`, and checks that this file names the same version.
+- `Test (Linux, macOS, Windows)`: `cargo test --workspace --all-features` plus
+  the command-line and certificate tests. On Linux a warning fails the build
+  and every language tool must be present.
+- `Test order and repetition`: runs the tests one at a time, then repeats the
+  build-lock and cache tests five times.
+- `Coverage`: `cargo llvm-cov` and `go test -coverprofile` must stay above the
+  floor written in the workflow; the reports are artifacts of the run. A
+  change that drops the coverage below the floor fails the job.
+- `Go translator`: `gofmt`, `go vet`, `go build`, `go test -race`,
+  `govulncheck`, and `staticcheck` as a report.
+- `C logic core`: builds `c/logic.c` with gcc and clang under `-Wall -Wextra
+  -Werror -pedantic`, then runs its tests with the address and
+  undefined-behavior sanitizers.
+- `Language <name>`: one job for each of the nineteen languages. Each job
+  installs its tool, then runs `ow new`, `ow compile`, `ow run` with arguments,
+  an app that exits with 7, a broken `.ow` file and a missing tool. Dart and
+  Kotlin run in `Language SDK` because their downloads are large; Swift runs on
+  macOS in the language matrix and in `Language Swift (Linux)`.
+- `End to end`: a folder name with spaces, brackets and non-ASCII text, a
+  compile, a run, a move of the whole folder, a run from the cache, a recompile,
+  a deleted project and an exit code.
+- `Cache and parallel runs`: four `ow run` calls at the same time on one
+  project, two projects at the same time, and cache invalidation after an edit.
+- `Documents`: compiles and runs every `ow` block in `README.md`, `docs/*.md`
+  and `CHANGELOG.md`, runs the README commands, compares the output promised in
+  `docs/esempi.md`, and checks that every language has a README row and a CI
+  job. A word list catches Italian text in the tracked files.
+- `Workflows and scripts`: `actionlint`, `yamllint`, `shellcheck -S warning`,
+  a parse of every `.ps1`, and a check that no action follows a moving branch.
+- `Security and dependencies`: `cargo deny check` (licenses, advisories,
+  duplicates, sources), `cargo audit`, and `gitleaks`.
+- `Release build`: `cargo build --release` on Linux, macOS and Windows, a run of
+  the binary, a check of its shared libraries, and the binary as an artifact.
+  No tag and no release are created.
+- `Setup script`: runs `setup.sh` and `setup.ps1` and calls the installed `ow`.
+
+Only these steps report without blocking: `staticcheck`, `markdownlint`, and
+`test-order` keeps the full suite. A missing tool is not silent: on Linux and
+macOS `OW_REQUIRE_TOOLS` turns a skipped language test into a failure.
 
 ## Install
 
@@ -71,12 +124,13 @@ ow run --time hello.ow
 ow run app.ow -- first-argument second-argument
 ow fmt app.ow
 ow fmt -w app.ow
-printf 'Ada\n' | ow run examples/input.ow
+printf 'Ada\n41\n' | ow run examples/input.ow
 ow compile ./my-project
-ow compile ./my-project -o my-app.ow
 ow compile ./my-project --force
-ow verify my-app.ow
-ow info my-app.ow
+mkdir -p out
+ow compile ./my-project -o out/my-app.ow
+ow verify out/my-app.ow
+ow info out/my-app.ow
 ow languages
 ow languages --json
 ```

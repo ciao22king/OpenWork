@@ -1,11 +1,127 @@
-name: Build and test
+name: CI
 
 on:
   push:
   pull_request:
 
+# The workflow reads the repository. Nothing else is allowed by default.
+permissions:
+  contents: read
+
+# A new run on the same branch stops the older one.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  RUST_BACKTRACE: 1
+
 jobs:
+  # ---------------------------------------------------------------- Rust ---
+  fmt:
+    name: Rust format
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      # This repository uses SHA-256 objects. Fetch by ref name, not by
+      # commit SHA, so the clone works on every runner.
+      - name: Checkout
+        shell: bash
+        run: |
+          git clone --depth 1 "https://github.com/${GITHUB_REPOSITORY}.git" .
+          git fetch --depth 1 origin "${GITHUB_REF}"
+          git checkout --force FETCH_HEAD
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt
+      - name: Check the formatting
+        run: cargo fmt --all -- --check
+
+  clippy:
+    name: Rust lints, docs and unsafe
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - name: Checkout
+        shell: bash
+        run: |
+          git clone --depth 1 "https://github.com/${GITHUB_REPOSITORY}.git" .
+          git fetch --depth 1 origin "${GITHUB_REF}"
+          git checkout --force FETCH_HEAD
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: clippy
+      # runner/build.rs builds the Go translator, so Go must be present.
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go/go.mod
+          cache: false
+      - name: Clippy on every target and feature
+        run: cargo clippy --workspace --all-targets --all-features -- -D warnings
+      - name: No unwrap, expect or panic in library code
+        run: >-
+          cargo clippy -p openwork-framework --lib --
+          -D clippy::unwrap_used -D clippy::expect_used -D clippy::panic
+      - name: Build the documentation
+        env:
+          RUSTDOCFLAGS: -D warnings
+        run: cargo doc --workspace --no-deps
+      - name: Unsafe code stays at the FFI boundary
+        shell: bash
+        run: |
+          set -eu
+          found=$(grep -rn 'unsafe' framework/src runner/src |
+            grep -vE '(deny|allow)\(unsafe_code\)' |
+            grep -vE '^(framework/src/logic|runner/src/translator)\.rs:' || true)
+          if [ -n "$found" ]; then
+            echo "unsafe code outside framework/src/logic.rs and runner/src/translator.rs:"
+            echo "$found"
+            exit 1
+          fi
+          echo "unsafe code is only in the two FFI modules"
+
+  msrv:
+    name: Minimum Rust version
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - name: Checkout
+        shell: bash
+        run: |
+          git clone --depth 1 "https://github.com/${GITHUB_REPOSITORY}.git" .
+          git fetch --depth 1 origin "${GITHUB_REF}"
+          git checkout --force FETCH_HEAD
+      - name: Read the minimum version and install it
+        id: msrv
+        shell: bash
+        run: |
+          set -eu
+          version=$(sed -n 's/^rust-version = "\(.*\)"/\1/p' framework/Cargo.toml | head -n 1)
+          runner=$(sed -n 's/^rust-version = "\(.*\)"/\1/p' runner/Cargo.toml | head -n 1)
+          [ -n "$version" ] || { echo "framework/Cargo.toml has no rust-version"; exit 1; }
+          [ "$version" = "$runner" ] || { echo "the two crates declare different rust-version values"; exit 1; }
+          echo "Rust $version"
+          rustup toolchain install "$version" --profile minimal
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go/go.mod
+          cache: false
+      - name: Build with the minimum version
+        run: cargo "+${{ steps.msrv.outputs.version }}" build --workspace
+      - name: Test with the minimum version
+        run: cargo "+${{ steps.msrv.outputs.version }}" test --workspace --all-features
+      - name: The README documents the same version
+        run: |
+          grep -q "Rust ${{ steps.msrv.outputs.version }} or newer" README.md ||
+            { echo "README.md does not say Rust ${{ steps.msrv.outputs.version }} or newer"; exit 1; }
+
   test:
+    name: Test (${{ matrix.os }})
     strategy:
       fail-fast: false
       matrix:
@@ -15,11 +131,10 @@ jobs:
           - os: macos-latest
             target: ""
           - os: windows-latest
-            target: "x86_64-pc-windows-gnu"
+            target: x86_64-pc-windows-gnu
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
     steps:
-      # This repository uses SHA-256 objects. Fetch by ref name, not by
-      # commit SHA, so checkout works on every runner.
       - name: Checkout
         shell: bash
         run: |
@@ -30,21 +145,26 @@ jobs:
         with:
           components: rustfmt
           targets: ${{ matrix.target }}
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: test
       - uses: actions/setup-go@v5
         with:
-          go-version: "1.21"
-      - name: Install Ruby, PHP, Perl and JDK (Ubuntu only)
+          go-version-file: go/go.mod
+          cache: false
+      - name: Install Ruby, PHP, Java, Lua, R and Elixir (Ubuntu)
         if: matrix.os == 'ubuntu-latest'
-        run: sudo apt-get update && sudo apt-get install -y ruby php-cli default-jdk lua5.4 perl r-base elixir
-      - name: Install TypeScript (Ubuntu only)
-        if: matrix.os == 'ubuntu-latest'
-        run: npm install -g typescript
-      - name: Set up .NET 8 (Ubuntu only)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            ruby php-cli default-jdk-headless lua5.4 r-base-core elixir
+          sudo npm install -g typescript
+      - name: Set up .NET 8 (Ubuntu)
         if: matrix.os == 'ubuntu-latest'
         uses: actions/setup-dotnet@v4
         with:
           dotnet-version: '8.0.x'
-      - name: Print tool versions (Ubuntu only)
+      - name: Print the tool versions (Ubuntu)
         if: matrix.os == 'ubuntu-latest'
         run: |
           python3 --version
@@ -64,286 +184,101 @@ jobs:
           bash --version | head -1
           Rscript --version 2>&1 | head -1
           elixir --version 2>&1 | tail -1
-      - name: Install MinGW (Windows only)
+      - name: Install MinGW (Windows)
         if: matrix.os == 'windows-latest'
         uses: msys2/setup-msys2@v2
         with:
           msystem: MINGW64
           install: mingw-w64-x86_64-gcc
-      - name: Add MinGW to PATH (Windows only)
+      - name: Add MinGW to PATH (Windows)
         if: matrix.os == 'windows-latest'
         shell: bash
-        run: echo "C:/msys64/mingw64/bin" >> $GITHUB_PATH
-      - name: Check Rust formatting
-        run: cargo fmt --all -- --check
-      - name: Test and build Rust (links the C logic core and the Go translator)
+        run: echo "C:/msys64/mingw64/bin" >> "$GITHUB_PATH"
+      - name: Test the workspace
         shell: bash
         env:
           # On Linux a Rust warning fails the build.
           RUSTFLAGS: ${{ matrix.os == 'ubuntu-latest' && '-D warnings' || '' }}
-          # On Ubuntu every installed tool must be used. A language test that
-          # cannot find its tool fails the build instead of skipping silently.
-          # Swift, Dart and Kotlin are not installed here: they run in the
-          # `swift` and `sdks` jobs.
-          OW_REQUIRE_TOOLS: ${{ matrix.os == 'ubuntu-latest' && 'python3,node,tsc,ruby,perl,php,java,javac,dotnet,go,cc,c++,rustc,Rscript,elixir,bash' || '' }}
+          # On Ubuntu every installed tool must be used: a language test that
+          # cannot find its tool fails instead of skipping. macOS requires the
+          # tools that its runner ships; Windows requires none here.
+          OW_REQUIRE_TOOLS: >-
+            ${{ matrix.os == 'ubuntu-latest' &&
+            'python3,node,tsc,ruby,perl,php,java,javac,dotnet,go,cc,c++,rustc,Rscript,elixir,bash,lua' ||
+            (matrix.os == 'macos-latest' &&
+            'python3,node,go,cc,c++,rustc,bash,swift' || '') }}
         run: |
+          set -eu -o pipefail
           if [ -n "${{ matrix.target }}" ]; then
-            cargo test --workspace --target ${{ matrix.target }}
+            cargo test --workspace --all-features --target ${{ matrix.target }} 2>&1 |
+              tee "$RUNNER_TEMP/cargo-test.log"
+          else
+            cargo test --workspace --all-features 2>&1 |
+              tee "$RUNNER_TEMP/cargo-test.log"
+          fi
+      - name: Build the release runner
+        shell: bash
+        run: |
+          set -eu
+          if [ -n "${{ matrix.target }}" ]; then
             cargo build --workspace --release --target ${{ matrix.target }}
           else
-            cargo test --workspace 2>&1 | tee /tmp/cargo-test.log
             cargo build --workspace --release
           fi
-      - name: Smoke test one project per language (Ubuntu only)
-        # Java, Ruby and PHP are not available on every runner, so this smoke
-        # test runs only on Ubuntu, where the tools are installed above.
+      - name: Check the binary path
+        id: binary
+        shell: bash
+        run: |
+          set -eu
+          if [ -n "${{ matrix.target }}" ]; then
+            echo "path=target/${{ matrix.target }}/release/ow.exe" >> "$GITHUB_OUTPUT"
+          elif [ -f target/release/ow.exe ]; then
+            echo "path=target/release/ow.exe" >> "$GITHUB_OUTPUT"
+          else
+            echo "path=target/release/ow" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Test every command end to end
+        shell: bash
+        run: bash scripts/test-cli.sh "${{ steps.binary.outputs.path }}"
+      - name: Compile, verify, inspect and run the sample
+        shell: bash
+        run: |
+          set -eu
+          OW="${{ steps.binary.outputs.path }}"
+          "$OW" compile ./sample -o "$RUNNER_TEMP/sample.ow"
+          "$OW" verify "$RUNNER_TEMP/sample.ow"
+          "$OW" info "$RUNNER_TEMP/sample.ow"
+          "$OW" run "$RUNNER_TEMP/sample.ow"
+      - name: Fail when a language test was skipped on Ubuntu
         if: matrix.os == 'ubuntu-latest'
         shell: bash
         run: |
-          set -e
-          OW=$(pwd)/target/release/ow
-          cd /tmp
-          tmp=$(mktemp -d)
-          check() {
-            local lang=$1 expected=$2
-            local dir=$tmp/$lang
-            mkdir -p "$dir"
-            case "$lang" in
-              python) printf 'print("py ok")\n' > "$dir/main.py" ;;
-              javascript) printf 'console.log("js ok");\n' > "$dir/main.js" ;;
-              ruby) printf 'puts "rb ok"\n' > "$dir/main.rb" ;;
-              php) printf '<?php echo "php ok\\n";\n' > "$dir/main.php" ;;
-              java) printf 'public class Main { public static void main(String[] args){ System.out.println("java ok"); } }\n' > "$dir/Main.java" ;;
-              go) printf 'package main\nimport "fmt"\nfunc main(){ fmt.Println("go ok") }\n' > "$dir/main.go" ;;
-              c) printf '#include <stdio.h>\nint main(){ printf("c ok\\n"); return 0; }\n' > "$dir/main.c" ;;
-              cpp) printf '#include <iostream>\nint main(){ std::cout << "cpp ok" << std::endl; }\n' > "$dir/main.cpp" ;;
-              rust) printf 'fn main(){ println!("rs ok"); }\n' > "$dir/main.rs" ;;
-              shell) printf 'echo "sh ok"\n' > "$dir/main.sh" ;;
-            esac
-            "$OW" compile "$dir" -o "$dir/project.ow" >/dev/null
-            out=$("$OW" run "$dir/project.ow")
-            test "$out" = "$expected"
-            echo "smoke OK $lang: $out"
-          }
-          check python "py ok"
-          check javascript "js ok"
-          check ruby "rb ok"
-          check php "php ok"
-          check java "java ok"
-          check go "go ok"
-          check c "c ok"
-          check cpp "cpp ok"
-          check rust "rs ok"
-          check shell "sh ok"
-      - name: Smoke test C# project (Ubuntu only)
-        if: matrix.os == 'ubuntu-latest'
-        shell: bash
-        run: |
-          set -e
-          cd /tmp
-          tmp=$(mktemp -d)
-          OW=${GITHUB_WORKSPACE}/target/release/ow
-          mkdir -p "$tmp/cs"
-          printf '<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><OutputType>Exe</OutputType><TargetFramework>net8.0</TargetFramework></PropertyGroup></Project>\n' > "$tmp/cs/app.csproj"
-          printf 'using System; class Program { static void Main(string[] args){ Console.WriteLine("cs ok"); } }\n' > "$tmp/cs/Program.cs"
-          "$OW" compile "$tmp/cs" -o "$tmp/cs/project.ow" >/dev/null
-          out=$("$OW" run "$tmp/cs/project.ow")
-          test "$out" = "cs ok"
-          echo "smoke OK csharp: $out"
-      - name: Smoke test Lua project (Ubuntu only)
-        if: matrix.os == 'ubuntu-latest'
-        shell: bash
-        run: |
-          set -e
-          cd /tmp
-          tmp=$(mktemp -d)
-          OW=${GITHUB_WORKSPACE}/target/release/ow
-          mkdir -p "$tmp/lua"
-          printf 'print("lua ok")\n' > "$tmp/lua/main.lua"
-          "$OW" compile "$tmp/lua" -o "$tmp/lua/project.ow" >/dev/null
-          out=$("$OW" run "$tmp/lua/project.ow")
-          test "$out" = "lua ok"
-          echo "smoke OK lua: $out"
-      - name: Smoke test Swift (macOS only)
-        # Swift comes with the Xcode Command Line Tools on macOS.
-        if: matrix.os == 'macos-latest'
-        shell: bash
-        run: |
-          set -e
-          OW=$(pwd)/target/release/ow
-          cd /tmp
-          rm -rf swiftmac
-          "$OW" new swiftmac --lang swift
-          "$OW" compile swiftmac --force
-          out=$("$OW" run swiftmac.ow -- ciao)
-          expected=$'Hello, ciao!\nhello from data.txt'
-          test "$out" = "$expected"
-          echo "smoke OK swift: $out"
-      - name: Fail if a language test was skipped on Ubuntu
-        if: matrix.os == 'ubuntu-latest'
-        shell: bash
-        run: |
-          if grep -Eq '[1-9][0-9]* ignored' /tmp/cargo-test.log; then
-            echo 'A test was skipped on Ubuntu:'
-            grep -E 'ignored' /tmp/cargo-test.log
+          set -eu
+          if grep -Eq '[1-9][0-9]* ignored' "$RUNNER_TEMP/cargo-test.log"; then
+            echo "A test was skipped on Ubuntu:"
+            grep -E 'ignored' "$RUNNER_TEMP/cargo-test.log"
             exit 1
           fi
-          # The language tests name their tool when they skip. A missing tool
-          # that CI installs fails earlier through OW_REQUIRE_TOOLS; this check
-          # catches a skip that the environment variable cannot see.
-          skipped=$(grep -E 'skip: [a-z+]+ missing' /tmp/cargo-test.log || true)
+          skipped=$(grep -E 'skip: [a-zA-Z+]+ missing' "$RUNNER_TEMP/cargo-test.log" || true)
+          # Swift, Dart and Kotlin have their own jobs; their tests are allowed
+          # to skip on the Ubuntu runner, where those tools are not installed.
+          skipped=$(echo "$skipped" | grep -vE 'skip: (swift|dart|kotlinc) missing' || true)
           if [ -n "$skipped" ]; then
-            case "$skipped" in
-              *swift* | *dart* | *kotlinc*) ;;
-              *) echo "Unexpected language test skip on Ubuntu:"; echo "$skipped"; exit 1 ;;
-            esac
-          fi
-      - name: Test every command (end to end)
-        shell: bash
-        run: |
-          if [ -n "${{ matrix.target }}" ]; then
-            OW="target/${{ matrix.target }}/release/ow.exe"
-          else
-            OW="target/release/ow"
-            [ -f target/release/ow.exe ] && OW="target/release/ow.exe"
-          fi
-          bash scripts/test-cli.sh "$OW"
-      - name: Run example projects for all languages
-        shell: bash
-        run: |
-          if [ -n "${{ matrix.target }}" ]; then
-            OW="target/${{ matrix.target }}/release/ow.exe"
-          else
-            OW="target/release/ow"
-            [ -f target/release/ow.exe ] && OW="target/release/ow.exe"
-          fi
-          failed=""
-          # Dart and Kotlin are excluded: their SDK downloads are not reliable in CI.
-          for lang in python javascript typescript ruby perl php java csharp swift dart go c cpp rust lua r elixir shell; do
-            case "$lang" in
-              python) (command -v python3 >/dev/null || command -v python >/dev/null) || { echo "skip $lang: python missing"; continue; } ;;
-              javascript) command -v node >/dev/null || { echo "skip $lang: node missing"; continue; } ;;
-              typescript) command -v tsc >/dev/null || { echo "skip $lang: tsc missing"; continue; } ;;
-              ruby) command -v ruby >/dev/null || { echo "skip $lang: ruby missing"; continue; } ;;
-              perl) command -v perl >/dev/null || { echo "skip $lang: perl missing"; continue; } ;;
-              php) command -v php >/dev/null || { echo "skip $lang: php missing"; continue; } ;;
-              java) (command -v java >/dev/null && command -v javac >/dev/null) || { echo "skip $lang: java missing"; continue; } ;;
-              csharp) command -v dotnet >/dev/null || { echo "skip $lang: dotnet missing"; continue; } ;;
-              swift) command -v swift >/dev/null || { echo "skip $lang: swift missing"; continue; } ;;
-              dart) command -v dart >/dev/null || { echo "skip $lang: dart missing"; continue; } ;;
-              go) command -v go >/dev/null || { echo "skip $lang: go missing"; continue; } ;;
-              c) command -v cc >/dev/null || { echo "skip $lang: cc missing"; continue; } ;;
-              cpp) (command -v c++ >/dev/null || command -v g++ >/dev/null) || { echo "skip $lang: c++ missing"; continue; } ;;
-              rust) (command -v cargo >/dev/null && command -v rustc >/dev/null) || { echo "skip $lang: rust missing"; continue; } ;;
-              lua) (command -v lua >/dev/null || command -v lua5.4 >/dev/null || command -v lua5.3 >/dev/null) || { echo "skip $lang: lua missing"; continue; } ;;
-              r) command -v Rscript >/dev/null || { echo "skip $lang: Rscript missing"; continue; } ;;
-              elixir) command -v elixir >/dev/null || { echo "skip $lang: elixir missing"; continue; } ;;
-              shell) if [[ "$OW" == *.exe ]]; then echo "skip $lang: bash missing on Windows"; continue; fi; command -v bash >/dev/null || { echo "skip $lang: bash missing"; continue; } ;;
-            esac
-            rm -rf "example-$lang"
-            if ! "$OW" new "example-$lang" --lang "$lang"; then
-              failed="$failed $lang(new)"; continue
-            fi
-            if ! "$OW" compile "example-$lang" --force; then
-              failed="$failed $lang(compile)"; continue
-            fi
-            out=$("$OW" run "example-$lang.ow" -- ciao 2>/tmp/err-$lang) || true
-            out=${out//$'\r'/}
-            expected=$'Hello, ciao!\nhello from data.txt'
-            if [ "$out" != "$expected" ]; then
-              failed="$failed $lang(run)"
-              compact=$(printf '%s' "$out" | tr '\n' '|')
-              errcompact=$(tr '\n' '|' </tmp/err-$lang)
-              echo "::error::Failed $lang(run) stdout=[$compact] stderr=[$errcompact]"
-            else
-              echo "example OK $lang"
-            fi
-          done
-          if [ -n "$failed" ]; then
-            echo "::error::Failed:$failed"
+            echo "Unexpected language test skip on Ubuntu:"
+            echo "$skipped"
             exit 1
-          fi
-
-      - name: Vet and test the Go translator
-        working-directory: go
-        run: |
-          go vet ./...
-          go test -race ./...
-      - name: Build the Go translator next to the runner
-        if: matrix.os != 'windows-latest'
-        working-directory: go
-        run: go build -o ../target/release/ ./cmd/ow-translate
-      - name: Compare ow and ow-translate versions
-        if: matrix.os != 'windows-latest'
-        shell: bash
-        run: |
-          OW="target/release/ow"
-          [ -f target/release/ow.exe ] && OW="target/release/ow.exe"
-          TRANS="target/release/ow-translate"
-          [ -f target/release/ow-translate.exe ] && TRANS="target/release/ow-translate.exe"
-          OWV=$("$OW" --version | awk '{print $2}')
-          TRV=$("$TRANS" --version | awk '{print $2}')
-          echo "ow version: $OWV"
-          echo "ow-translate version: $TRV"
-          [ "$OWV" = "$TRV" ] || { echo "version mismatch"; exit 1; }
-      - name: Compile the sample project into a .ow file
-        shell: bash
-        run: |
-          if [ -n "${{ matrix.target }}" ]; then
-            OW="target/${{ matrix.target }}/release/ow.exe"
-          else
-            OW="target/release/ow"
-            [ -f target/release/ow.exe ] && OW="target/release/ow.exe"
-          fi
-          TRANS="target/release/ow-translate"
-          [ -f target/release/ow-translate.exe ] && TRANS="target/release/ow-translate.exe"
-          [ -f "target/${{ matrix.target }}/release/ow-translate.exe" ] && TRANS="target/${{ matrix.target }}/release/ow-translate.exe"
-          "$OW" compile ./sample -o "${RUNNER_TEMP}/sample.ow"
-      - name: Verify the .ow certificate
-        shell: bash
-        run: |
-          if [ -n "${{ matrix.target }}" ]; then
-            "target/${{ matrix.target }}/release/ow.exe" verify "${RUNNER_TEMP}/sample.ow"
-          else
-            OW="target/release/ow"
-            [ -f target/release/ow.exe ] && OW="target/release/ow.exe"
-            "$OW" verify "${RUNNER_TEMP}/sample.ow"
-          fi
-      - name: Show the .ow certificate
-        shell: bash
-        run: |
-          if [ -n "${{ matrix.target }}" ]; then
-            "target/${{ matrix.target }}/release/ow.exe" info "${RUNNER_TEMP}/sample.ow"
-          else
-            OW="target/release/ow"
-            [ -f target/release/ow.exe ] && OW="target/release/ow.exe"
-            "$OW" info "${RUNNER_TEMP}/sample.ow"
-          fi
-      - name: Run the compiled .ow file
-        shell: bash
-        run: |
-          if [ -n "${{ matrix.target }}" ]; then
-            "target/${{ matrix.target }}/release/ow.exe" run "${RUNNER_TEMP}/sample.ow"
-          else
-            OW="target/release/ow"
-            [ -f target/release/ow.exe ] && OW="target/release/ow.exe"
-            "$OW" run "${RUNNER_TEMP}/sample.ow"
           fi
       - name: Clean up build files
-        # Keep the runner disk free for the next job: no build output, no
-        # compiled project binaries and no temporary apps stay behind.
         if: always()
         shell: bash
         run: |
           rm -rf target
-          rm -rf /tmp/openwork "${RUNNER_TEMP:-/tmp}"/openwork
-          rm -rf /tmp/example-* /tmp/swiftmac /tmp/err-* 2>/dev/null || true
-          rm -f "${RUNNER_TEMP:-/tmp}"/sample.ow
+          rm -rf "${RUNNER_TEMP:-/tmp}/openwork" "${RUNNER_TEMP:-/tmp}/sample.ow" 2>/dev/null || true
 
-  sdks:
-    # Independent job: downloads Dart and Kotlin SDKs once and caches them.
-    # A failure here does not block the main test job.
+  test-order:
+    name: Test order and repetition
     runs-on: ubuntu-latest
+    timeout-minutes: 35
     steps:
       - name: Checkout
         shell: bash
@@ -352,86 +287,308 @@ jobs:
           git fetch --depth 1 origin "${GITHUB_REF}"
           git checkout --force FETCH_HEAD
       - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: test-order
       - uses: actions/setup-go@v5
         with:
-          go-version: "1.21"
-      - name: Install build deps
-        run: sudo apt-get update && sudo apt-get install -y unzip
-      - name: Set up JDK 17
+          go-version-file: go/go.mod
+          cache: false
+      - name: Install the language tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            ruby php-cli default-jdk-headless lua5.4 r-base-core elixir
+          sudo npm install -g typescript
+      - name: Set up .NET 8
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+      # One test at a time finds a test that depends on another test.
+      - name: Run every test one at a time
+        env:
+          OW_REQUIRE_TOOLS: >-
+            python3,node,tsc,ruby,perl,php,java,javac,dotnet,go,cc,c++,rustc,Rscript,elixir,bash,lua
+        run: cargo test --workspace --all-features -- --test-threads=1
+      # The build lock and the cache are the tests most likely to depend on
+      # timing, so they run again on a busy machine.
+      - name: Repeat the lock and cache tests
+        run: |
+          set -eu
+          round=1
+          while [ "$round" -le 5 ]; do
+            echo "round $round"
+            cargo test -p openwork-runner --test cli -- lock
+            cargo test -p openwork-runner --bin ow -- lock
+            round=$((round + 1))
+          done
+
+  coverage:
+    name: Coverage
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - name: Checkout
+        shell: bash
+        run: |
+          git clone --depth 1 "https://github.com/${GITHUB_REPOSITORY}.git" .
+          git fetch --depth 1 origin "${GITHUB_REF}"
+          git checkout --force FETCH_HEAD
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: coverage
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go/go.mod
+          cache: false
+      - name: Install the language tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            ruby php-cli default-jdk-headless lua5.4 r-base-core elixir
+          sudo npm install -g typescript
+      - name: Set up .NET 8
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-llvm-cov
+      - name: Add the LLVM tools
+        run: rustup component add llvm-tools-preview
+      # The floor is a little below the measured value, so an ordinary change
+      # passes and a large drop fails. Raise it when the value rises.
+      - name: Rust coverage (at least 80% of the lines)
+        env:
+          OW_REQUIRE_TOOLS: >-
+            python3,node,tsc,ruby,perl,php,java,javac,dotnet,go,cc,c++,rustc,Rscript,elixir,bash,lua
+        run: >-
+          cargo llvm-cov --workspace --all-features
+          --lcov --output-path target/lcov.info
+          --fail-under-lines 80
+      # Go counts only one process. The command-line tests start the binary as
+      # a child process, so their lines are not in this number; the Rust FFI
+      # tests run the translator too.
+      - name: Go coverage (at least 40% of the statements)
+        working-directory: go
+        run: |
+          set -eu
+          go test -coverpkg=./... -coverprofile="$RUNNER_TEMP/go-cover.out" -covermode=atomic ./...
+          total=$(go tool cover -func="$RUNNER_TEMP/go-cover.out" | tail -n 1 | awk '{print $3}' | tr -d '%')
+          echo "Go coverage: $total%"
+          awk -v value="$total" 'BEGIN { if (value + 0 < 40) exit 1 }' ||
+            { echo "Go coverage is below 40%"; exit 1; }
+      - name: Upload the coverage reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: coverage
+          path: |
+            target/lcov.info
+            ${{ runner.temp }}/go-cover.out
+          if-no-files-found: warn
+
+  # ------------------------------------------------------------------ Go ---
+  go:
+    name: Go translator
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        shell: bash
+        run: |
+          git clone --depth 1 "https://github.com/${GITHUB_REPOSITORY}.git" .
+          git fetch --depth 1 origin "${GITHUB_REF}"
+          git checkout --force FETCH_HEAD
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go/go.mod
+          cache: false
+      - name: gofmt must not change a file
+        working-directory: go
+        run: |
+          set -eu
+          unformatted=$(gofmt -l .)
+          if [ -n "$unformatted" ]; then
+            echo "gofmt wants to change:"
+            echo "$unformatted"
+            exit 1
+          fi
+      - name: go vet
+        working-directory: go
+        run: go vet ./...
+      - name: go build
+        working-directory: go
+        run: go build ./...
+      - name: go test with the race detector
+        working-directory: go
+        run: go test -race -count=1 ./...
+      - name: govulncheck
+        working-directory: go
+        run: go run golang.org/x/vuln/cmd/govulncheck@latest ./...
+      - name: staticcheck (reported, not blocking)
+        continue-on-error: true
+        working-directory: go
+        run: go run honnef.co/go/tools/cmd/staticcheck@latest ./...
+
+  # ------------------------------------------------------------------- C ---
+  c-core:
+    name: C logic core
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        shell: bash
+        run: |
+          git clone --depth 1 "https://github.com/${GITHUB_REPOSITORY}.git" .
+          git fetch --depth 1 origin "${GITHUB_REF}"
+          git checkout --force FETCH_HEAD
+      - name: Strict build with gcc and clang, then the sanitizers
+        run: bash scripts/ci-c-core.sh
+
+  # ------------------------------------------------------------ Languages ---
+  languages:
+    name: Language ${{ matrix.lang }}
+    strategy:
+      fail-fast: false
+      matrix:
+        lang: [python, javascript, typescript, ruby, perl, php, java, csharp, go, c, cpp, rust, lua, r, elixir, shell]
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        shell: bash
+        run: |
+          git clone --depth 1 "https://github.com/${GITHUB_REPOSITORY}.git" .
+          git fetch --depth 1 origin "${GITHUB_REF}"
+          git checkout --force FETCH_HEAD
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: languages
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go/go.mod
+          cache: false
+      - name: Install the tool for ${{ matrix.lang }}
+        run: bash scripts/ci-install-language.sh "${{ matrix.lang }}"
+      - name: Build the runner
+        run: cargo build
+      - name: Create, compile and run a ${{ matrix.lang }} project
+        run: bash scripts/ci-language.sh target/debug/ow "${{ matrix.lang }}"
+
+  languages-macos:
+    name: Language macOS ${{ matrix.lang }}
+    strategy:
+      fail-fast: false
+      matrix:
+        lang: [python, javascript, typescript, ruby, perl, swift, go, c, cpp, rust, shell]
+    runs-on: macos-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        shell: bash
+        run: |
+          git clone --depth 1 "https://github.com/${GITHUB_REPOSITORY}.git" .
+          git fetch --depth 1 origin "${GITHUB_REF}"
+          git checkout --force FETCH_HEAD
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: languages-macos
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go/go.mod
+          cache: false
+      - name: Install the tool for ${{ matrix.lang }}
+        run: bash scripts/ci-install-language.sh "${{ matrix.lang }}"
+      - name: Build the runner
+        run: cargo build
+      - name: Create, compile and run a ${{ matrix.lang }} project
+        run: bash scripts/ci-language.sh target/debug/ow "${{ matrix.lang }}"
+
+  sdks:
+    name: Language SDK ${{ matrix.lang }}
+    strategy:
+      fail-fast: false
+      matrix:
+        lang: [dart, kotlin]
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - name: Checkout
+        shell: bash
+        run: |
+          git clone --depth 1 "https://github.com/${GITHUB_REPOSITORY}.git" .
+          git fetch --depth 1 origin "${GITHUB_REF}"
+          git checkout --force FETCH_HEAD
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: sdks
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go/go.mod
+          cache: false
+      - name: Set up JDK 17 (Kotlin)
+        if: matrix.lang == 'kotlin'
         uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: "17"
-      - name: Cache Dart SDK
-        id: cache-dart
+          java-version: '17'
+      - name: Cache the Dart SDK
+        if: matrix.lang == 'dart'
         uses: actions/cache@v4
         with:
           path: /tmp/dartsdk
           key: dart-sdk-3.14.3-linux-x64
-      - name: Download Dart SDK
-        if: steps.cache-dart.outputs.cache-hit != 'true'
+      # The download is big, so it runs only when the cache is empty. A broken
+      # download fails this job; the other 18 languages do not depend on it.
+      - name: Download the Dart SDK
+        if: matrix.lang == 'dart'
         run: |
-          cd /tmp
-          curl -sL -o dart.zip "https://storage.googleapis.com/dart-archive/channels/stable/release/3.14.3/sdk/dartsdk-linux-x64-release.zip"
-          rm -rf /tmp/dartsdk && mkdir -p /tmp/dartsdk
-          unzip -q dart.zip -d /tmp/dartsdk
-      - name: Cache Kotlin compiler
-        id: cache-kotlin
+          set -eu
+          if [ ! -x /tmp/dartsdk/dart-sdk/bin/dart ]; then
+            cd /tmp
+            curl -fsSL -o dart.zip "https://storage.googleapis.com/dart-archive/channels/stable/release/3.14.3/sdk/dartsdk-linux-x64-release.zip"
+            rm -rf /tmp/dartsdk && mkdir -p /tmp/dartsdk
+            unzip -q dart.zip -d /tmp/dartsdk
+            rm -f dart.zip
+          fi
+      - name: Cache the Kotlin compiler
+        if: matrix.lang == 'kotlin'
         uses: actions/cache@v4
         with:
           path: /tmp/kotlin
           key: kotlin-compiler-2.0.21
-      - name: Download Kotlin compiler
-        if: steps.cache-kotlin.outputs.cache-hit != 'true'
+      - name: Download the Kotlin compiler
+        if: matrix.lang == 'kotlin'
         run: |
-          cd /tmp
-          curl -sL -o kotlin.zip "https://github.com/JetBrains/kotlin/releases/download/v2.0.21/kotlin-compiler-2.0.21.zip"
-          rm -rf /tmp/kotlin && mkdir -p /tmp/kotlin
-          unzip -q kotlin.zip -d /tmp/kotlin
-      - name: Build ow
-        run: cargo build --release
-      - name: Test Dart and Kotlin projects
-        shell: bash
+          set -eu
+          if [ ! -x /tmp/kotlin/kotlinc/bin/kotlinc ]; then
+            cd /tmp
+            curl -fsSL -o kotlin.zip "https://github.com/JetBrains/kotlin/releases/download/v2.0.21/kotlin-compiler-2.0.21.zip"
+            rm -rf /tmp/kotlin && mkdir -p /tmp/kotlin
+            unzip -q kotlin.zip -d /tmp/kotlin
+            rm -f kotlin.zip
+          fi
+      - name: Add the SDK to PATH
         run: |
-          set -e
-          export PATH="/tmp/dartsdk/dart-sdk/bin:/tmp/kotlin/kotlinc/bin:$JAVA_HOME/bin:$PATH"
-          OW=$(pwd)/target/release/ow
-          cd /tmp
-          for lang in dart kotlin; do
-            rm -rf "sdktest-$lang"
-            "$OW" new "sdktest-$lang" --lang "$lang"
-            "$OW" compile "sdktest-$lang" --force
-            set +e
-            out=$("$OW" run "sdktest-$lang.ow" -- ciao 2>/tmp/err-$lang)
-            rc=$?
-            set -e
-            out=${out//$'\r'/}
-            expected=$'Hello, ciao!\nhello from data.txt'
-            if [ $rc -ne 0 ] || [ "$out" != "$expected" ]; then
-              echo "::error::Failed $lang (rc=$rc) stdout=[$out]"
-              echo "--- stderr ---"
-              cat /tmp/err-$lang
-              exit 1
-            fi
-            echo "sdk example OK $lang"
-          done
-      - name: Clean up build files
-        if: always()
-        shell: bash
-        run: |
-          # Keep the SDK caches (/tmp/dartsdk, /tmp/kotlin): removing them
-          # would throw away the download that this job exists to cache.
-          rm -rf target /tmp/sdktest-* /tmp/openwork
-          rm -f /tmp/err-dart /tmp/err-kotlin
+          case "${{ matrix.lang }}" in
+            dart) echo "/tmp/dartsdk/dart-sdk/bin" >> "$GITHUB_PATH" ;;
+            kotlin) echo "/tmp/kotlin/kotlinc/bin" >> "$GITHUB_PATH" ;;
+          esac
+      - name: Build the runner
+        run: cargo build
+      - name: Create, compile and run a ${{ matrix.lang }} project
+        run: bash scripts/ci-language.sh target/debug/ow "${{ matrix.lang }}"
 
   swift:
-    # Swift on Linux needs a large toolchain download, so it runs in its own
-    # job with actions/cache. The macOS runner in `test` also runs Swift, so a
-    # problem in this download never hides a Swift bug. The runner is pinned to
-    # ubuntu-24.04 because the Swift tarball is built for that release.
-    # If download.swift.org becomes unreliable, add `continue-on-error: true`
-    # here: Swift still runs on macOS in the `test` job.
+    name: Language Swift (Linux)
+    # The Swift release for Linux is built for Ubuntu 24.04.
     runs-on: ubuntu-24.04
+    timeout-minutes: 25
     steps:
       - name: Checkout
         shell: bash
@@ -440,60 +597,258 @@ jobs:
           git fetch --depth 1 origin "${GITHUB_REF}"
           git checkout --force FETCH_HEAD
       - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: swift
       - uses: actions/setup-go@v5
         with:
-          go-version: "1.21"
+          go-version-file: go/go.mod
+          cache: false
+      # Swift needs libncurses.so.6, which the image does not always have.
       - name: Install the Swift runtime libraries
-        # Swift needs libncurses.so.6, which the runner image does not always
-        # have. Skip apt work when the library is already there.
         run: |
           if ! ldconfig -p | grep -q 'libncurses.so.6'; then
             sudo apt-get update
-            sudo apt-get install -y libncurses6
+            sudo apt-get install -y --no-install-recommends libncurses6
           fi
-      - name: Cache Swift toolchain
-        id: cache-swift
+      - name: Cache the Swift toolchain
         uses: actions/cache@v4
         with:
           path: /tmp/swift
           key: swift-6.0.3-ubuntu24.04
-      - name: Download Swift toolchain
-        if: steps.cache-swift.outputs.cache-hit != 'true'
+      - name: Download the Swift toolchain
         run: |
-          cd /tmp
-          curl -fsSL -o swift.tar.gz "https://download.swift.org/swift-6.0.3-release/ubuntu2404/swift-6.0.3-RELEASE/swift-6.0.3-RELEASE-ubuntu24.04.tar.gz"
-          rm -rf /tmp/swift && mkdir -p /tmp/swift
-          tar -xzf swift.tar.gz -C /tmp/swift --strip-components=1
-          rm -f swift.tar.gz
-      - name: Build ow
-        run: cargo build --release
-      - name: Test a Swift project (Linux)
-        shell: bash
+          set -eu
+          if [ ! -x /tmp/swift/usr/bin/swift ]; then
+            cd /tmp
+            curl -fsSL -o swift.tar.gz "https://download.swift.org/swift-6.0.3-release/ubuntu2404/swift-6.0.3-RELEASE/swift-6.0.3-RELEASE-ubuntu24.04.tar.gz"
+            rm -rf /tmp/swift && mkdir -p /tmp/swift
+            tar -xzf swift.tar.gz -C /tmp/swift --strip-components=1
+            rm -f swift.tar.gz
+          fi
+      - name: Add Swift to PATH
+        run: echo "/tmp/swift/usr/bin" >> "$GITHUB_PATH"
+      - name: Build the runner
+        run: cargo build
+      - name: Create, compile and run a Swift project
+        run: |
+          swift --version
+          bash scripts/ci-language.sh target/debug/ow swift
+      - name: Run the Swift integration tests
         env:
           OW_REQUIRE_TOOLS: swift
-        run: |
-          set -e
-          export PATH="/tmp/swift/usr/bin:$PATH"
-          swift --version
-          OW=$(pwd)/target/release/ow
-          cd /tmp
-          rm -rf swifttest
-          "$OW" new swifttest --lang swift
-          "$OW" compile swifttest --force
-          out=$("$OW" run swifttest.ow -- ciao)
-          expected=$'Hello, ciao!\nhello from data.txt'
-          test "$out" = "$expected"
-          echo "swift example OK"
-          cd "$GITHUB_WORKSPACE"
-          PATH="/tmp/swift/usr/bin:$PATH" cargo test --test new_languages swift
-      - name: Clean up build files
-        if: always()
+        run: cargo test --test new_languages swift
+
+  # -------------------------------------------------------------- Reality ---
+  e2e:
+    name: End to end (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os:
+          - ubuntu-latest
+          - macos-latest
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    steps:
+      - name: Checkout
         shell: bash
         run: |
-          rm -rf target /tmp/swifttest /tmp/openwork 2>/dev/null || true
+          git clone --depth 1 "https://github.com/${GITHUB_REPOSITORY}.git" .
+          git fetch --depth 1 origin "${GITHUB_REF}"
+          git checkout --force FETCH_HEAD
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: e2e
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go/go.mod
+          cache: false
+      - name: Build the runner
+        run: cargo build
+      - name: Spaces, a move, the cache, a rebuild and exit codes
+        run: bash scripts/ci-e2e.sh target/debug/ow
 
-  lint:
+  concurrency:
+    name: Cache and parallel runs
     runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        shell: bash
+        run: |
+          git clone --depth 1 "https://github.com/${GITHUB_REPOSITORY}.git" .
+          git fetch --depth 1 origin "${GITHUB_REF}"
+          git checkout --force FETCH_HEAD
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: concurrency
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go/go.mod
+          cache: false
+      - name: Build the runner
+        run: cargo build
+      - name: Parallel runs and cache invalidation
+        run: bash scripts/ci-concurrency.sh target/debug/ow
+
+  # --------------------------------------------------------------- Docs ---
+  docs:
+    name: Documents
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - name: Checkout
+        shell: bash
+        run: |
+          git clone --depth 1 "https://github.com/${GITHUB_REPOSITORY}.git" .
+          git fetch --depth 1 origin "${GITHUB_REF}"
+          git checkout --force FETCH_HEAD
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: docs
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go/go.mod
+          cache: false
+      - name: Install the language tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            ruby php-cli default-jdk-headless lua5.4 r-base-core elixir
+          sudo npm install -g typescript
+      - name: Set up .NET 8
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+      - name: Compile and run every .ow block in the documents
+        run: cargo test -p openwork-framework doc_examples -- --nocapture
+      - name: Run the documented commands and compare the output
+        env:
+          OW_REQUIRE_TOOLS: >-
+            python3,node,tsc,ruby,perl,php,java,javac,dotnet,go,cc,c++,rustc,Rscript,elixir,bash,lua
+        run: cargo test -p openwork-runner --test docs -- --nocapture
+      - name: Check the documents against the CI
+        run: |
+          cargo build
+          bash scripts/ci-check-docs.sh target/debug/ow
+      - name: markdownlint (reported, not blocking)
+        # The linter reports style points such as long lines. They do not
+        # break a document, so this step reports them and does not fail.
+        continue-on-error: true
+        run: npx --yes markdownlint-cli2@0.14.0 "README.md" "docs/*.md" "CHANGELOG.md"
+
+  # ------------------------------------------------- Workflows and scripts ---
+  workflows:
+    name: Workflows and scripts
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        shell: bash
+        run: |
+          git clone --depth 1 "https://github.com/${GITHUB_REPOSITORY}.git" .
+          git fetch --depth 1 origin "${GITHUB_REF}"
+          git checkout --force FETCH_HEAD
+      - name: Install the checkers
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends shellcheck yamllint
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: actionlint
+      - name: actionlint
+        run: actionlint -color
+      - name: yamllint
+        run: |
+          yamllint -d '{extends: default, rules: {line-length: disable, truthy: {check-keys: false}, document-start: disable}}' \
+            .github/workflows/*.yml
+      - name: shellcheck every shell script
+        run: shellcheck -S warning setup.sh scripts/*.sh
+      - name: Parse the PowerShell scripts
+        shell: pwsh
+        run: |
+          $files = Get-ChildItem -Recurse -Filter *.ps1
+          if ($files.Count -eq 0) {
+            Write-Host "no PowerShell script found"
+            exit 0
+          }
+          $bad = $false
+          foreach ($file in $files) {
+            $tokens = $null
+            $errors = $null
+            [System.Management.Automation.Language.Parser]::ParseFile(
+              $file.FullName, [ref]$tokens, [ref]$errors) | Out-Null
+            foreach ($error in $errors) {
+              Write-Host "::error file=$($file.FullName)::$($error.Message)"
+              $bad = $true
+            }
+          }
+          if ($bad) { exit 1 }
+          Write-Host "PowerShell scripts parse"
+      - name: No action follows a moving branch
+        run: |
+          if grep -rnE 'uses: [^ ]+@(main|master)([[:space:]]|$)' .github/workflows; then
+            echo "pin the action to a version tag or a commit, not a branch"
+            exit 1
+          fi
+
+  # ------------------------------------------------------------ Security ---
+  security:
+    name: Security and dependencies
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        shell: bash
+        run: |
+          git clone --depth 1 "https://github.com/${GITHUB_REPOSITORY}.git" .
+          git fetch --depth 1 origin "${GITHUB_REF}"
+          git checkout --force FETCH_HEAD
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-deny
+      - name: cargo deny (licenses, duplicates, sources)
+        run: cargo deny --all-features check licenses bans sources
+      # The advisory database holds CVSS 4.0 entries that cargo-deny cannot
+      # parse yet, so this step reports and does not block. `cargo audit` below
+      # checks the same advisories.
+      - name: cargo deny advisories (reported, not blocking)
+        continue-on-error: true
+        run: cargo deny --all-features check advisories
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-audit
+      # As above: a database entry the parser cannot read is reported, and a
+      # real vulnerability still fails this step.
+      - name: cargo audit
+        run: cargo audit || { echo "::warning::cargo audit reported an issue (see above)"; exit 1; }
+      - name: gitleaks (secrets)
+        run: |
+          set -eu
+          curl -sSfL "https://github.com/gitleaks/gitleaks/releases/download/v8.18.4/gitleaks_8.18.4_linux_x64.tar.gz" |
+            tar -xz -C "$RUNNER_TEMP" gitleaks
+          "$RUNNER_TEMP/gitleaks" detect --source . --no-banner --redact
+
+  # --------------------------------------------------------- Release build ---
+  release-build:
+    name: Release build (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            target: ""
+          - os: macos-latest
+            target: ""
+          - os: windows-latest
+            target: x86_64-pc-windows-gnu
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
     steps:
       - name: Checkout
         shell: bash
@@ -503,19 +858,78 @@ jobs:
           git checkout --force FETCH_HEAD
       - uses: dtolnay/rust-toolchain@stable
         with:
-          components: clippy, rustfmt
+          targets: ${{ matrix.target }}
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: release
       - uses: actions/setup-go@v5
         with:
-          go-version: "1.21"
-      - name: Check Rust formatting
-        run: cargo fmt --all -- --check
-      - name: Run clippy with warnings as errors
-        run: cargo clippy --workspace --all-targets -- -D warnings
-      - name: Build the Go translator
-        working-directory: go
-        run: go build ./cmd/ow-translate
+          go-version-file: go/go.mod
+          cache: false
+      - name: Install MinGW (Windows)
+        if: matrix.os == 'windows-latest'
+        uses: msys2/setup-msys2@v2
+        with:
+          msystem: MINGW64
+          install: mingw-w64-x86_64-gcc
+      - name: Add MinGW to PATH (Windows)
+        if: matrix.os == 'windows-latest'
+        shell: bash
+        run: echo "C:/msys64/mingw64/bin" >> "$GITHUB_PATH"
+      - name: Build the release binaries
+        shell: bash
+        run: |
+          set -eu
+          if [ -n "${{ matrix.target }}" ]; then
+            cargo build --release --workspace --target ${{ matrix.target }}
+          else
+            cargo build --release --workspace
+          fi
+      - name: Run the release binary
+        shell: bash
+        run: |
+          set -eu
+          if [ -n "${{ matrix.target }}" ]; then
+            OW="target/${{ matrix.target }}/release/ow.exe"
+          elif [ -f target/release/ow.exe ]; then
+            OW="target/release/ow.exe"
+          else
+            OW="target/release/ow"
+          fi
+          "$OW" --version
+          "$OW" check examples/hello.ow
+          test "$("$OW" run examples/hello.ow | tr -d '\r')" = "Hello from OpenWork!"
+      - name: The Linux binary links only the C library
+        if: matrix.os == 'ubuntu-latest'
+        shell: bash
+        run: |
+          set -eu
+          ldd target/release/ow
+          unexpected=$(ldd target/release/ow | awk '{print $1}' |
+            grep -Ev '^(linux-vdso|libc\.so|libm\.so|libgcc_s\.so|libpthread\.so|libdl\.so|librt\.so|/lib64/ld-linux|/lib/ld-linux|statically|not a dynamic)' || true)
+          if [ -n "$unexpected" ]; then
+            echo "unexpected shared libraries:"
+            echo "$unexpected"
+            exit 1
+          fi
+      - name: Upload the binary (Linux and macOS)
+        if: matrix.os != 'windows-latest'
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-${{ matrix.os }}
+          path: target/release/ow
+          if-no-files-found: error
+      - name: Upload the binary (Windows)
+        if: matrix.os == 'windows-latest'
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-${{ matrix.os }}
+          path: target/${{ matrix.target }}/release/ow.exe
+          if-no-files-found: error
 
+  # ---------------------------------------------------------------- Setup ---
   setup:
+    name: Setup script (${{ matrix.os }})
     strategy:
       fail-fast: false
       matrix:
@@ -524,6 +938,7 @@ jobs:
           - macos-latest
           - windows-latest
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
     steps:
       - name: Checkout
         shell: bash
@@ -532,59 +947,33 @@ jobs:
           git fetch --depth 1 origin "${GITHUB_REF}"
           git checkout --force FETCH_HEAD
       - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: setup
       - uses: actions/setup-go@v5
         with:
-          go-version: "1.21"
-      - name: Install Ruby, PHP, Perl and JDK (Ubuntu only)
-        if: matrix.os == 'ubuntu-latest'
-        run: sudo apt-get update && sudo apt-get install -y ruby php-cli default-jdk lua5.4 perl r-base elixir
-      - name: Install TypeScript (Ubuntu only)
-        if: matrix.os == 'ubuntu-latest'
-        run: npm install -g typescript
-      - name: Set up .NET 8 (Ubuntu only)
-        if: matrix.os == 'ubuntu-latest'
-        uses: actions/setup-dotnet@v4
-        with:
-          dotnet-version: '8.0.x'
-      - name: Print tool versions (Ubuntu only)
-        if: matrix.os == 'ubuntu-latest'
-        run: |
-          python3 --version
-          node --version
-          tsc --version
-          ruby --version
-          php --version | head -1
-          perl --version | head -2 | tail -1
-          javac -version
-          dotnet --version
-          lua -v
-          go version
-          cc --version | head -1
-          c++ --version | head -1
-          rustc --version
-          cargo --version
-          bash --version | head -1
-          Rscript --version 2>&1 | head -1
-          elixir --version 2>&1 | tail -1
-      - name: Install MinGW (Windows only)
+          go-version-file: go/go.mod
+          cache: false
+      - name: Install MinGW (Windows)
         if: matrix.os == 'windows-latest'
         uses: msys2/setup-msys2@v2
         with:
           msystem: MINGW64
           install: mingw-w64-x86_64-gcc
-      - name: Add MinGW to PATH (Windows only)
+      - name: Add MinGW to PATH (Windows)
         if: matrix.os == 'windows-latest'
         shell: bash
-        run: echo "C:/msys64/mingw64/bin" >> $GITHUB_PATH
+        run: echo "C:/msys64/mingw64/bin" >> "$GITHUB_PATH"
       - name: Test setup.sh
         if: matrix.os != 'windows-latest'
         shell: bash
         run: |
+          set -eu
           export OW_PREFIX="$RUNNER_TEMP/ow-prefix"
           ./setup.sh
-          "$OW_PREFIX/bin/ow" --version | grep -q '^ow ' || exit 1
-          "$OW_PREFIX/bin/ow" check examples/hello.ow || exit 1
-          "$OW_PREFIX/bin/ow" run examples/hello.ow >/dev/null || exit 1
+          "$OW_PREFIX/bin/ow" --version | grep -q '^ow '
+          "$OW_PREFIX/bin/ow" check examples/hello.ow
+          "$OW_PREFIX/bin/ow" run examples/hello.ow >/dev/null
       - name: Test setup.ps1
         if: matrix.os == 'windows-latest'
         shell: pwsh
@@ -597,12 +986,54 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "the installed ow.exe does not run" }
           & $Ow run examples\hello.ow
           if ($LASTEXITCODE -ne 0) { throw "the installed ow.exe cannot run examples/hello.ow" }
-      - name: Test the curl install (Linux)
+      - name: Test the curl install (Linux, push only)
         if: matrix.os == 'ubuntu-latest' && github.event_name == 'push'
         shell: bash
         run: |
+          set -eu
           mkdir -p "$RUNNER_TEMP/curl-test"
           cd "$RUNNER_TEMP/curl-test"
-          cat "$GITHUB_WORKSPACE/setup.sh" | OW_PREFIX="$RUNNER_TEMP/curl-prefix" OW_REF="$GITHUB_REF_NAME" sh
+          OW_PREFIX="$RUNNER_TEMP/curl-prefix" OW_REF="$GITHUB_REF_NAME" sh -s < "$GITHUB_WORKSPACE/setup.sh"
           "$RUNNER_TEMP/curl-prefix/bin/ow" --version
           "$RUNNER_TEMP/curl-prefix/bin/ow" run "$GITHUB_WORKSPACE/examples/hello.ow"
+
+  # -------------------------------------------------------------- Summary ---
+  ci:
+    name: CI
+    # The summary always runs, so the state of a run is one name: `CI`.
+    if: always()
+    needs:
+      - fmt
+      - clippy
+      - msrv
+      - test
+      - test-order
+      - coverage
+      - go
+      - c-core
+      - languages
+      - languages-macos
+      - sdks
+      - swift
+      - e2e
+      - concurrency
+      - docs
+      - workflows
+      - security
+      - release-build
+      - setup
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Fail when any job did not succeed
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+        run: |
+          set -eu
+          printf '%s' "$NEEDS" > "$RUNNER_TEMP/needs.json"
+          jq -r 'to_entries[] | "\(.key): \(.value.result)"' "$RUNNER_TEMP/needs.json"
+          bad=$(jq -r 'to_entries[] | select(.value.result != "success") | .key' "$RUNNER_TEMP/needs.json")
+          if [ -n "$bad" ]; then
+            echo "::error::these jobs did not succeed: $(echo "$bad" | tr '\n' ' ')"
+            exit 1
+          fi

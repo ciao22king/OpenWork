@@ -7,10 +7,16 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
+
+# A release is a deliberate act: a new tag does not cancel an older run.
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
 
 jobs:
   build:
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
@@ -44,7 +50,7 @@ jobs:
       - name: Add MinGW to PATH (Windows only)
         if: matrix.os == 'windows-latest'
         shell: bash
-        run: echo "C:/msys64/mingw64/bin" >> $GITHUB_PATH
+        run: echo "C:/msys64/mingw64/bin" >> "$GITHUB_PATH"
       - name: Build Rust runner (fuses the Go translator)
         shell: bash
         run: |
@@ -81,6 +87,7 @@ jobs:
   compile:
     needs: build
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
       - name: Checkout
         shell: bash
@@ -112,6 +119,7 @@ jobs:
 
   package:
     needs: [build, compile]
+    timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
@@ -170,6 +178,10 @@ jobs:
     needs: package
     if: startsWith(github.ref, 'refs/tags/')
     runs-on: ubuntu-latest
+    timeout-minutes: 15
+    # Only this job writes to the repository: it publishes the release.
+    permissions:
+      contents: write
     steps:
       - name: Download all packages
         uses: actions/download-artifact@v4

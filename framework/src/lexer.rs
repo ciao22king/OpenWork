@@ -198,10 +198,8 @@ pub(crate) fn lex(source: &str) -> Result<Vec<Token>, Error> {
                 index += 2;
             }
             b'.' => {
-                let character = source[index..]
-                    .chars()
-                    .next()
-                    .expect("valid UTF-8 boundary");
+                // The index always sits on a character boundary.
+                let character = source[index..].chars().next().unwrap_or('\u{FFFD}');
                 return Err(Error::at(
                     line,
                     column,
@@ -209,10 +207,8 @@ pub(crate) fn lex(source: &str) -> Result<Vec<Token>, Error> {
                 ));
             }
             _ => {
-                let character = source[index..]
-                    .chars()
-                    .next()
-                    .expect("valid UTF-8 boundary");
+                // The index always sits on a character boundary.
+                let character = source[index..].chars().next().unwrap_or('\u{FFFD}');
                 return Err(Error::at(
                     line,
                     column,
@@ -243,7 +239,9 @@ fn lex_string(source: &str, start: usize, line: usize) -> Result<(TokenKind, usi
     let n = source.len();
     let mut i = base;
     while i < n {
-        let ch = source[i..].chars().next().unwrap();
+        let Some(ch) = source[i..].chars().next() else {
+            break;
+        };
         if ch == '"' {
             if interpolated {
                 if !current.is_empty() {
@@ -266,14 +264,13 @@ fn lex_string(source: &str, start: usize, line: usize) -> Result<(TokenKind, usi
         if ch == '\\' {
             // escape
             let next_start = i + ch.len_utf8();
-            if next_start >= n {
+            let Some(next) = source[next_start..].chars().next() else {
                 return Err(Error::at(
                     line,
                     column_at(source, i),
                     "unterminated string escape",
                 ));
-            }
-            let next = source[next_start..].chars().next().unwrap();
+            };
             match next {
                 '"' => {
                     current.push('"');
@@ -334,18 +331,24 @@ fn lex_string(source: &str, start: usize, line: usize) -> Result<(TokenKind, usi
                 let mut depth: usize = 0;
                 let mut inner = String::new();
                 while i < n {
-                    let c2 = source[i..].chars().next().unwrap();
+                    let Some(c2) = source[i..].chars().next() else {
+                        break;
+                    };
                     if c2 == '"' {
                         // copy string literal verbatim
                         inner.push('"');
                         i += c2.len_utf8();
                         while i < n {
-                            let c3 = source[i..].chars().next().unwrap();
+                            let Some(c3) = source[i..].chars().next() else {
+                                break;
+                            };
                             inner.push(c3);
                             i += c3.len_utf8();
                             if c3 == '\\' {
                                 if i < n {
-                                    let c4 = source[i..].chars().next().unwrap();
+                                    let Some(c4) = source[i..].chars().next() else {
+                                        break;
+                                    };
                                     inner.push(c4);
                                     i += c4.len_utf8();
                                 }

@@ -2,7 +2,7 @@
 name = "openwork-framework"
 version = "0.11.0"
 edition = "2021"
-rust-version = "1.70"
+rust-version = "1.75"
 description = "The OpenWork .ow language and application runtime"
 license = "Apache-2.0"
 

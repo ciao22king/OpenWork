@@ -150,7 +150,9 @@ impl<W: Write> Engine<'_, '_, W> {
                     let value = self.evaluate(value)?;
                     self.scopes
                         .last_mut()
-                        .expect("root scope always exists")
+                        .ok_or_else(|| {
+                            Error::new(statement_line(statement), "internal error: no scope")
+                        })?
                         .insert(name.clone(), value);
                 }
                 Statement::Set { name, value, .. } => {

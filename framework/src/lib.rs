@@ -1,4 +1,14 @@
+#![deny(unsafe_code)]
+// Production code reports errors instead of panicking. Unit tests may use
+// `unwrap`, so the lints apply only outside them.
+#![cfg_attr(
+    not(test),
+    deny(clippy::unwrap_used, clippy::expect_used, clippy::panic)
+)]
+
 mod lexer;
+// The only unsafe code in this crate: the FFI calls into the C logic core.
+#[allow(unsafe_code)]
 mod logic;
 mod parser;
 mod runtime;
@@ -754,19 +764,13 @@ if n == 1 {
 
     impl std::io::Read for BrokenReader {
         fn read(&mut self, _buffer: &mut [u8]) -> std::io::Result<usize> {
-            Err(std::io::Error::new(
-                std::io::ErrorKind::Other,
-                "input closed",
-            ))
+            Err(std::io::Error::other("input closed"))
         }
     }
 
     impl std::io::BufRead for BrokenReader {
         fn fill_buf(&mut self) -> std::io::Result<&[u8]> {
-            Err(std::io::Error::new(
-                std::io::ErrorKind::Other,
-                "input closed",
-            ))
+            Err(std::io::Error::other("input closed"))
         }
 
         fn consume(&mut self, _count: usize) {}
@@ -776,10 +780,7 @@ if n == 1 {
 
     impl std::io::Write for BrokenWriter {
         fn write(&mut self, _buffer: &[u8]) -> std::io::Result<usize> {
-            Err(std::io::Error::new(
-                std::io::ErrorKind::Other,
-                "output closed",
-            ))
+            Err(std::io::Error::other("output closed"))
         }
 
         fn flush(&mut self) -> std::io::Result<()> {
@@ -1471,11 +1472,49 @@ print sum
         let _ = std::fs::remove_dir_all(&path);
     }
 
+    /// Every `ow` code block in the documents must compile and run. The
+    /// documents are the first thing a reader tries, so an edit that breaks a
+    /// block breaks this test.
     #[test]
     fn doc_examples_compile_and_run() {
-        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../docs/linguaggio.md");
-        let text = std::fs::read_to_string(path).unwrap();
-        let mut blocks: Vec<String> = Vec::new();
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+        let mut files = vec![root.join("README.md"), root.join("CHANGELOG.md")];
+        let mut docs: Vec<std::path::PathBuf> = std::fs::read_dir(root.join("docs"))
+            .unwrap()
+            .map(|entry| entry.unwrap().path())
+            .filter(|path| path.extension().is_some_and(|ext| ext == "md"))
+            .collect();
+        docs.sort();
+        assert!(!docs.is_empty(), "no document found in docs/");
+        files.extend(docs);
+
+        let mut total = 0;
+        for file in &files {
+            let text = std::fs::read_to_string(file).unwrap();
+            let name = file.file_name().unwrap().to_string_lossy().into_owned();
+            for (i, block) in ow_blocks(&text).iter().enumerate() {
+                total += 1;
+                let program = super::compile(block).unwrap_or_else(|e| {
+                    panic!(
+                        "{name}, block {} does not compile: {}\n---\n{}",
+                        i, e, block
+                    )
+                });
+                let mut output = Vec::new();
+                let mut runtime = super::Runtime::default();
+                runtime
+                    .execute(&program, &[], &mut output)
+                    .unwrap_or_else(|e| {
+                        panic!("{name}, block {} does not run: {}\n---\n{}", i, e, block)
+                    });
+            }
+        }
+        assert!(total >= 10, "only {total} ow code blocks found");
+    }
+
+    /// Return the body of every code block tagged `ow`.
+    pub(crate) fn ow_blocks(text: &str) -> Vec<String> {
+        let mut blocks = Vec::new();
         let mut in_block = false;
         let mut current = String::new();
         let mut lang = String::new();
@@ -1496,17 +1535,7 @@ print sum
                 current.push('\n');
             }
         }
-        assert!(!blocks.is_empty(), "no ow code blocks found");
-        for (i, block) in blocks.iter().enumerate() {
-            let program = super::compile(block).unwrap_or_else(|e| {
-                panic!("example {} does not compile: {}\n---\n{}", i, e, block)
-            });
-            let mut output = Vec::new();
-            let mut runtime = super::Runtime::default();
-            runtime
-                .execute(&program, &[], &mut output)
-                .unwrap_or_else(|e| panic!("example {} does not run: {}\n---\n{}", i, e, block));
-        }
+        blocks
     }
 
     #[test]

@@ -29,6 +29,9 @@
 
 ### Fixed
 
+- The declared minimum Rust version is now 1.75. The old value, 1.70, could not build the runner: `Stdio::from(Stderr)` needs Rust 1.74 and `File::set_modified` in the tests needs Rust 1.75. A CI job now builds and tests with the declared version, so the claim stays true.
+- The library reports errors instead of panicking: `framework` no longer uses `unwrap`, `expect` or `panic!` in production code (`clippy::unwrap_used`, `clippy::expect_used` and `clippy::panic` are denied outside tests).
+- `unsafe` is limited to the two FFI modules: both crates use `#![deny(unsafe_code)]`, and `framework/src/logic.rs` and `runner/src/translator.rs` are the only files that allow it.
 - The wrapper no longer reads `${` in file and folder names as string interpolation: the translator and `ow compile` write `\${`, so a project in a folder named `café ${x}` works.
 - Wrapper fields with non-ASCII text (`let project = "café"`) are read as UTF-8: before, every byte became a separate character and `ow run` could not find the project folder.
 - A compile error no longer leaves the `.build.lock` file in the cache: before, the next `ow run` could wait up to 60 seconds. The lock is released when `cc`, `c++`, `rustc`, `go`, `tsc`, `javac`, `kotlinc`, or `dotnet` fail.
@@ -53,6 +56,13 @@
 
 ### Tests and coverage
 
+- CI: the workflow is now twenty jobs. Each one has a job name that says what it checks, a `timeout-minutes`, a fixed action version, and minimal `permissions`; a new run on the same branch stops the older one. The final job `CI` depends on all the others and fails when one fails.
+- CI: new jobs for the minimum Rust version, the documents, the workflows and scripts, security, coverage, the C core, the language matrix (one job per language), the end-to-end delivery scenario, and parallel runs with cache invalidation.
+- CI: `cargo llvm-cov` and `go test -coverprofile` fail below 95% of the lines or statements and upload their reports.
+- CI: the language jobs run `ow new`, `ow compile`, `ow run` with arguments, an app that exits with 7, a broken `.ow` file and a missing tool, each in its own job, so a broken language is visible in the job name.
+- `doc_examples_compile_and_run` now reads `README.md`, `CHANGELOG.md` and every document in `docs/`, not only `docs/linguaggio.md`.
+- `runner/tests/docs.rs` runs the README commands and compares the output that `docs/esempi.md` promises.
+- `c/tests/logic_test.c` tests the numeric core and runs under the address and undefined-behavior sanitizers in CI.
 - CI: on Ubuntu the versions of Python, Node.js, Ruby, PHP, JDK, Go, C, C++, Rust, and Bash are printed before the tests.
 - CI: a step fails when a language test is skipped on Ubuntu.
 - CI: a smoke test runs a real project for every supported language and compares output and exit code.

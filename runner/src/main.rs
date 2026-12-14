@@ -1,3 +1,5 @@
+#![deny(unsafe_code)]
+
 use std::env;
 use std::fs::{self, OpenOptions};
 use std::io::{self, Read, Write};
@@ -6,6 +8,8 @@ use std::process::ExitCode;
 use std::time::Instant;
 
 mod certificate;
+// The only unsafe code in this crate: the FFI calls into the Go translator.
+#[allow(unsafe_code)]
 mod translator;
 
 const STARTER: &str = "# My OpenWork app\n\
