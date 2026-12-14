@@ -23,7 +23,7 @@ env:
   RUST_BACKTRACE: "1"
   # One place for the versions, so a check can compare them with the files.
   RUST_MSRV: "1.70.0"
-  GO_VERSION: "1.23.4"
+  GO_VERSION: "1.27.5"
   # Coverage gates. They are the values measured on 2026-12-14 with
   # `cargo llvm-cov` and `go test -coverprofile`; raise them when the numbers
   # rise. The coverage job prints the current value on every run.
@@ -403,7 +403,7 @@ jobs:
       - name: govulncheck
         working-directory: go
         run: |
-          go install golang.org/x/vuln/cmd/govulncheck@v1.1.4
+          go install golang.org/x/vuln/cmd/govulncheck@v1.11.0
           "$(go env GOPATH)/bin/govulncheck" ./...
       - name: Remove the build output
         if: always()
