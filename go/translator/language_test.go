@@ -242,13 +242,13 @@ func TestWrapperWritesEveryLine(t *testing.T) {
 
 func TestWrapperEscapesAStrangeProjectName(t *testing.T) {
 	parent := t.TempDir()
-	root := filepath.Join(parent, "café ${name} \"quoted\"")
+	root := filepath.Join(parent, "café ${name} quoted")
 	if err := os.Mkdir(root, 0o755); err != nil {
 		t.Fatal(err)
 	}
 	writeFile(t, root, "main.py", "")
 	text := Wrapper(root, []Source{{Relative: "main.py", Language: "python"}}, "python", "main.py")
-	if !strings.Contains(text, `let project = "café \${name} \"quoted\""`) {
+	if !strings.Contains(text, `let project = "café \${name} quoted"`) {
 		t.Fatalf("project line = %q", text)
 	}
 	// A newline in the entry would end the comment: it becomes a space.

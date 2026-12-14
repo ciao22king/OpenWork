@@ -54,10 +54,16 @@ jobs:
       - name: Build ow
         if: inputs.build
         run: cargo build --release
-      - name: Install PHP when the image has none
-        # The macOS image does not always carry PHP; brew is already there.
-        if: contains(inputs.langs, 'php')
-        run: command -v php >/dev/null || brew install php
+      - name: Install the tools the image may not have
+        # The macOS image does not always carry PHP or Lua; brew is already
+        # there, so both are one short command away.
+        run: |
+          case "${{ inputs.langs }}" in
+            *php*) command -v php >/dev/null || brew install php ;;
+          esac
+          case "${{ inputs.langs }}" in
+            *lua*) command -v lua >/dev/null || brew install lua ;;
+          esac
       - name: Run the languages
         run: |
           for language in $(echo "${{ inputs.langs }}" | tr ',' ' '); do
