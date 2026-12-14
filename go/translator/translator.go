@@ -338,7 +338,10 @@ func decideForLanguage(root, language string, candidates []Source) (string, erro
 		}
 		// Several project files: take the one named like the folder. Taking the
 		// first name in alphabetical order would build an arbitrary project.
-		folder := path.Base(filepath.Clean(root))
+		// The folder name comes from the file system, so it needs the
+		// platform separator: `path.Base` reads only `/` and would keep a
+		// Windows path whole.
+		folder := filepath.Base(filepath.Clean(root))
 		for _, name := range csprojFiles {
 			if strings.TrimSuffix(name, ".csproj") == folder {
 				return name, nil
