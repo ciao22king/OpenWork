@@ -296,10 +296,10 @@ jobs:
           cache: false
       - name: Install the language tools
         run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
-            ruby php-cli default-jdk-headless lua5.4 r-base-core elixir
-          sudo npm install -g typescript
+          sudo apt-get update -qq > /tmp/apt.log 2>&1 || { cat /tmp/apt.log; exit 1; }
+          sudo apt-get install -y -qq --no-install-recommends \
+            ruby php-cli default-jdk-headless lua5.4 r-base-core elixir >> /tmp/apt.log 2>&1 || { cat /tmp/apt.log; exit 1; }
+          sudo npm install -g --silent typescript >> /tmp/apt.log 2>&1 || { cat /tmp/apt.log; exit 1; }
       - name: Set up .NET 8
         uses: actions/setup-dotnet@v4
         with:
@@ -313,8 +313,8 @@ jobs:
           cargo test --workspace --all-features -- --test-threads=1 > /tmp/test-order.log 2>&1
           rc=$?
           if [ $rc -ne 0 ]; then
-            echo "===== TEST ORDER FAILED (last 40 lines) ====="
-            tail -n 40 /tmp/test-order.log
+            echo "===== TEST ORDER FAILED (last 20 lines) ====="
+            tail -n 20 /tmp/test-order.log
             echo "===== END ====="
           fi
           exit $rc
