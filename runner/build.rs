@@ -32,6 +32,13 @@ fn main() {
             println!("cargo:rustc-link-lib=dl");
             println!("cargo:rustc-link-lib=m");
         }
+        "android" => {
+            // Termux on Android links against bionic with the same set of
+            // system libraries as Linux.
+            println!("cargo:rustc-link-lib=pthread");
+            println!("cargo:rustc-link-lib=dl");
+            println!("cargo:rustc-link-lib=m");
+        }
         "macos" => {
             println!("cargo:rustc-link-lib=pthread");
         }

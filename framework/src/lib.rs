@@ -557,7 +557,7 @@ if n == 1 {
         let mut lines = text.lines();
         assert!(matches!(
             lines.next().unwrap(),
-            "windows" | "macos" | "linux" | "unknown"
+            "windows" | "macos" | "linux" | "android" | "unknown"
         ));
         assert!(matches!(lines.next().unwrap(), "/" | "\\"));
         assert_eq!(lines.next().unwrap(), "true");

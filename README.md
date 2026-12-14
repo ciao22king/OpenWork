@@ -111,6 +111,11 @@ By default `ow` goes in `~/.local/bin` on Linux and macOS, and in
 `%LOCALAPPDATA%\Programs\OpenWork` on Windows. Set `OW_PREFIX` to change the
 folder, and `OW_REF` to pick a branch when the script downloads the source.
 
+## Termux (Android)
+
+OpenWork builds from source on Android through Termux. See
+[docs/termux.md](docs/termux.md) for install steps and limits.
+
 ## Use the runner
 
 ```sh

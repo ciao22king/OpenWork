@@ -58,10 +58,24 @@ if ! command -v cargo >/dev/null 2>&1 && [ -x "$HOME/.cargo/bin/cargo" ]; then
   PATH="$HOME/.cargo/bin:$PATH"
 fi
 
-need cargo "Install Rust from https://rustup.rs and open a new terminal."
-need go "Install Go 1.21 or newer from https://go.dev/dl/."
-if ! command -v cc >/dev/null 2>&1 && ! command -v gcc >/dev/null 2>&1 && ! command -v clang >/dev/null 2>&1; then
-  fail "No C compiler found. Install GCC or Clang."
+TERMUX=0
+case "${PREFIX:-}" in
+  *com.termux*) TERMUX=1 ;;
+esac
+if [ "$TERMUX" = "0" ] && [ -d /data/data/com.termux/files/usr ]; then
+  TERMUX=1
+fi
+
+if [ "$TERMUX" = "1" ]; then
+  if ! command -v cargo >/dev/null 2>&1 || ! command -v go >/dev/null 2>&1 || { ! command -v cc >/dev/null 2>&1 && ! command -v gcc >/dev/null 2>&1 && ! command -v clang >/dev/null 2>&1; }; then
+    fail "pkg install rust golang clang binutils"
+  fi
+else
+  need cargo "Install Rust from https://rustup.rs and open a new terminal."
+  need go "Install Go 1.21 or newer from https://go.dev/dl/."
+  if ! command -v cc >/dev/null 2>&1 && ! command -v gcc >/dev/null 2>&1 && ! command -v clang >/dev/null 2>&1; then
+    fail "No C compiler found. Install GCC or Clang."
+  fi
 fi
 
 echo "Rust:  $(rustc --version 2>/dev/null || echo unknown)"

@@ -968,6 +968,11 @@ fn current_os() -> &'static str {
         "windows"
     } else if cfg!(target_os = "macos") {
         "macos"
+    } else if cfg!(target_os = "android") {
+        // Termux on Android reports target_os = "android". It shares the
+        // Linux code paths (paths, separators, home), but it is its own
+        // platform name so users can branch on it.
+        "android"
     } else if cfg!(target_os = "linux") {
         "linux"
     } else {
@@ -1012,7 +1017,17 @@ fn open_path(path: &str) -> bool {
     {
         spawn_opener("xdg-open", path)
     }
-    #[cfg(not(any(target_os = "windows", target_os = "macos", target_os = "linux")))]
+    #[cfg(target_os = "android")]
+    {
+        // Termux provides `termux-open` to hand a path to the Android viewer.
+        spawn_opener("termux-open", path)
+    }
+    #[cfg(not(any(
+        target_os = "windows",
+        target_os = "macos",
+        target_os = "linux",
+        target_os = "android"
+    )))]
     {
         let _ = path;
         false
@@ -1089,7 +1104,7 @@ fn collect_functions(statements: &[Statement], functions: &mut HashMap<String, R
 
 #[cfg(test)]
 mod tests {
-    use super::spawn_opener;
+    use super::{current_os, spawn_opener};
 
     #[test]
     fn reports_a_failed_opener_spawn() {
@@ -1097,5 +1112,17 @@ mod tests {
             "openwork-no-such-opener-program",
             "notes.txt"
         ));
+    }
+
+    // Every target we support must report a real platform name, never the
+    // "unknown" fallback. On an unsupported target (none in CI) the fallback
+    // is still allowed, so this only asserts the supported set.
+    #[test]
+    fn current_os_is_never_unknown_on_a_supported_target() {
+        let os = current_os();
+        assert!(
+            matches!(os, "windows" | "macos" | "linux" | "android"),
+            "current_os() returned an unsupported value: {os}"
+        );
     }
 }
