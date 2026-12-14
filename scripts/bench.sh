@@ -17,7 +17,7 @@ fi
 
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
-cache_root="${TMPDIR:-/tmp}/openwork/$(printf '%s' "${USER:-${USERNAME:-user}}" | tr -c 'a-zA-Z0-9_-' '_')"
+cache_root="${TMPDIR:-/tmp}/openwork-$(printf '%s' "${USER:-${USERNAME:-user}}" | tr -c 'a-zA-Z0-9_-' '_')"
 
 "$ow" new "$work/bench" --lang "$language" >/dev/null
 "$ow" compile "$work/bench" >/dev/null

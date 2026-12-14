@@ -35,7 +35,7 @@
 - The wrapper no longer reads `${` in file and folder names as string interpolation: the translator and `ow compile` write `\${`, so a project in a folder named `café ${x}` works.
 - Wrapper fields with non-ASCII text (`let project = "café"`) are read as UTF-8: before, every byte became a separate character and `ow run` could not find the project folder.
 - A compile error no longer leaves the `.build.lock` file in the cache: before, the next `ow run` could wait up to 60 seconds. The lock is released when `cc`, `c++`, `rustc`, `go`, `tsc`, `javac`, `kotlinc`, or `dotnet` fail.
-- The build cache is per user (`<temp>/openwork/<user>/...`). An error other than "lock already exists", such as a folder without write permission, now fails `ow run` at once with a clear message instead of waiting forever. A lock that stays held makes the run fail after 120 seconds.
+- The build cache is per user (`<temp>/openwork-<user>/...`). An error other than "lock already exists", such as a folder without write permission, now fails `ow run` at once with a clear message instead of waiting forever. A lock that stays held makes the run fail after 120 seconds.
 - A single-file Rust build takes the build lock: two `ow run` calls no longer write the same binary.
 - `for i in 0..N` with N larger than the execution limit gives an error (`range is too large`) instead of allocating a huge list and running out of memory.
 - Swift: `Package.swift` is skipped by the scan, as the README says. A project with only `Package.swift` says clearly that it has no supported sources.

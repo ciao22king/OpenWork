@@ -311,7 +311,7 @@ To give a project to another person, send these two things together:
 - the `.ow` file created by `ow compile`.
 
 You do not need to send the cache: `ow` rebuilds it in the temporary folder
-(`<temp>/openwork/<user>/<hash>`). The hash depends on the real path of the
+(`<temp>/openwork-<user>/<hash>`). The hash depends on the real path of the
 project, so the first run after a move rebuilds and says so.
 
 The person who receives the project needs the language tools (compiler or

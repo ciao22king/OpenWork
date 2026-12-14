@@ -1909,8 +1909,10 @@ fn collect_sources(project_dir: &Path, extensions: &[&str]) -> Vec<std::path::Pa
 
 /// Root of the build cache inside the system temporary folder.
 ///
-/// The folder is per user: a shared temporary folder can already hold an
-/// `openwork` folder made by another account, and that folder is not writable.
+/// The folder name includes the user tag, so each account gets its own folder
+/// directly under the temporary folder. Nesting every account under a shared
+/// `openwork` folder breaks when that folder was created by another account
+/// with mode 0755 and is therefore not writable.
 fn cache_root() -> std::path::PathBuf {
     let user = env::var("USER")
         .or_else(|_| env::var("USERNAME"))
@@ -1926,7 +1928,7 @@ fn cache_root() -> std::path::PathBuf {
             }
         })
         .collect();
-    env::temp_dir().join("openwork").join(tag)
+    env::temp_dir().join(format!("openwork-{}", tag))
 }
 
 /// Return a stable cache path for a compiled binary of a project.
