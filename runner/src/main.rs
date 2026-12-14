@@ -1,5 +1,5 @@
 use std::env;
-use std::fs::{self, OpenOptions};
+use std::fs::{self};
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -72,6 +72,64 @@ fn checked_exit_code(code: i32) -> Result<u8, String> {
     })
 }
 
+/// The exit code of a finished app, in the form a shell reports it.
+///
+/// A process that ends on its own gives its exit code. A process stopped by a
+/// signal has no exit code: the shell reports 128 plus the signal number, and
+/// so does `ow`, with one line that names the signal.
+fn status_code(status: &std::process::ExitStatus) -> i32 {
+    if let Some(code) = status.code() {
+        return code;
+    }
+    match signal_number(status) {
+        Some(signal) => {
+            eprintln!(
+                "ow: the app was stopped by {} (signal {}); reporting 128 + {} = {}",
+                signal_name(signal),
+                signal,
+                signal,
+                128 + signal
+            );
+            128 + signal
+        }
+        None => {
+            eprintln!("ow: the app ended without an exit code; reporting 1");
+            1
+        }
+    }
+}
+
+#[cfg(unix)]
+fn signal_number(status: &std::process::ExitStatus) -> Option<i32> {
+    use std::os::unix::process::ExitStatusExt;
+    status.signal()
+}
+
+#[cfg(not(unix))]
+fn signal_number(_status: &std::process::ExitStatus) -> Option<i32> {
+    None
+}
+
+/// The usual names, so the message says `SIGTERM` and not only `15`.
+fn signal_name(signal: i32) -> &'static str {
+    match signal {
+        1 => "SIGHUP",
+        2 => "SIGINT",
+        3 => "SIGQUIT",
+        4 => "SIGILL",
+        5 => "SIGTRAP",
+        6 => "SIGABRT",
+        7 => "SIGBUS",
+        8 => "SIGFPE",
+        9 => "SIGKILL",
+        11 => "SIGSEGV",
+        13 => "SIGPIPE",
+        14 => "SIGALRM",
+        15 => "SIGTERM",
+        _ => "a signal",
+    }
+}
+
 /// Read the arguments as text. `std::env::args` panics on a byte that is not
 /// valid UTF-8, so a strange file name could stop the program at once.
 fn collect_args() -> Result<Vec<String>, String> {
@@ -114,117 +172,23 @@ fn execute(args: &[String]) -> Result<i32, String> {
             if (flag == "--help" || flag == "-h")
                 && matches!(
                     command.as_str(),
-                    "run" | "check" | "verify" | "info" | "new" | "compile" | "fmt" | "languages"
+                    "run"
+                        | "check"
+                        | "verify"
+                        | "info"
+                        | "new"
+                        | "compile"
+                        | "fmt"
+                        | "languages"
+                        | "clean"
                 ) =>
         {
             print_help();
             Ok(0)
         }
-        [command, path] if command == "run" && path == "-" => run_standard_input(&[], false),
-        [command, flag, path] if command == "run" && flag == "--time" && path == "-" => {
-            run_standard_input(&[], true)
-        }
-        [command, path, flag] if command == "run" && path == "-" && flag == "--time" => {
-            run_standard_input(&[], true)
-        }
-        [command, path, separator, program_args @ ..]
-            if command == "run" && path == "-" && separator == "--" =>
-        {
-            run_standard_input(program_args, false)
-        }
-        [command, path, flag, separator, program_args @ ..]
-            if command == "run" && path == "-" && flag == "--time" && separator == "--" =>
-        {
-            run_standard_input(program_args, true)
-        }
-        [command, flag, path, separator, program_args @ ..]
-            if command == "run" && flag == "--time" && path == "-" && separator == "--" =>
-        {
-            run_standard_input(program_args, true)
-        }
-        [command, flag, path] if command == "run" && flag == "--list" => {
-            run_file(path, &[], false, true)
-        }
-        [command, path, flag] if command == "run" && flag == "--list" => {
-            run_file(path, &[], false, true)
-        }
-        [command, flag, path] if command == "run" && flag == "--show-command" => {
-            SHOW_COMMAND.store(true, Ordering::Relaxed);
-            run_file(path, &[], false, false)
-        }
-        [command, path, flag] if command == "run" && flag == "--show-command" => {
-            SHOW_COMMAND.store(true, Ordering::Relaxed);
-            run_file(path, &[], false, false)
-        }
-        [command, flag, path, separator, program_args @ ..]
-            if command == "run" && flag == "--show-command" && separator == "--" =>
-        {
-            SHOW_COMMAND.store(true, Ordering::Relaxed);
-            run_file(path, program_args, false, false)
-        }
-        [command, path, flag, separator, program_args @ ..]
-            if command == "run" && flag == "--show-command" && separator == "--" =>
-        {
-            SHOW_COMMAND.store(true, Ordering::Relaxed);
-            run_file(path, program_args, false, false)
-        }
-        [command, path] if command == "run" => run_file(path, &[], false, false),
-        [command, flag, path] if command == "run" && flag == "--time" => {
-            run_file(path, &[], true, false)
-        }
-        [command, path, flag] if command == "run" && flag == "--time" => {
-            run_file(path, &[], true, false)
-        }
-        [command, path, separator, program_args @ ..] if command == "run" && separator == "--" => {
-            run_file(path, program_args, false, false)
-        }
-        [command, path, flag, separator, program_args @ ..]
-            if command == "run" && flag == "--time" && separator == "--" =>
-        {
-            run_file(path, program_args, true, false)
-        }
-        [command, path, flag, separator, program_args @ ..]
-            if command == "run" && flag == "--list" && separator == "--" =>
-        {
-            run_file(path, program_args, false, true)
-        }
-        [command, flag, path, separator, program_args @ ..]
-            if command == "run" && flag == "--list" && separator == "--" =>
-        {
-            run_file(path, program_args, false, true)
-        }
-        // `--list` and `--time` do not interfere: the listing is a normal run
-        // that also reports how long it took.
-        [command, first, second, path]
-            if command == "run"
-                && ((first == "--list" && second == "--time")
-                    || (first == "--time" && second == "--list")) =>
-        {
-            run_file(path, &[], true, true)
-        }
-        [command, path, first, second]
-            if command == "run"
-                && ((first == "--list" && second == "--time")
-                    || (first == "--time" && second == "--list")) =>
-        {
-            run_file(path, &[], true, true)
-        }
-        [command, first, second, path, separator, program_args @ ..]
-            if command == "run"
-                && ((first == "--list" && second == "--time")
-                    || (first == "--time" && second == "--list"))
-                && separator == "--" =>
-        {
-            run_file(path, program_args, true, true)
-        }
-        [command, path, first, second, separator, program_args @ ..]
-            if command == "run"
-                && ((first == "--list" && second == "--time")
-                    || (first == "--time" && second == "--list"))
-                && separator == "--" =>
-        {
-            run_file(path, program_args, true, true)
-        }
+        [command, rest @ ..] if command == "run" => run_command(rest),
+        [command] if command == "clean" => clean_cache(false),
+        [command, flag] if command == "clean" && flag == "--dry-run" => clean_cache(true),
         [command, files @ ..] if command == "check" && !files.is_empty() => check_files(files),
         [command, path] if command == "new" => create_file(path, "hello"),
         [command, path, flag, name] if command == "new" && (flag == "--lang" || flag == "-l") => {
@@ -342,6 +306,103 @@ fn out_line(text: impl std::fmt::Display) {
 /// Print text without a closing newline, and ignore a closed pipe.
 fn out_text(text: impl std::fmt::Display) {
     let _ = write!(io::stdout(), "{text}");
+}
+
+/// Options of `ow run`, after parsing.
+#[derive(Debug, PartialEq, Eq)]
+struct RunOptions {
+    path: String,
+    arguments: Vec<String>,
+    timed: bool,
+    list: bool,
+    show_command: bool,
+}
+
+/// Parse `ow run` options. The three flags can come in any order, before or
+/// after the file, and each one only once. Every error says what to do.
+fn parse_run_options(args: &[String]) -> Result<RunOptions, String> {
+    let mut timed = false;
+    let mut list = false;
+    let mut show_command = false;
+    let mut path: Option<String> = None;
+    let mut arguments: Vec<String> = Vec::new();
+    let mut after_separator = false;
+    for argument in args {
+        if after_separator {
+            arguments.push(argument.clone());
+            continue;
+        }
+        match argument.as_str() {
+            "--" => after_separator = true,
+            "--time" if !timed => timed = true,
+            "--time" => {
+                return Err(
+                    "`--time` is given more than once: keep one copy and run again".to_owned(),
+                )
+            }
+            "--list" if !list => list = true,
+            "--list" => {
+                return Err(
+                    "`--list` is given more than once: keep one copy and run again".to_owned(),
+                )
+            }
+            "--show-command" if !show_command => show_command = true,
+            "--show-command" => {
+                return Err(
+                    "`--show-command` is given more than once: keep one copy and run again"
+                        .to_owned(),
+                )
+            }
+            // `-` alone means standard input, so it is a path and not a flag.
+            flag if flag.starts_with('-') && flag != "-" => {
+                return Err(format!(
+                    "unknown option `{flag}` for `run`: known options are --time, --list and --show-command, and app arguments go after `--`. Run `ow --help` to see the usage"
+                ))
+            }
+            other => {
+                if let Some(existing) = &path {
+                    return Err(format!(
+                        "`run` takes one file, but got `{existing}` and `{other}`: pass one file and put the app arguments after `--`"
+                    ));
+                }
+                path = Some(other.to_owned());
+            }
+        }
+    }
+    let Some(path) = path else {
+        return Err(
+            "`run` needs a file: use `ow run app.ow`, or `ow run -` to read the app from standard input".to_owned(),
+        );
+    };
+    if path == "-" && list {
+        return Err(
+            "`--list` needs a project file: read the app from standard input with `ow run -` instead"
+                .to_owned(),
+        );
+    }
+    Ok(RunOptions {
+        path,
+        arguments,
+        timed,
+        list,
+        show_command,
+    })
+}
+
+fn run_command(args: &[String]) -> Result<i32, String> {
+    let options = parse_run_options(args)?;
+    if options.show_command {
+        SHOW_COMMAND.store(true, Ordering::Relaxed);
+    }
+    if options.path == "-" {
+        return run_standard_input(&options.arguments, options.timed);
+    }
+    run_file(
+        &options.path,
+        &options.arguments,
+        options.timed,
+        options.list,
+    )
 }
 
 fn run_file(path: &str, args: &[String], timed: bool, list: bool) -> Result<i32, String> {
@@ -532,7 +593,7 @@ fn run_python_project(
             format!("could not run {}: {error}", entry_path.display())
         }
     })?;
-    Ok(status.code().unwrap_or(1))
+    Ok(status_code(&status))
 }
 
 /// Find a usable Python interpreter on PATH.
@@ -662,7 +723,7 @@ fn run_java_project(
             format!("could not run Java project: {error}")
         }
     })?;
-    Ok(status.code().unwrap_or(1))
+    Ok(status_code(&status))
 }
 
 /// Guess the fully qualified main class name from a Java source file.
@@ -682,7 +743,7 @@ fn java_main_class(path: &Path) -> Result<String, String> {
     }
     // A file can declare helper classes before the class that holds `main`.
     // Remember every class with its line, then use the last one declared at or
-    // before `static void main`.
+    // before the main method.
     let mut classes: Vec<(usize, String)> = Vec::new();
     for (index, line) in content.lines().enumerate() {
         let trimmed = line.trim();
@@ -708,10 +769,7 @@ fn java_main_class(path: &Path) -> Result<String, String> {
             path.display()
         ));
     }
-    let class_name = match content
-        .lines()
-        .position(|line| line.contains("static void main"))
-    {
+    let class_name = match content.lines().position(is_main_method_line) {
         Some(main_line) => classes
             .iter()
             .rev()
@@ -725,6 +783,16 @@ fn java_main_class(path: &Path) -> Result<String, String> {
     } else {
         Ok(format!("{}.{}", package_name, class_name))
     }
+}
+
+/// True for a line that declares a Java `main` method.
+///
+/// The modifiers do not matter: `public static void main`, `static void main`
+/// and `public static final void main` all count, because Java only asks for a
+/// static method called `main` that takes a `String[]`.
+fn is_main_method_line(line: &str) -> bool {
+    let code = line.split("//").next().unwrap_or(line);
+    (code.contains("void main(") || code.contains("void main (")) && code.contains("static")
 }
 
 fn missing_java_message() -> String {
@@ -840,7 +908,7 @@ fn run_kotlin_project(
                 format!("could not run Kotlin project: {error}")
             }
         })?;
-        Ok(status.code().unwrap_or(1))
+        Ok(status_code(&status))
     } else {
         // Old kotlin runner: execute the startup file directly.
         let mut command = std::process::Command::new("kotlin");
@@ -861,7 +929,7 @@ fn run_kotlin_project(
                 format!("could not run {}: {error}", entry_path.display())
             }
         })?;
-        Ok(status.code().unwrap_or(1))
+        Ok(status_code(&status))
     }
 }
 
@@ -909,7 +977,7 @@ fn run_shell_project(
             format!("could not run {}: {error}", entry_path.display())
         }
     })?;
-    Ok(status.code().unwrap_or(1))
+    Ok(status_code(&status))
 }
 
 /// Find a usable Bash on PATH.
@@ -947,21 +1015,6 @@ fn run_csharp_project(
     if !csproj_path.is_file() {
         return Err(format!("startup file not found: {}", csproj_path.display()));
     }
-    match std::process::Command::new("dotnet")
-        .arg("--version")
-        .env("DOTNET_NOLOGO", "true")
-        .env("DOTNET_CLI_TELEMETRY_OPTOUT", "1")
-        .env("DOTNET_SKIP_FIRST_TIME_EXPERIENCE", "1")
-        .output()
-    {
-        Ok(output) if output.status.success() => {}
-        Ok(_) => return Err(missing_dotnet_message()),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-            return Err(missing_dotnet_message());
-        }
-        Err(error) => return Err(format!("could not check for dotnet: {error}")),
-    }
-
     let mut inputs = collect_sources(&project_dir, &["cs"]);
     inputs.push(csproj_path.clone());
     use std::collections::hash_map::DefaultHasher;
@@ -974,6 +1027,22 @@ fn run_csharp_project(
     note_project(&cache_dir, &project_dir);
     let _build_lock = acquire_build_lock(&cache_dir)?;
     if build_needed(&marker, &inputs) {
+        // The check for the tool runs only when a build is needed: a run from
+        // the cache must not start an extra process.
+        match std::process::Command::new("dotnet")
+            .arg("--version")
+            .env("DOTNET_NOLOGO", "true")
+            .env("DOTNET_CLI_TELEMETRY_OPTOUT", "1")
+            .env("DOTNET_SKIP_FIRST_TIME_EXPERIENCE", "1")
+            .output()
+        {
+            Ok(output) if output.status.success() => {}
+            Ok(_) => return Err(missing_dotnet_message()),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                return Err(missing_dotnet_message());
+            }
+            Err(error) => return Err(format!("could not check for dotnet: {error}")),
+        }
         eprintln!("building C# project...");
         let start = Instant::now();
         // `dotnet build` writes to stdout, but `ow run` owns stdout for the
@@ -1032,7 +1101,7 @@ fn run_csharp_project(
             format!("could not run C# project: {error}")
         }
     })?;
-    Ok(status.code().unwrap_or(1))
+    Ok(status_code(&status))
 }
 
 fn missing_dotnet_message() -> String {
@@ -1080,7 +1149,7 @@ fn run_lua_project(
             format!("could not run {}: {error}", entry_path.display())
         }
     })?;
-    Ok(status.code().unwrap_or(1))
+    Ok(status_code(&status))
 }
 
 /// Find a usable Lua interpreter on PATH.
@@ -1159,7 +1228,7 @@ fn run_dart_project(
             format!("could not run {}: {error}", entry_path.display())
         }
     })?;
-    Ok(status.code().unwrap_or(1))
+    Ok(status_code(&status))
 }
 
 fn missing_dart_message() -> String {
@@ -1207,7 +1276,7 @@ fn run_ruby_project(
             format!("could not run {}: {error}", entry_path.display())
         }
     })?;
-    Ok(status.code().unwrap_or(1))
+    Ok(status_code(&status))
 }
 
 /// Find a usable Ruby interpreter on PATH.
@@ -1265,7 +1334,7 @@ fn run_php_project(
             format!("could not run {}: {error}", entry_path.display())
         }
     })?;
-    Ok(status.code().unwrap_or(1))
+    Ok(status_code(&status))
 }
 
 /// Find a usable PHP interpreter on PATH.
@@ -1323,7 +1392,7 @@ fn run_perl_project(
             format!("could not run {}: {error}", entry_path.display())
         }
     })?;
-    Ok(status.code().unwrap_or(1))
+    Ok(status_code(&status))
 }
 
 fn run_swift_project(
@@ -1365,7 +1434,7 @@ fn run_swift_project(
             format!("could not run {}: {error}", entry_path.display())
         }
     })?;
-    Ok(status.code().unwrap_or(1))
+    Ok(status_code(&status))
 }
 
 fn find_swift_interpreter() -> Result<String, String> {
@@ -1424,7 +1493,7 @@ fn run_r_project(
             format!("could not run {}: {error}", entry_path.display())
         }
     })?;
-    Ok(status.code().unwrap_or(1))
+    Ok(status_code(&status))
 }
 
 fn find_r_interpreter() -> Result<String, String> {
@@ -1482,7 +1551,7 @@ fn run_elixir_project(
             format!("could not run {}: {error}", entry_path.display())
         }
     })?;
-    Ok(status.code().unwrap_or(1))
+    Ok(status_code(&status))
 }
 
 fn find_elixir_interpreter() -> Result<String, String> {
@@ -1556,7 +1625,7 @@ fn run_javascript_project(
             format!("could not run {}: {error}", entry_path.display())
         }
     })?;
-    Ok(status.code().unwrap_or(1))
+    Ok(status_code(&status))
 }
 
 /// Find a usable Node.js interpreter on PATH.
@@ -1688,7 +1757,7 @@ fn run_typescript_project(
             format!("could not run TypeScript project: {error}")
         }
     })?;
-    Ok(status.code().unwrap_or(1))
+    Ok(status_code(&status))
 }
 
 fn missing_tsc_message() -> String {
@@ -1779,7 +1848,7 @@ fn run_go_project(
     let status = command
         .status()
         .map_err(|error| format!("could not run Go project: {error}"))?;
-    Ok(status.code().unwrap_or(1))
+    Ok(status_code(&status))
 }
 
 fn missing_go_message() -> String {
@@ -1895,6 +1964,51 @@ fn prune_stale_cache_once(keep: &Path) {
     prune_stale_cache(&cache_root(), keep);
 }
 
+/// Remove build cache folders whose project folder is gone, so a moved or
+/// deleted project does not leave its compiled files in the temporary folder.
+fn clean_cache(dry_run: bool) -> Result<i32, String> {
+    let root = cache_root();
+    let mut found = 0usize;
+    let mut removed = 0usize;
+    if let Ok(entries) = fs::read_dir(&root) {
+        let mut paths: Vec<std::path::PathBuf> =
+            entries.flatten().map(|entry| entry.path()).collect();
+        paths.sort();
+        for path in paths {
+            if !path.is_dir() {
+                continue;
+            }
+            let recorded = fs::read_to_string(path.join("project")).unwrap_or_default();
+            let project = recorded.trim();
+            if !project.is_empty() && Path::new(project).is_dir() {
+                continue;
+            }
+            // A build in progress owns the folder.
+            if path.join(".build.lock").exists() {
+                continue;
+            }
+            found += 1;
+            if dry_run {
+                out_line(format_args!("would remove {}", path.display()));
+            } else if fs::remove_dir_all(&path).is_ok() {
+                removed += 1;
+            }
+        }
+    }
+    if dry_run {
+        out_line(format_args!(
+            "{found} unused cache folders in {} (dry run: nothing removed)",
+            root.display()
+        ));
+    } else {
+        out_line(format_args!(
+            "Removed {removed} of {found} unused cache folders from {}",
+            root.display()
+        ));
+    }
+    Ok(0)
+}
+
 /// Remove cache folders whose project folder no longer exists. A folder that
 /// still has a build lock belongs to a running build and is left alone.
 fn prune_stale_cache(root: &Path, keep: &Path) {
@@ -2004,26 +2118,27 @@ fn run_c_project(
         return Err(format!("no C sources for project `{}`", project));
     }
     let compiler = env::var("CC").unwrap_or_else(|_| "cc".to_owned());
-    let mut compiler_parts = compiler.split_whitespace();
-    let compiler_program = compiler_parts.next().unwrap_or("cc");
-    match std::process::Command::new(compiler_program)
-        .args(compiler_parts)
-        .arg("--version")
-        .output()
-    {
-        Ok(_) => {}
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-            return Err(
-                "C compiler not found. Install build-essential (Debian/Ubuntu), Xcode Command Line Tools (macOS), or MSVC (Windows)."
-                    .to_owned(),
-            );
-        }
-        Err(error) => return Err(format!("could not check for the C compiler: {error}")),
-    }
     let binary = cache_binary(&project_dir, "c-app");
     let _build_lock = acquire_build_lock(binary.parent().unwrap_or(&project_dir))?;
     let needs_compile = build_needed(&binary, &sources);
     if needs_compile {
+        // Only a real build needs the compiler, so a cached run starts one
+        // process fewer.
+        let mut probe_parts = compiler.split_whitespace();
+        match std::process::Command::new(probe_parts.next().unwrap_or("cc"))
+            .args(probe_parts)
+            .arg("--version")
+            .output()
+        {
+            Ok(_) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                return Err(
+                    "C compiler not found. Install build-essential (Debian/Ubuntu), Xcode Command Line Tools (macOS), or MSVC (Windows)."
+                        .to_owned(),
+                );
+            }
+            Err(error) => return Err(format!("could not check for the C compiler: {error}")),
+        }
         eprintln!("compiling C project...");
         let start = Instant::now();
         let mut compiler_parts = compiler.split_whitespace();
@@ -2071,7 +2186,7 @@ fn run_c_project(
     let status = command
         .status()
         .map_err(|error| format!("could not run {}: {error}", binary.display()))?;
-    Ok(status.code().unwrap_or(1))
+    Ok(status_code(&status))
 }
 
 /// Run a C++ project: compile it if needed, then run the resulting binary.
@@ -2161,7 +2276,7 @@ fn run_cpp_project(
     let status = command
         .status()
         .map_err(|error| format!("could not run {}: {error}", binary.display()))?;
-    Ok(status.code().unwrap_or(1))
+    Ok(status_code(&status))
 }
 
 /// Guess the debug binary path produced by Cargo for a project.
@@ -2276,7 +2391,7 @@ fn run_rust_project(
         let status = command
             .status()
             .map_err(|error| format!("could not run Cargo: {error}"))?;
-        return Ok(status.code().unwrap_or(1));
+        return Ok(status_code(&status));
     }
 
     let sources = collect_sources(&project_dir, &["rs"]);
@@ -2341,7 +2456,7 @@ fn run_rust_project(
     let status = command
         .status()
         .map_err(|error| format!("could not run {}: {error}", binary.display()))?;
-    Ok(status.code().unwrap_or(1))
+    Ok(status_code(&status))
 }
 
 /// Path of the file that records the build inputs next to an output file.
@@ -2529,22 +2644,27 @@ fn create_file(path: &str, template: &str) -> Result<i32, String> {
     let path = Path::new(path);
     validate_extension(path)?;
     let starter = starter_for(template)?;
-    let mut file = OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(path)
-        .map_err(|error| {
-            if error.kind() == std::io::ErrorKind::AlreadyExists {
-                format!(
-                    "{} already exists: choose another name or remove it",
-                    path.display()
-                )
-            } else {
-                format!("could not create {}: {error}", path.display())
-            }
-        })?;
-    file.write_all(starter.as_bytes())
-        .map_err(|error| format!("could not write {}: {error}", path.display()))?;
+    // The file appears complete or not at all: a failure while writing must not
+    // leave a starter that looks finished but is cut short.
+    if path.exists() {
+        return Err(format!(
+            "{} already exists: choose another name or remove it",
+            path.display()
+        ));
+    }
+    if let Some(parent) = path
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+    {
+        if !parent.is_dir() {
+            return Err(format!(
+                "could not create {}: the folder {} does not exist; create the folder first",
+                path.display(),
+                parent.display()
+            ));
+        }
+    }
+    write_atomic(path, starter.as_bytes())?;
     out_line(format_args!("Created {}", path.display()));
     Ok(0)
 }
@@ -2587,19 +2707,51 @@ fn create_project(directory: &str, language: &str) -> Result<i32, String> {
                 dir.display()
             ));
         }
-    } else {
-        fs::create_dir_all(dir)
-            .map_err(|error| format!("could not create {}: {error}", dir.display()))?;
     }
     let files = project_files(canonical)?;
-    for (relative, content) in &files {
-        let target = dir.join(relative);
-        if let Some(parent) = target.parent() {
-            fs::create_dir_all(parent)
-                .map_err(|error| format!("could not create {}: {error}", parent.display()))?;
+    // Build the whole project in a temporary folder next to the target and move
+    // it into place at the end, so a failed write never leaves half a project.
+    let parent = dir
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    fs::create_dir_all(parent)
+        .map_err(|error| format!("could not create {}: {error}", parent.display()))?;
+    let name = dir
+        .file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "project".to_owned());
+    let staging = parent.join(format!(".{}.tmp-{}", name, std::process::id()));
+    let _ = fs::remove_dir_all(&staging);
+    let write_all = || -> Result<(), String> {
+        fs::create_dir_all(&staging)
+            .map_err(|error| format!("could not create {}: {error}", staging.display()))?;
+        for (relative, content) in &files {
+            let target = staging.join(relative);
+            if let Some(parent) = target.parent() {
+                fs::create_dir_all(parent)
+                    .map_err(|error| format!("could not create {}: {error}", parent.display()))?;
+            }
+            fs::write(&target, content)
+                .map_err(|error| format!("could not write {}: {error}", target.display()))?;
         }
-        fs::write(&target, content)
-            .map_err(|error| format!("could not write {}: {error}", target.display()))?;
+        Ok(())
+    };
+    if let Err(message) = write_all() {
+        let _ = fs::remove_dir_all(&staging);
+        return Err(message);
+    }
+    if dir.exists() {
+        // The target is empty, so nothing is lost.
+        fs::remove_dir(dir)
+            .map_err(|error| format!("could not replace {}: {error}", dir.display()))?;
+    }
+    if let Err(error) = fs::rename(&staging, dir) {
+        let _ = fs::remove_dir_all(&staging);
+        return Err(format!(
+            "could not create {}: {error}. Check that the folder can be written and try again",
+            dir.display()
+        ));
     }
     out_line(format_args!(
         "Created project {} ({})",
@@ -2892,6 +3044,49 @@ fn starter_for(template: &str) -> Result<&'static str, String> {
     }
 }
 
+/// Write a file through a temporary neighbour and a rename.
+///
+/// A crash, a full disk or a write error can then never leave a half-written
+/// file where the old one was: the file either keeps its old content or gets
+/// the new content.
+fn write_atomic(path: &Path, contents: &[u8]) -> Result<(), String> {
+    use std::sync::atomic::AtomicU64;
+    static COUNTER: AtomicU64 = AtomicU64::new(0);
+    let parent = path
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    let name = path
+        .file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "file".to_owned());
+    // A read-only file cannot be replaced, and a rename would say nothing
+    // useful about why, so the answer comes before the write.
+    if let Ok(metadata) = fs::metadata(path) {
+        if metadata.permissions().readonly() {
+            return Err(format!(
+                "could not write {}: the file is read-only; change its permissions and try again",
+                path.display()
+            ));
+        }
+    }
+    let temporary = parent.join(format!(
+        ".{}.tmp-{}-{}",
+        name,
+        std::process::id(),
+        COUNTER.fetch_add(1, Ordering::Relaxed)
+    ));
+    if let Err(error) = fs::write(&temporary, contents) {
+        let _ = fs::remove_file(&temporary);
+        return Err(format!("could not write {}: {error}", path.display()));
+    }
+    if let Err(error) = fs::rename(&temporary, path) {
+        let _ = fs::remove_file(&temporary);
+        return Err(format!("could not write {}: {error}", path.display()));
+    }
+    Ok(())
+}
+
 fn format_file(path: &str, write: bool) -> Result<i32, String> {
     let path = Path::new(path);
     validate_extension(path)?;
@@ -2899,8 +3094,7 @@ fn format_file(path: &str, write: bool) -> Result<i32, String> {
         .map_err(|error| format!("could not read {}: {error}", path.display()))?;
     let formatted = format_source(&source);
     if write {
-        fs::write(path, &formatted)
-            .map_err(|error| format!("could not write {}: {error}", path.display()))?;
+        write_atomic(path, formatted.as_bytes())?;
         out_line(format_args!("Formatted {}", path.display()));
     } else {
         out_text(&formatted);
@@ -3351,7 +3545,7 @@ const LANGUAGES: &[LanguageRow] = &[
     LanguageRow {
         name: "Java",
         extensions: ".java",
-        startup: "Main.java with public static void main, or the only .java with main",
+        startup: "Main.java with a static main method, or the only .java with main",
         tool: "java (javac)",
         install: "brew install openjdk | apt-get install default-jdk | https://adoptium.net",
         probes: &[&["java", "-version"], &["javac", "-version"]],
@@ -3613,6 +3807,7 @@ USAGE:\n\
   ow new <directory> --lang <language>   Create a minimal project for one language\n\
   ow compile <directory> [-o <file.ow>] [--force] Create the .ow wrapper and its certificate\n\
   ow fmt <file.ow> [-w]                      Format an app (write in place with -w)\n\
+  ow clean [--dry-run]                  Remove build cache folders whose project is gone\n\
   ow --version                          Show version\n\
   ow --help                             Show this help\n\
 \n\
@@ -3623,8 +3818,16 @@ OPTIONS:\n\
   --force       Replace an existing .ow file and its certificate\n\
   --show-command Print the working directory and the command before running\n\
 \n\
-`--list` and `--time` can be used together; `--show-command` is accepted only\n\
-for a run of a project.",
+The three `run` options can come in any order, before or after the file, and\n\
+`--show-command` can be used together with `--time` and `--list`. App\n\
+arguments go after `--`.\n\
+\n\
+Examples:\n\
+  ow run app.ow --time                Run an app and print how long it took\n\
+  ow run --show-command app.ow -- a b Show the command, then run with arguments\n\
+  ow new demo --lang python           Create a minimal Python project in demo/\n\
+  ow compile demo                     Build the .ow wrapper and its certificate\n\
+  ow clean --dry-run                  List the cache folders a clean would remove",
         include_str!("../../go/cmd/ow-translate/VERSION").trim()
     ));
 }
@@ -3646,9 +3849,10 @@ mod tests {
         assert_eq!(framework_version, version);
     }
     use super::{
-        acquire_build_lock_with_timeout, build_needed, checked_exit_code, collect_sources, execute,
-        format_source, java_main_class, parse_let, project_name, prune_stale_cache, quote_wrapper,
-        report, validate_extension, write_build_stamp,
+        acquire_build_lock_with_timeout, build_needed, checked_exit_code, collect_sources,
+        create_project, execute, format_file, format_source, is_main_method_line, java_main_class,
+        parse_let, parse_run_options, project_name, prune_stale_cache, quote_wrapper, report,
+        signal_name, status_code, validate_extension, write_atomic, write_build_stamp, RunOptions,
     };
     use std::path::Path;
 
@@ -4293,7 +4497,195 @@ mod tests {
         .unwrap();
 
         assert_eq!(java_main_class(&source).unwrap(), "demo.App");
+        // A package-private main method counts too, and so does a `final` one.
+        std::fs::write(
+            &source,
+            "class Helper {\n}\npublic class App {\n  static void main(String[] args) {}\n}\n",
+        )
+        .unwrap();
+        assert_eq!(java_main_class(&source).unwrap(), "App");
+        std::fs::write(
+            &source,
+            "public class App {\n  public static final void main(String[] args) {}\n}\n",
+        )
+        .unwrap();
+        assert_eq!(java_main_class(&source).unwrap(), "App");
         let _ = std::fs::remove_dir_all(&directory);
+    }
+
+    #[test]
+    fn every_java_main_variant_is_a_main_method() {
+        for line in [
+            "  public static void main(String[] args) {",
+            "  static void main(String[] args) {",
+            "  public static final void main(String[] args) {",
+            "  static void main (String[] args) {",
+        ] {
+            assert!(is_main_method_line(line), "{line}");
+        }
+        for line in [
+            "  void run() {",
+            "  // static void main(String[] args) {",
+            "  String mainText = \"x\";",
+        ] {
+            assert!(!is_main_method_line(line), "{line}");
+        }
+    }
+
+    #[test]
+    fn run_options_can_be_combined_in_any_order() {
+        let options = parse_run_options(&[
+            "--time".to_owned(),
+            "--show-command".to_owned(),
+            "--list".to_owned(),
+            "app.ow".to_owned(),
+            "--".to_owned(),
+            "a".to_owned(),
+        ])
+        .unwrap();
+        assert_eq!(
+            options,
+            RunOptions {
+                path: "app.ow".to_owned(),
+                arguments: vec!["a".to_owned()],
+                timed: true,
+                list: true,
+                show_command: true,
+            }
+        );
+        // Flags after the file work the same way.
+        let options =
+            parse_run_options(&["app.ow".to_owned(), "--show-command".to_owned()]).unwrap();
+        assert!(options.show_command);
+        // A lone `-` is standard input, not a flag.
+        let options = parse_run_options(&["-".to_owned()]).unwrap();
+        assert_eq!(options.path, "-");
+    }
+
+    #[test]
+    fn run_options_say_what_to_do_when_they_are_wrong() {
+        let unknown = parse_run_options(&["--nope".to_owned(), "app.ow".to_owned()]).unwrap_err();
+        assert!(unknown.contains("unknown option `--nope`"));
+        assert!(unknown.contains("ow --help"));
+        let twice =
+            parse_run_options(&["--time".to_owned(), "--time".to_owned(), "a.ow".to_owned()])
+                .unwrap_err();
+        assert!(twice.contains("more than once"));
+        let two = parse_run_options(&["a.ow".to_owned(), "b.ow".to_owned()]).unwrap_err();
+        assert!(two.contains("takes one file"));
+        assert!(two.contains("after `--`"));
+        let none = parse_run_options(&[]).unwrap_err();
+        assert!(none.contains("needs a file"));
+        let list_stdin = parse_run_options(&["--list".to_owned(), "-".to_owned()]).unwrap_err();
+        assert!(list_stdin.contains("--list` needs a project file"));
+    }
+
+    #[test]
+    fn writes_a_file_atomically() {
+        let directory = std::env::temp_dir().join("openwork-atomic-write-test");
+        let _ = std::fs::remove_dir_all(&directory);
+        std::fs::create_dir_all(&directory).unwrap();
+        let app = directory.join("out.ow");
+        write_atomic(&app, b"print 1\n").unwrap();
+        assert_eq!(std::fs::read_to_string(&app).unwrap(), "print 1\n");
+        write_atomic(&app, b"print 2\n").unwrap();
+        assert_eq!(std::fs::read_to_string(&app).unwrap(), "print 2\n");
+        // No temporary neighbour stays behind.
+        let names: Vec<String> = std::fs::read_dir(&directory)
+            .unwrap()
+            .flatten()
+            .map(|entry| entry.file_name().to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(names, vec!["out.ow".to_owned()]);
+        let _ = std::fs::remove_dir_all(&directory);
+    }
+
+    #[test]
+    fn formats_in_place_without_a_temporary_file() {
+        let directory = std::env::temp_dir().join("openwork-fmt-atomic-test");
+        let _ = std::fs::remove_dir_all(&directory);
+        std::fs::create_dir_all(&directory).unwrap();
+        let app = directory.join("out.ow");
+        std::fs::write(&app, "if true {\nprint 1\n}\n").unwrap();
+        format_file(&app.to_string_lossy(), true).unwrap();
+        assert_eq!(
+            std::fs::read_to_string(&app).unwrap(),
+            "if true {\n  print 1\n}\n"
+        );
+        let names: Vec<String> = std::fs::read_dir(&directory)
+            .unwrap()
+            .flatten()
+            .map(|entry| entry.file_name().to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(names, vec!["out.ow".to_owned()]);
+        let _ = std::fs::remove_dir_all(&directory);
+    }
+
+    #[test]
+    fn creates_a_project_in_one_step() {
+        let parent = std::env::temp_dir().join("openwork-project-atomic-test");
+        let _ = std::fs::remove_dir_all(&parent);
+        std::fs::create_dir_all(&parent).unwrap();
+        let target = parent.join("demo");
+        create_project(&target.to_string_lossy(), "python").unwrap();
+        assert!(target.join("main.py").is_file());
+        assert!(target.join("data.txt").is_file());
+        // Nothing of the staging folder is left next to the project.
+        let names: Vec<String> = std::fs::read_dir(&parent)
+            .unwrap()
+            .flatten()
+            .map(|entry| entry.file_name().to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(names, vec!["demo".to_owned()]);
+        // A folder that already holds files is refused and stays as it was.
+        std::fs::write(target.join("keep.txt"), "keep").unwrap();
+        let error = create_project(&target.to_string_lossy(), "python").unwrap_err();
+        assert!(error.contains("not empty"));
+        assert!(target.join("keep.txt").is_file());
+        // The refused call leaves no staging folder behind.
+        let names: Vec<String> = std::fs::read_dir(&parent)
+            .unwrap()
+            .flatten()
+            .map(|entry| entry.file_name().to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(names, vec!["demo".to_owned()]);
+        let _ = std::fs::remove_dir_all(&parent);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn reports_a_signal_as_128_plus_the_signal_number() {
+        let status = std::process::Command::new("sh")
+            .arg("-c")
+            .arg("kill -TERM $$")
+            .status()
+            .unwrap();
+        assert_eq!(status_code(&status), 143);
+        let status = std::process::Command::new("sh")
+            .arg("-c")
+            .arg("kill -INT $$")
+            .status()
+            .unwrap();
+        assert_eq!(status_code(&status), 130);
+        assert_eq!(signal_name(15), "SIGTERM");
+    }
+
+    #[test]
+    fn cleans_unused_cache_folders() {
+        let root = std::env::temp_dir().join("openwork-clean-test");
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("gone")).unwrap();
+        std::fs::write(root.join("gone").join("project"), "/no/such/project").unwrap();
+        std::fs::create_dir_all(root.join("live")).unwrap();
+        std::fs::write(
+            root.join("live").join("project"),
+            std::env::temp_dir().to_string_lossy().as_bytes(),
+        )
+        .unwrap();
+        prune_stale_cache(&root, &root.join("live"));
+        assert!(!root.join("gone").exists());
+        assert!(root.join("live").exists());
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]

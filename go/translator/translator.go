@@ -280,7 +280,7 @@ func decideForLanguage(root, language string, candidates []Source) (string, erro
 		for _, source := range candidates {
 			if path.Base(source.Relative) == "Main.java" {
 				content, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(source.Relative)))
-				if err == nil && strings.Contains(string(content), "public static void main") {
+				if err == nil && declaresJavaMain(string(content)) {
 					return source.Relative, nil
 				}
 			}
@@ -288,7 +288,7 @@ func decideForLanguage(root, language string, candidates []Source) (string, erro
 		mainFiles := []Source{}
 		for _, source := range candidates {
 			content, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(source.Relative)))
-			if err == nil && strings.Contains(string(content), "public static void main") {
+			if err == nil && declaresJavaMain(string(content)) {
 				mainFiles = append(mainFiles, source)
 			}
 		}
@@ -297,11 +297,11 @@ func decideForLanguage(root, language string, candidates []Source) (string, erro
 		}
 		if len(mainFiles) == 0 {
 			return "", fmt.Errorf(
-				"cannot determine the startup file: no .java file declares `public static void main`",
+				"cannot determine the startup file: no .java file declares a static `main` method (public static void main or static void main)",
 			)
 		}
 		return "", fmt.Errorf(
-			"cannot determine the startup file: several .java files declare `public static void main`",
+			"cannot determine the startup file: several .java files declare a static `main` method; rename the entry file to Main.java",
 		)
 	case "kotlin":
 		for _, name := range []string{"Main.kt", "main.kt"} {
@@ -329,10 +329,25 @@ func decideForLanguage(root, language string, candidates []Source) (string, erro
 		}
 		if len(csprojFiles) == 0 {
 			return "", fmt.Errorf(
-				"cannot determine the startup file: C# projects require a .csproj file",
+				"cannot determine the startup file: C# projects require a .csproj file; add one, for example with `dotnet new console`",
 			)
 		}
-		return csprojFiles[0], nil
+		sort.Strings(csprojFiles)
+		if len(csprojFiles) == 1 {
+			return csprojFiles[0], nil
+		}
+		// Several project files: take the one named like the folder. Taking the
+		// first name in alphabetical order would build an arbitrary project.
+		folder := path.Base(filepath.Clean(root))
+		for _, name := range csprojFiles {
+			if strings.TrimSuffix(name, ".csproj") == folder {
+				return name, nil
+			}
+		}
+		return "", fmt.Errorf(
+			"cannot determine the startup file: %d .csproj files (%s) and none is named like the folder %q; rename one to %s.csproj or keep a single .csproj",
+			len(csprojFiles), strings.Join(csprojFiles, ", "), folder, folder,
+		)
 	case "swift":
 		for _, name := range []string{"main.swift"} {
 			for _, source := range candidates {
@@ -481,6 +496,21 @@ func decideForLanguage(root, language string, candidates []Source) (string, erro
 		)
 	}
 	return "", nil
+}
+
+// declaresJavaMain reports whether the source declares a Java `main` method.
+// The modifiers do not matter: `public static void main`, `static void main`
+// and `public static final void main` all work.
+func declaresJavaMain(content string) bool {
+	for _, line := range strings.Split(content, "\n") {
+		if comment := strings.Index(line, "//"); comment >= 0 {
+			line = line[:comment]
+		}
+		if strings.Contains(line, "void main(") || strings.Contains(line, "void main (") {
+			return true
+		}
+	}
+	return false
 }
 
 // projectLanguage returns the language recorded for the whole project.

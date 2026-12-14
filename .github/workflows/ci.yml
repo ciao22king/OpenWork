@@ -27,8 +27,8 @@ env:
   # Coverage gates. They are the values measured on 2026-12-14 with
   # `cargo llvm-cov` and `go test -coverprofile`; raise them when the numbers
   # rise. The coverage job prints the current value on every run.
-  RUST_MIN_COVERAGE: "74.0"
-  GO_MIN_COVERAGE: "43.0"
+  RUST_MIN_COVERAGE: "76.0"
+  GO_MIN_COVERAGE: "49.0"
 
 jobs:
   rust-static:
@@ -361,7 +361,9 @@ jobs:
       - name: Go coverage
         working-directory: go
         run: |
-          go test -count=1 -coverprofile=coverage.out -covermode=atomic ./...
+          # -coverpkg=./... counts the translator used by cmd/ow-translate too,
+          # instead of only the package that holds the test files.
+          go test -count=1 -coverpkg=./... -coverprofile=coverage.out -covermode=atomic ./...
           measured=$(go tool cover -func=coverage.out | tail -1 | awk '{print $3}' | tr -d '%')
           ../scripts/check-coverage.sh go "$measured" "$GO_MIN_COVERAGE"
           echo "::notice title=Go coverage::statements ${measured}% (gate ${GO_MIN_COVERAGE}%)"
@@ -544,6 +546,8 @@ jobs:
           - rust
           - go
           - shell
+          - java
+          - perl
     runs-on: macos-latest
     timeout-minutes: 30
     steps:
@@ -1030,7 +1034,7 @@ jobs:
         run: |
           mkdir -p "$RUNNER_TEMP/curl-test"
           cd "$RUNNER_TEMP/curl-test"
-          cat "$GITHUB_WORKSPACE/setup.sh" | OW_PREFIX="$RUNNER_TEMP/curl-prefix" OW_REF="$GITHUB_REF_NAME" sh
+          OW_PREFIX="$RUNNER_TEMP/curl-prefix" OW_REF="$GITHUB_REF_NAME" sh "$GITHUB_WORKSPACE/setup.sh"
           "$RUNNER_TEMP/curl-prefix/bin/ow" --version
           "$RUNNER_TEMP/curl-prefix/bin/ow" run "$GITHUB_WORKSPACE/examples/hello.ow"
       - name: Remove the build output

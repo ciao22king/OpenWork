@@ -55,14 +55,16 @@ says what it checks:
 - `test, one thread`: the same tests with `--test-threads=1`, and the tests
   that share a project folder three times in a row.
 - `coverage`: `cargo llvm-cov` for Rust and `go test -coverprofile` for Go.
-  The job fails under the gate and uploads the report as an artifact. The gate
-  is in the `RUST_MIN_COVERAGE` and `GO_MIN_COVERAGE` variables at the top of
-  the workflow; raise them when the numbers rise.
+  The job fails under the gate and uploads the report as an artifact. The Go
+  measurement uses `-coverpkg=./...`, so the translator behind
+  `cmd/ow-translate` counts too. The gate is in the `RUST_MIN_COVERAGE`
+  (76.0) and `GO_MIN_COVERAGE` (49.0) variables at the top of the workflow;
+  raise them when the numbers rise.
 - `go`: `gofmt -l`, `go vet`, `go build`, `go test -race` and `govulncheck`.
 - `c core`: the C core with `-Wall -Wextra -Werror -pedantic` on GCC and
   Clang, and its tests under AddressSanitizer and UndefinedBehaviorSanitizer.
 - `lang <language>`: one job for each of the sixteen languages that need no
-  large download, on Ubuntu, and eight of them on macOS too. Each job creates
+  large download, on Ubuntu, and ten of them on macOS too. Each job creates
   a project with `ow new`, compiles it, runs it with arguments, checks the
   exit code, a broken source and a second run from the cache. `sdks` runs Dart
   and Kotlin, `swift` runs Swift on Linux.
@@ -105,7 +107,50 @@ sh scripts/test-cache.sh target/debug/ow
 sh scripts/test-c-core.sh
 sh scripts/check-docs.sh target/debug/ow
 sh scripts/check-repo-text.sh target/debug/ow
+sh scripts/bench.sh target/release/ow c 10
 ```
+
+## Performance
+
+`ow run` reads the wrapper, checks the cache and starts the app. When the cache
+is warm it starts one process: the app itself. When the cache is cold, a
+compiled language adds one compiler call.
+
+These numbers come from `sh scripts/bench.sh target/release/ow <language> 10`
+on Linux, release build, same machine:
+
+| Case | Median | Mean |
+| --- | --- | --- |
+| C project, cache warm | 0 ms | 0.0 ms |
+| C project, cache cold | 23 ms | 23.1 ms |
+| Python project, cache warm | 13 ms | 14.4 ms |
+| Python project, cache cold | 13 ms | 13.2 ms |
+
+A warm C run took 1 ms and a cold one 24 ms before the runner stopped starting
+an extra process on a cached run. Measure your own machine:
+
+```sh
+sh scripts/bench.sh target/release/ow python 10
+```
+
+## Troubleshooting
+
+- `ow: the `python3` command is missing. Install it with: ...` — the tool for
+  that language is not on the `PATH`. Install it, then run `ow languages` to
+  see every tool and its status.
+- `ow: project directory not found: ...` — the `.ow` wrapper points to a folder
+  that moved or was deleted. Run `ow compile` again in the project folder.
+- `ow: could not find the main class in ...` — a Java file without a static
+  `main` method. Add `public static void main(String[] args)` or
+  `static void main(String[] args)`, or name the entry file `Main.java`.
+- `ow: cannot determine the startup file: ...` — the folder holds several
+  possible entry files. Name the one to use `main.<ext>` (`Main.java`,
+  `Main.kt`, `main.go`, `main.cs`), or keep a single source file.
+- `ow: timed out after 120000 ms waiting for the build lock ...` — another
+  build holds the lock, or a killed build left the file. Wait, or remove the
+  `.build.lock` file named in the message.
+- `ow: the app was stopped by SIGTERM (signal 15); reporting 128 + 15 = 143` —
+  the app was killed by a signal; the exit code is the one a shell reports.
 
 ## Install
 
@@ -133,6 +178,7 @@ folder, and `OW_REF` to pick a branch when the script downloads the source.
 ow new hello.ow
 ow new my-project --lang python
 ow check hello.ow
+ow clean --dry-run
 ow check hello.ow arguments.ow
 cat app.ow | ow run - -- first-argument
 ow run hello.ow

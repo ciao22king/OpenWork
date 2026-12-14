@@ -4,6 +4,12 @@
 
 ### Added
 
+- `ow clean [--dry-run]`: removes the build cache folders of projects that moved or were deleted and prints how many it removed. `ow run` still prunes those folders on its own.
+- `scripts/bench.sh`: prints how long `ow run` takes with a cold cache and with a warm cache, for one language, and summarizes the numbers.
+- README sections "Performance" (measured numbers) and "Troubleshooting" (the common errors and what to do), and in `docs/examples.md` a session for `ow clean`.
+- Tests for the new cases: an empty app, a file name with spaces and accents, a deep path, a 4000-line app, a closed standard input, an app stopped by a signal, a project folder that is not empty, `clean --dry-run`, and the new `run` option parsing.
+- Go tests for a Java `main` with any modifiers and for the C# project file choice.
+
 - New `ow new <folder> --lang <language>` creates a small runnable project for one of the nineteen supported languages (python, javascript, typescript, ruby, perl, php, java, kotlin, csharp, swift, dart, go, c, cpp, rust, lua, r, elixir, shell): it prints a greeting, reads one argument and the project `data.txt` file. For C# it also creates `app.csproj`; for Rust it creates `Cargo.toml`; for Java it creates `Main.java` without a package. Unknown language: the list of valid values and exit 1. Existing folder that is not empty: clear error, nothing written. Added `docs/examples.md` with copy-paste examples.
 - New `ow languages` command (with `--json`, `--wide`) that lists the nineteen supported languages, their extensions, startup file, the tool they need, whether it is installed, and how to install it; output in wide columns, in blocks, or with TAB depending on the terminal.
 - `ow run --show-command` prints the working directory and the exact command on standard error.
@@ -27,7 +33,21 @@
 - Syntax errors now report a column, and `ow run` prints a caret under the wrong character.
 - `--list` and `--time` can be used together.
 
+### Changed
+
+- `ow run` options `--time`, `--list` and `--show-command` can be combined, in any order, before or after the file. A wrong option names itself and points at `ow --help`; a repeated option or two files give a clear error that says where the app arguments go.
+- A flat chain of more than 128 operators works: the chain limit is 4096 and is separate from the nesting limit for real nesting.
+- Java: `static void main`, `public static void main` and `public static final void main` all count as the entry point, in `ow compile` and in `ow run`.
+- C#: with several `.csproj` files the one named like the folder is built (alphabetical order could build the wrong project). When none matches, the error lists them and says to rename one to `<folder>.csproj`.
+- Coverage gates raised to 76.0% for Rust and 49.0% for Go, and the Go measurement now uses `-coverpkg=./...` so the translator behind `cmd/ow-translate` is counted.
+- The macOS language matrix also runs `java` and `perl`.
+- The C# and C runners check for their tool only when a build is needed, so a run from the cache starts one process fewer.
+
 ### Fixed
+
+- On Unix an app stopped by a signal is reported as 128 plus the signal number, with the signal name (`SIGTERM` gives 143), instead of exit 1.
+- `ow new <folder> --lang <language>` writes the whole project in a temporary folder and moves it into place: a failed write leaves no half project and no temporary folder.
+- `ow new <file>` and `ow fmt -w` write through a temporary file and a rename: a failed write keeps the old file as it was, and a read-only file gives a clear message.
 
 - The wrapper no longer reads `${` in file and folder names as string interpolation: the translator and `ow compile` write `\${`, so a project in a folder named `café ${x}` works.
 - Wrapper fields with non-ASCII text (`let project = "café"`) are read as UTF-8: before, every byte became a separate character and `ow run` could not find the project folder.

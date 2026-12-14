@@ -31,7 +31,7 @@ fail() {
   exit 1
 }
 
-commands="new check run fmt compile verify info languages"
+commands="new check run fmt compile verify info languages clean"
 blocks=0
 ran=0
 skipped=0

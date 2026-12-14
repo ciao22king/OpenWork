@@ -64,6 +64,14 @@ print -7 % 3
 
 `+` on two texts joins them. `str(value)` turns a value into text.
 
+A long chain of operators is fine: `1 + 1 + 1 + ...` with a thousand terms is
+not nesting, and the nesting limit does not apply to it. Chains up to 4096
+operators are accepted.
+
+```ow
+print 1 + 2 + 3 + 4 + 5 + 6 + 7 + 8 + 9 + 10
+```
+
 ## String interpolation
 
 Inside a string, `${...}` is the value of the expression, turned into text the same way `str()` does it.
@@ -255,3 +263,11 @@ try {
 | `env(name)` | text | value of the environment variable, or empty text | argument is not text |
 | `open(path)` | text | `true` if the system opened the file or folder | argument is not text |
 | `read(path)` | text | file contents as text | file cannot be read |
+
+## Exit codes
+
+`ow run` returns 0 when the app ends normally, 1 when `ow` itself reports an
+error, and the code the app returns otherwise. On Linux and macOS an app
+stopped by a signal returns 128 plus the signal number, as a shell does:
+`SIGTERM` gives 143, `SIGINT` gives 130. `ow` also prints the signal name on
+standard error.

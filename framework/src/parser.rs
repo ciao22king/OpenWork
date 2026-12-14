@@ -5,6 +5,11 @@ use crate::Error;
 
 const MAX_EXPRESSION_NESTING: usize = 128;
 
+// A flat chain such as `1 + 1 + 1 + ...` is not nesting: every term sits at the
+// same level. The limit for a chain is much higher than the nesting limit, and
+// it only stops input that would need an unreasonable amount of memory.
+const MAX_CHAIN_OPERATORS: usize = 4096;
+
 #[derive(Debug, Clone)]
 pub(crate) struct Expression {
     pub(crate) kind: ExpressionKind,
@@ -887,7 +892,7 @@ impl Parser {
             if precedence < minimum_precedence {
                 break;
             }
-            if operator_count >= MAX_EXPRESSION_NESTING {
+            if operator_count >= MAX_CHAIN_OPERATORS {
                 let token = self.peek();
                 return Err(Error::at(
                     token.line,

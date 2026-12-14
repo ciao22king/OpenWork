@@ -293,3 +293,16 @@ Expected output:
 Hello, ciao!
 hello from data.txt
 ```
+
+## Clean the build cache
+
+Compiled files live in the temporary folder, one folder per project. When a
+project moves or is deleted, its folder is no longer used. `ow clean` removes
+those folders; `--dry-run` lists them and removes nothing.
+
+```sh
+ow new example --lang python
+ow compile example
+ow run example.ow -- ciao
+ow clean --dry-run
+```

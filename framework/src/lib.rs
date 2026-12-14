@@ -636,9 +636,23 @@ if n == 1 {
         let unary = format!("print {}true", "!".repeat(129));
         let error = check(&unary).unwrap_err();
         assert!(error.message.contains("expression nesting limit"));
+    }
 
-        let binary = format!("print {}", vec!["1"; 130].join(" + "));
-        let error = check(&binary).unwrap_err();
+    #[test]
+    fn accepts_a_long_flat_chain() {
+        // `1 + 1 + ...` is a chain, not nesting: the terms sit side by side and
+        // the old limit of 128 refused it for no good reason.
+        let source = format!("print {}", vec!["1"; 300].join(" + "));
+        check(&source).unwrap();
+        let mut output = Vec::new();
+        run(&source, &mut output).unwrap();
+        assert_eq!(String::from_utf8(output).unwrap(), "300\n");
+    }
+
+    #[test]
+    fn refuses_an_absurdly_long_chain_with_a_clear_error() {
+        let source = format!("print {}", vec!["1"; 5000].join(" + "));
+        let error = check(&source).unwrap_err();
         assert!(error.message.contains("expression nesting limit"));
     }
 

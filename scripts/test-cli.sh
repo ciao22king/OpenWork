@@ -300,4 +300,82 @@ for name in hello loops for strings functions lists; do
   "$OW" run "$ROOT/examples/$name.ow" >/dev/null || fail "run examples/$name.ow"
 done
 
+# Options of `run` combine, and a wrong option says what to do.
+"$OW" run --show-command --time hello.ow >/dev/null 2>&1 ||
+  fail "run --show-command --time does not work"
+if "$OW" run --nope hello.ow >/dev/null 2>flags.txt; then
+  fail "run accepts an unknown option"
+fi
+grep -q 'unknown option `--nope`' flags.txt || fail "run does not name the unknown option"
+grep -q 'ow --help' flags.txt || fail "run does not point at the help"
+if "$OW" run hello.ow other.ow >/dev/null 2>two.txt; then
+  fail "run accepts two files"
+fi
+grep -q 'after `--`' two.txt || fail "run does not explain where app arguments go"
+
+# An empty file is a valid, silent app.
+: >empty.ow
+"$OW" run empty.ow >empty.txt 2>&1 || fail "run an empty app"
+[ -s empty.txt ] && fail "an empty app writes output"
+
+# A file name with spaces and accents works, with and without --write.
+printf 'if true {\nprint "café"\n}\n' >"naïve café.ow"
+"$OW" run "naïve café.ow" | grep -q 'café' || fail "run a file with a unicode name"
+"$OW" fmt -w "naïve café.ow" >/dev/null || fail "fmt -w a file with a unicode name"
+grep -q '  print "café"' "naïve café.ow" || fail "fmt -w does not format the file"
+case "$(ls -A)" in
+  *".tmp-"*) fail "fmt -w leaves a temporary file behind" ;;
+esac
+
+# A long path works.
+deep="a-very-long-folder-name/another-long-folder-name/yet-another-long-folder-name"
+mkdir -p "$deep"
+printf 'print "deep"\n' >"$deep/deep.ow"
+"$OW" run "$deep/deep.ow" | grep -q deep || fail "run a file in a deep path"
+"$OW" check "$deep/deep.ow" >/dev/null || fail "check a file in a deep path"
+
+# A big file runs and prints every line.
+i=0
+: >big.ow
+while [ "$i" -lt 4000 ]; do
+  echo "print $i" >>big.ow
+  i=$((i + 1))
+done
+"$OW" run big.ow >big.txt || fail "run a big file"
+[ "$(wc -l <big.txt | tr -d ' ')" = "4000" ] || fail "a big file loses lines"
+grep -q '^3999$' big.txt || fail "a big file does not reach the last line"
+
+# Standard input with nothing in it is an empty app, not an error.
+"$OW" run - </dev/null >/dev/null || fail "run from a closed standard input"
+
+# `new` refuses a folder that holds files and leaves nothing behind.
+mkdir -p taken
+printf 'keep\n' >taken/keep.txt
+if "$OW" new taken --lang python >/dev/null 2>taken.txt; then
+  fail "new writes into a folder that is not empty"
+fi
+grep -q 'not empty' taken.txt || fail "new does not say the folder is not empty"
+[ "$(ls -A taken)" = "keep.txt" ] || fail "new changes a folder it refuses"
+
+# The cache of a project that is gone is cleaned.
+"$OW" clean --dry-run >clean.txt || fail "clean --dry-run"
+grep -q 'cache folders' clean.txt || fail "clean does not report what it found"
+
+# A process stopped by a signal reports 128 plus the signal number.
+case "$(uname -s)" in
+  MINGW* | MSYS* | CYGWIN*) ;;
+  *)
+    rm -rf sig-project
+    "$OW" new sig-project --lang shell >/dev/null
+    printf '#!/bin/sh\nkill -TERM $$\n' >sig-project/main.sh
+    "$OW" compile sig-project >/dev/null
+    set +e
+    "$OW" run sig-project.ow >/dev/null 2>sig.txt
+    code=$?
+    set -e
+    [ "$code" = "143" ] || fail "a signal gives $code instead of 143"
+    grep -q 'SIGTERM' sig.txt || fail "the signal message does not name SIGTERM"
+    ;;
+esac
+
 echo "All CLI checks passed."
