@@ -55,12 +55,15 @@ says what it checks:
   `ow doctor --allow-missing` and never fails the job.
 - `macOS`: the macOS checks that are not per language: the Rust tests, the
   release build with its artifact, and `setup.sh`.
-- `macOS languages (<list>)`: three jobs, each running three or four languages
-  through the reusable workflow [.github/workflows/language.yml](.github/workflows/language.yml).
+- `macOS languages (<list>)`: three jobs, each running four languages through
+  the reusable workflow [.github/workflows/language.yml](.github/workflows/language.yml).
   A public repository gets only a few macOS runners at the same time, and a job
   per language waited in the queue until GitHub cancelled it, so each job
-  covers a small group and its name lists the languages it runs. A red job says
-  which group broke; the log groups say which language.
+  covers a small group and its name lists the languages it runs. The three jobs
+  run one after another (`needs`), because the macOS runners arrive one at a
+  time and a job that waits more than fifteen minutes for a runner is
+  cancelled; a red group still lets the next group report, and the log groups
+  say which language failed.
 - `test, one thread`: the same tests with `--test-threads=1`, and the tests
   that share a project folder three times in a row.
 - `coverage`: `cargo llvm-cov` for Rust and `go test -coverprofile` for Go.

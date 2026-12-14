@@ -585,22 +585,41 @@ jobs:
         if: always()
         run: rm -rf target "${TMPDIR:-/tmp}/openwork" "${TMPDIR:-/tmp}"/ow-lang.*
 
-  macos-languages:
+  macos-languages-1:
     # Three or four languages per job: a public repository gets only a few
     # macOS runners at once, and a job per language waited in the queue until
-    # GitHub cancelled it. The job name lists what it runs.
-    name: macOS languages (${{ matrix.langs }})
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - langs: python,javascript,ruby,perl
-          - langs: php,go,c,cpp
-          - langs: rust,lua,shell,swift
+    # GitHub cancelled it. The job name lists what it runs, so a red job still
+    # says which language broke.
+    #
+    # The three calls run one after another, not at the same time: the macOS
+    # runners of this repository are handed out one at a time, and a job that
+    # waits more than fifteen minutes for a runner is cancelled. Waiting for
+    # the previous call keeps every job in the queue for a few minutes at most.
+    name: macOS languages (python,javascript,ruby,perl)
     uses: ./.github/workflows/language.yml
     with:
       os: macos-latest
-      langs: ${{ matrix.langs }}
+      langs: python,javascript,ruby,perl
+
+  macos-languages-2:
+    name: macOS languages (php,go,c,cpp)
+    needs: macos-languages-1
+    # `!cancelled()` and not `success()`: a red group still lets the next
+    # group report its languages.
+    if: ${{ !cancelled() }}
+    uses: ./.github/workflows/language.yml
+    with:
+      os: macos-latest
+      langs: php,go,c,cpp
+
+  macos-languages-3:
+    name: macOS languages (rust,lua,shell,swift)
+    needs: macos-languages-2
+    if: ${{ !cancelled() }}
+    uses: ./.github/workflows/language.yml
+    with:
+      os: macos-latest
+      langs: rust,lua,shell,swift
 
   sdks:
     # Dart and Kotlin need an SDK, so they share one job that caches the
@@ -1079,7 +1098,9 @@ jobs:
       - c-core
       - languages
       - macos
-      - macos-languages
+      - macos-languages-1
+      - macos-languages-2
+      - macos-languages-3
       - sdks
       - swift
       - e2e
