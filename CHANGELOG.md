@@ -42,7 +42,7 @@
 - Java: `static void main`, `public static void main` and `public static final void main` all count as the entry point, in `ow compile` and in `ow run`.
 - C#: with several `.csproj` files the one named like the folder is built (alphabetical order could build the wrong project). When none matches, the error lists them and says to rename one to `<folder>.csproj`.
 - Coverage gates raised to 76.0% for Rust and 49.0% for Go, and the Go measurement now uses `-coverpkg=./...` so the translator behind `cmd/ow-translate` is counted.
-- The macOS language matrix also runs `java` and `perl`.
+- The macOS language checks run in one job, one language after another (python, javascript, rust, c, cpp, go, shell, java, perl): a public repository gets only a few macOS runners at the same time, and a matrix of ten jobs waited until GitHub cancelled it.
 - The C# and C runners check for their tool only when a build is needed, so a run from the cache starts one process fewer.
 
 ### Fixed

@@ -64,7 +64,9 @@ says what it checks:
 - `c core`: the C core with `-Wall -Wextra -Werror -pedantic` on GCC and
   Clang, and its tests under AddressSanitizer and UndefinedBehaviorSanitizer.
 - `lang <language>`: one job for each of the sixteen languages that need no
-  large download, on Ubuntu, and ten of them on macOS too. Each job creates
+  large download, on Ubuntu; nine of them also run on macOS, one after another
+  in a single job, because a public repository gets only a few macOS runners at
+  the same time. Each job creates
   a project with `ow new`, compiles it, runs it with arguments, checks the
   exit code, a broken source and a second run from the cache. `sdks` runs Dart
   and Kotlin, `swift` runs Swift on Linux.

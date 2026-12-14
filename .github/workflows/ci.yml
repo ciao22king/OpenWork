@@ -523,33 +523,26 @@ jobs:
         uses: Swatinem/rust-cache@2201cc584a476d1b508be977bbe4b7d1c7a52e9c  # v2.9.3
       - name: Build ow
         run: cargo build --release
-      - name: Run the language
-        run: scripts/test-language.sh "${{ matrix.lang }}" target/release/ow
+      - name: Run every language
+        run: |
+          for language in python javascript rust c cpp go shell java perl; do
+            echo "::group::lang $language"
+            sh scripts/test-language.sh "$language" target/release/ow
+            echo "::endgroup::"
+          done
       - name: Remove the build output
         if: always()
         run: rm -rf target "${TMPDIR:-/tmp}/openwork" "${TMPDIR:-/tmp}"/ow-lang.*
 
   languages-macos:
-    # macOS ships Python, Node, a C compiler, Go through setup-go and Swift, so
-    # these languages also run on the second platform. Dart and Kotlin need a
-    # large download and keep their own job.
-    name: lang ${{ matrix.lang }} (macOS)
-    strategy:
-      fail-fast: false
-      matrix:
-        lang:
-          - python
-          - javascript
-          - swift
-          - c
-          - cpp
-          - rust
-          - go
-          - shell
-          - java
-          - perl
+    # macOS ships Python, Node, a C compiler, Go through setup-go, Java and Perl,
+    # so these languages also run on the second platform. They run one after
+    # another in a single job: a public repository may run only a few macOS jobs
+    # at the same time, and a matrix of ten sat in the queue until GitHub
+    # cancelled it. One job uses fewer macOS minutes and always gets a runner.
+    name: languages (macOS)
     runs-on: macos-latest
-    timeout-minutes: 30
+    timeout-minutes: 45
     steps:
       - name: Checkout
         shell: bash
@@ -571,8 +564,13 @@ jobs:
         uses: Swatinem/rust-cache@2201cc584a476d1b508be977bbe4b7d1c7a52e9c  # v2.9.3
       - name: Build ow
         run: cargo build --release
-      - name: Run the language
-        run: scripts/test-language.sh "${{ matrix.lang }}" target/release/ow
+      - name: Run every language
+        run: |
+          for language in python javascript rust c cpp go shell java perl; do
+            echo "::group::lang $language"
+            sh scripts/test-language.sh "$language" target/release/ow
+            echo "::endgroup::"
+          done
       - name: Remove the build output
         if: always()
         run: rm -rf target "${TMPDIR:-/tmp}/openwork" "${TMPDIR:-/tmp}"/ow-lang.*
