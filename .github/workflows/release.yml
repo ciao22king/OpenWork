@@ -44,7 +44,7 @@ jobs:
       - name: Add MinGW to PATH (Windows only)
         if: matrix.os == 'windows-latest'
         shell: bash
-        run: echo "C:/msys64/mingw64/bin" >> $GITHUB_PATH
+        run: echo "C:/msys64/mingw64/bin" >> "$GITHUB_PATH"
       - name: Build Rust runner (fuses the Go translator)
         shell: bash
         run: |

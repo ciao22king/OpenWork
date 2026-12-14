@@ -81,7 +81,7 @@ write_broken_source() {
     ruby) printf 'def build(\n' >"$dir/main.rb" ;;
     perl) printf 'sub build {\n' >"$dir/main.pl" ;;
     php) printf '<?php function build(\n' >"$dir/main.php" ;;
-    java) printf 'public class Main { this is not Java }\n' >"$dir/Main.java" ;;
+    java) printf 'public class Main { public static void main(String[] a) { this is not Java } }\n' >"$dir/Main.java" ;;
     kotlin) printf 'fun main( {\n' >"$dir/Main.kt" ;;
     csharp) write_csproj "$dir"; printf 'class Program { static void Main( { } }\n' >"$dir/Program.cs" ;;
     swift) printf 'func build(\n' >"$dir/main.swift" ;;

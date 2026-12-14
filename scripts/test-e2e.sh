@@ -33,7 +33,7 @@ line() {
 
 # A folder name with spaces, accents, brackets, an ampersand and a dollar.
 # The dollar and the braces are special for .ow string interpolation too.
-first="$work/città più (1) & \${x}"
+first="$work/naïve café (1) & \${x}"
 second="$work/moved here [2] \$y"
 mkdir -p "$first" "$second"
 

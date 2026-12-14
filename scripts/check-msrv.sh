@@ -22,7 +22,9 @@ grep -q "Rust $declared" README.md ||
   fail "README.md does not name Rust $declared as the oldest version"
 
 if [ -n "${WORKFLOW_MSRV:-}" ]; then
-  [ "$WORKFLOW_MSRV" = "$declared" ] ||
+  # Cargo writes `1.70`, a toolchain name is `1.70.0`: compare the same thing.
+  wanted=${WORKFLOW_MSRV%.0}
+  [ "$wanted" = "$declared" ] ||
     fail "the workflow builds with Rust $WORKFLOW_MSRV, the crates need $declared"
 fi
 
