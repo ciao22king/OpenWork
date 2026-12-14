@@ -51,6 +51,22 @@ when available in Termux.)
 - `termux-open` is used to open files; it may not be present on every
   device.
 
+## Phone-friendly build
+
+`scripts/termux-install.sh` prints a profile line such as
+`phone profile: aarch64, 4 cores, 3.6 GB RAM, 9.1 GB free` and adapts the build:
+
+- `jobs` is 1 below 2 GB RAM, 2 below 4 GB, otherwise up to 4 (or `nproc`).
+- Release debug info is off, the binary is stripped, and codegen units are 16.
+  LTO is not set to fat.
+- The build fails early below 1 GB RAM or 3 GB free in `$HOME`.
+- `termux-wake-lock` keeps the phone awake; keep it charging.
+
+Flags: `--update` (git pull --ff-only then rebuild), `--jobs N` (override
+parallelism). Also `OW_JOBS` env var overrides parallelism.
+
+On a mid-range phone expect roughly 20-40 minutes for the first build.
+
 ## Update
 
 ```sh
