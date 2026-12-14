@@ -181,12 +181,14 @@ fn execute(args: &[String]) -> Result<i32, String> {
                         | "fmt"
                         | "languages"
                         | "clean"
+                        | "doctor"
                 ) =>
         {
             print_command_help(command);
             Ok(0)
         }
         [command, rest @ ..] if command == "run" => run_command(rest),
+        [command, rest @ ..] if command == "doctor" => doctor_command(rest),
         [command] if command == "clean" => clean_cache(false),
         [command, flag] if command == "clean" && flag == "--dry-run" => clean_cache(true),
         [command, files @ ..] if command == "check" && !files.is_empty() => check_files(files),
@@ -3682,6 +3684,216 @@ fn run_probe(probe: &[&str]) -> bool {
         .unwrap_or(false)
 }
 
+/// The short name of a language, as `--lang` writes it.
+fn language_slug(row: &LanguageRow) -> String {
+    match row.name {
+        "C#" => "csharp".to_owned(),
+        "C++" => "cpp".to_owned(),
+        other => other.to_lowercase(),
+    }
+}
+
+/// The first line a tool prints about itself, or an empty text when the tool
+/// is not there. Both streams are read: some tools write the version on
+/// standard error.
+fn tool_version(probe: &[&str]) -> Option<String> {
+    if probe.is_empty() {
+        return None;
+    }
+    let output = std::process::Command::new(probe[0])
+        .args(&probe[1..])
+        .stdin(std::process::Stdio::null())
+        .output()
+        .ok()?;
+    for stream in [&output.stdout[..], &output.stderr[..]] {
+        let Ok(text) = std::str::from_utf8(stream) else {
+            continue;
+        };
+        if let Some(line) = text.lines().map(str::trim).find(|line| !line.is_empty()) {
+            let mut line = line.to_owned();
+            if line.chars().count() > 60 {
+                line = line.chars().take(60).collect::<String>() + "...";
+            }
+            return Some(line);
+        }
+    }
+    Some(String::new())
+}
+
+/// One line of the `ow doctor` report.
+#[derive(Debug)]
+struct DoctorEntry {
+    language: String,
+    tool: String,
+    found: bool,
+    version: String,
+    install: String,
+}
+
+/// Check every language, or the one the user asked for.
+fn doctor_entries(only: Option<&str>) -> Result<Vec<DoctorEntry>, String> {
+    if let Some(only) = only {
+        let wanted = only.trim().to_lowercase();
+        if !LANGUAGES
+            .iter()
+            .any(|row| language_slug(row) == wanted || row.name.eq_ignore_ascii_case(&wanted))
+        {
+            let names: Vec<String> = LANGUAGES.iter().map(language_slug).collect();
+            return Err(format!(
+                "unknown language `{only}`: use one of {}",
+                names.join(", ")
+            ));
+        }
+    }
+    let mut entries = Vec::new();
+    for row in LANGUAGES {
+        let slug = language_slug(row);
+        if let Some(only) = only {
+            if !slug.eq_ignore_ascii_case(only.trim())
+                && !row.name.eq_ignore_ascii_case(only.trim())
+            {
+                continue;
+            }
+        }
+        let found = probe_found(row);
+        let version = row
+            .probes
+            .first()
+            .and_then(|probe| tool_version(probe))
+            .unwrap_or_default();
+        entries.push(DoctorEntry {
+            language: slug,
+            tool: row.tool.to_owned(),
+            found,
+            version,
+            install: row.install.to_owned(),
+        });
+    }
+    Ok(entries)
+}
+
+/// The JSON report, for scripts.
+fn doctor_json(entries: &[DoctorEntry]) -> String {
+    let mut body = String::from("{\"languages\":[");
+    for (index, entry) in entries.iter().enumerate() {
+        if index > 0 {
+            body.push(',');
+        }
+        body.push_str(&format!(
+            "{{\"language\":\"{}\",\"tool\":\"{}\",\"status\":\"{}\",\"version\":\"{}\",\"install\":\"{}\"}}",
+            escape_json(&entry.language),
+            escape_json(&entry.tool),
+            if entry.found { "found" } else { "missing" },
+            escape_json(&entry.version),
+            escape_json(&entry.install)
+        ));
+    }
+    let missing = entries.iter().filter(|entry| !entry.found).count();
+    body.push_str(&format!(
+        "],\"found\":{},\"missing\":{}}}",
+        entries.len() - missing,
+        missing
+    ));
+    body
+}
+
+/// `ow doctor`: say for every language whether its tool is there, which
+/// version it is and how to install it when it is missing.
+fn doctor_command(args: &[String]) -> Result<i32, String> {
+    let mut json = false;
+    let mut allow_missing = false;
+    let mut only: Option<String> = None;
+    let mut index = 0;
+    while index < args.len() {
+        match args[index].as_str() {
+            "--json" => json = true,
+            "--allow-missing" => allow_missing = true,
+            "--lang" => {
+                index += 1;
+                let Some(value) = args.get(index) else {
+                    return Err(
+                        "`--lang` needs a language: for example `ow doctor --lang python`".to_owned(),
+                    );
+                };
+                only = Some(value.clone());
+            }
+            other => {
+                return Err(format!(
+                    "unknown option `{other}` for `doctor`: known options are --json, --lang <language> and --allow-missing. Run `ow doctor --help` to see the usage"
+                ))
+            }
+        }
+        index += 1;
+    }
+    let entries = doctor_entries(only.as_deref())?;
+    if json {
+        out_line(doctor_json(&entries));
+    } else {
+        // Colour only on a terminal that can show it, so a pipe stays plain.
+        let colour = io::stdout().is_terminal()
+            && env::var_os("NO_COLOR").is_none()
+            && env::var("TERM").map(|term| term != "dumb").unwrap_or(false);
+        let (green, red, reset) = if colour {
+            ("\u{1b}[32m", "\u{1b}[31m", "\u{1b}[0m")
+        } else {
+            ("", "", "")
+        };
+        for entry in &entries {
+            if entry.found {
+                let version = if entry.version.is_empty() {
+                    "version unknown".to_owned()
+                } else {
+                    entry.version.clone()
+                };
+                out_line(format_args!(
+                    "{:<12} {}ok{}        {:<30} ({})",
+                    entry.language, green, reset, version, entry.tool
+                ));
+            } else {
+                out_line(format_args!(
+                    "{:<12} {}missing{}   install: {}",
+                    entry.language, red, reset, entry.install
+                ));
+            }
+        }
+        let missing: Vec<&str> = entries
+            .iter()
+            .filter(|entry| !entry.found)
+            .map(|entry| entry.language.as_str())
+            .collect();
+        if missing.is_empty() {
+            out_line(format_args!(
+                "\n{} of {} tools found: everything is ready.",
+                entries.len(),
+                entries.len()
+            ));
+        } else {
+            out_line(format_args!(
+                "\n{} of {} tools found. Missing: {}",
+                entries.len() - missing.len(),
+                entries.len(),
+                missing.join(", ")
+            ));
+        }
+    }
+    let code = doctor_status(&entries, allow_missing);
+    if code != 0 && !json {
+        eprintln!(
+            "ow: a tool is missing: install it, or run `ow doctor --allow-missing` to report without failing"
+        );
+    }
+    Ok(code)
+}
+
+/// 1 when a tool is missing and the user did not allow that, 0 otherwise.
+fn doctor_status(entries: &[DoctorEntry], allow_missing: bool) -> i32 {
+    if entries.iter().any(|entry| !entry.found) && !allow_missing {
+        1
+    } else {
+        0
+    }
+}
+
 fn languages_command(json: bool, wide: bool) -> Result<i32, String> {
     let mut missing = Vec::new();
     if json {
@@ -3880,6 +4092,24 @@ fn print_command_help(command: &str) {
              Example:\n\
              ow languages --wide\n"
         }
+        "doctor" => {
+            "ow doctor [--json] [--lang <language>] [--allow-missing]\n\
+             \n\
+             Check the environment: for every one of the nineteen languages, say whether its\n\
+             tool is there, which version it is, and how to install it when it is missing.\n\
+             \n\
+             Options:\n\
+             --json          Print the report as JSON, for a script\n\
+             --lang <lang>   Check one language only, for example `--lang python`\n\
+             --allow-missing Exit 0 even when a tool is missing\n\
+             \n\
+             Without --allow-missing the command exits 1 when a tool is missing.\n\
+             \n\
+             Examples:\n\
+             ow doctor\n\
+             ow doctor --lang python\n\
+             ow doctor --json --allow-missing\n"
+        }
         "clean" => {
             "ow clean [--dry-run]\n\
              \n\
@@ -3917,6 +4147,7 @@ USAGE:\n\
   ow compile <directory> [-o <file.ow>] [--force] Create the .ow wrapper and its certificate\n\
   ow fmt <file.ow> [-w]                      Format an app (write in place with -w)\n\
   ow clean [--dry-run]                  Remove build cache folders whose project is gone\n\
+  ow doctor [--json] [--lang <language>] Check every language tool, version and install steps\n\
   ow --version                          Show version\n\
   ow --help                             Show this help\n\
 \n\
@@ -3959,10 +4190,11 @@ mod tests {
     }
     use super::{
         acquire_build_lock_with_timeout, build_needed, checked_exit_code, collect_sources,
-        create_project, execute, format_file, format_source, is_main_method_line, java_main_class,
-        parse_let, parse_run_options, print_command_help, project_name, prune_stale_cache,
-        quote_wrapper, report, signal_name, status_code, validate_extension, write_atomic,
-        write_build_stamp, RunOptions,
+        create_project, doctor_command, doctor_entries, doctor_json, doctor_status, execute,
+        format_file, format_source, is_main_method_line, java_main_class, parse_let,
+        parse_run_options, print_command_help, project_name, prune_stale_cache, quote_wrapper,
+        report, signal_name, status_code, validate_extension, write_atomic, write_build_stamp,
+        DoctorEntry, RunOptions, LANGUAGES,
     };
     use std::path::Path;
 
@@ -4661,6 +4893,133 @@ mod tests {
         ] {
             assert!(!is_main_method_line(line), "{line}");
         }
+    }
+
+    #[test]
+    fn doctor_reports_every_language() {
+        let entries = doctor_entries(None).unwrap();
+        assert_eq!(entries.len(), LANGUAGES.len());
+        let mut seen = std::collections::HashSet::new();
+        for entry in &entries {
+            assert!(!entry.language.is_empty());
+            assert!(!entry.tool.is_empty(), "{} has no tool", entry.language);
+            assert!(
+                !entry.install.is_empty(),
+                "{} has no install steps",
+                entry.language
+            );
+            assert!(
+                seen.insert(entry.language.clone()),
+                "{} twice",
+                entry.language
+            );
+        }
+        for expected in [
+            "python",
+            "javascript",
+            "csharp",
+            "cpp",
+            "r",
+            "swift",
+            "shell",
+        ] {
+            assert!(
+                seen.contains(expected),
+                "{expected} is missing from the report"
+            );
+        }
+    }
+
+    #[test]
+    fn doctor_filters_one_language() {
+        let entries = doctor_entries(Some("python")).unwrap();
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0].language, "python");
+        // The display name works too, in any case.
+        let entries = doctor_entries(Some("Python")).unwrap();
+        assert_eq!(entries.len(), 1);
+        let entries = doctor_entries(Some("csharp")).unwrap();
+        assert_eq!(entries[0].language, "csharp");
+    }
+
+    #[test]
+    fn doctor_rejects_an_unknown_language() {
+        let error = doctor_entries(Some("cobol")).unwrap_err();
+        assert!(error.contains("unknown language `cobol`"), "{error}");
+        assert!(error.contains("python"), "{error}");
+    }
+
+    #[test]
+    fn doctor_json_has_the_fields_a_script_reads() {
+        let entries = doctor_entries(Some("python")).unwrap();
+        let json = doctor_json(&entries);
+        for want in [
+            "\"languages\":",
+            "\"language\":\"python\"",
+            "\"tool\":",
+            "\"status\":",
+            "\"version\":",
+            "\"install\":",
+            "\"found\":",
+            "\"missing\":",
+        ] {
+            assert!(json.contains(want), "missing {want} in {json}");
+        }
+        assert!(json.ends_with('}'));
+    }
+
+    #[test]
+    fn doctor_exits_one_only_when_a_tool_is_missing() {
+        let found = DoctorEntry {
+            language: "python".to_owned(),
+            tool: "python3".to_owned(),
+            found: true,
+            version: "3.12".to_owned(),
+            install: "install it".to_owned(),
+        };
+        let missing = DoctorEntry {
+            found: false,
+            ..DoctorEntry {
+                language: "ruby".to_owned(),
+                tool: "ruby".to_owned(),
+                found: true,
+                version: String::new(),
+                install: "brew install ruby".to_owned(),
+            }
+        };
+        assert_eq!(doctor_status(std::slice::from_ref(&found), false), 0);
+        assert_eq!(doctor_status(std::slice::from_ref(&missing), false), 1);
+        assert_eq!(doctor_status(std::slice::from_ref(&missing), true), 0);
+        assert_eq!(doctor_status(&[found, missing], true), 0);
+    }
+
+    #[test]
+    fn doctor_options_say_what_to_do_when_they_are_wrong() {
+        let error = doctor_command(&["--nope".to_owned()]).unwrap_err();
+        assert!(error.contains("unknown option `--nope`"), "{error}");
+        assert!(error.contains("ow doctor --help"), "{error}");
+        let error = doctor_command(&["--lang".to_owned()]).unwrap_err();
+        assert!(error.contains("needs a language"), "{error}");
+        let error = doctor_command(&["--lang".to_owned(), "cobol".to_owned()]).unwrap_err();
+        assert!(error.contains("unknown language"), "{error}");
+    }
+
+    #[test]
+    fn doctor_runs_with_allow_missing_and_with_json() {
+        assert_eq!(
+            execute(&["doctor".to_owned(), "--allow-missing".to_owned()]),
+            Ok(0)
+        );
+        assert_eq!(
+            execute(&[
+                "doctor".to_owned(),
+                "--json".to_owned(),
+                "--allow-missing".to_owned(),
+                "--lang".to_owned(),
+                "python".to_owned(),
+            ]),
+            Ok(0)
+        );
     }
 
     #[test]

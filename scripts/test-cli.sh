@@ -378,4 +378,22 @@ case "$(uname -s)" in
     ;;
 esac
 
+# `ow doctor` reports the environment and never crashes.
+"$OW" doctor --allow-missing >doctor.txt || fail "doctor --allow-missing exits 1"
+grep -q 'tools found' doctor.txt || fail "doctor does not summarize the tools"
+"$OW" doctor --lang python >doctor-python.txt ||
+  fail "doctor --lang python exits 1 on this machine"
+grep -q '^python ' doctor-python.txt || fail "doctor --lang python does not name python"
+if "$OW" doctor --lang cobol >/dev/null 2>doctor-bad.txt; then
+  fail "doctor accepts an unknown language"
+fi
+grep -q 'unknown language' doctor-bad.txt || fail "doctor does not name the unknown language"
+if "$OW" doctor --nope >/dev/null 2>doctor-flag.txt; then
+  fail "doctor accepts an unknown option"
+fi
+grep -q 'ow doctor --help' doctor-flag.txt || fail "doctor does not point at its help"
+"$OW" doctor --json --allow-missing >doctor.json || fail "doctor --json exits 1"
+grep -q '"languages"' doctor.json || fail "doctor --json has no languages field"
+grep -q '"missing"' doctor.json || fail "doctor --json has no missing field"
+
 echo "All CLI checks passed."

@@ -4,6 +4,9 @@
 
 ### Added
 
+- `ow doctor [--json] [--lang <language>] [--allow-missing]`: checks the tool of all nineteen languages, prints the version it found or the install steps, and exits 1 when a tool is missing. `--json` prints a report for a script, `--lang` checks one language, `--allow-missing` keeps exit 0. Colour appears only on a terminal.
+- Go unit tests call the internal functions of the translator directly: every extension, the startup file of every language with its error case, the C# and Java rules, `Wrapper`, `quote`, `sanitizeComment`, `projectName` and `Generate`. `ow-translate` has a `run(args, stdout, stderr) int` function, so its argument parser is tested in the same process. Go coverage with `-coverpkg=./...` rose from 50.1% to 89.2%.
+- `.github/workflows/language.yml` is a reusable workflow (`workflow_call`) that runs a group of languages on one runner; `ci.yml` calls it three times for macOS.
 - `ow clean [--dry-run]`: removes the build cache folders of projects that moved or were deleted and prints how many it removed. `ow run` still prunes those folders on its own.
 - `scripts/bench.sh`: prints how long `ow run` takes with a cold cache and with a warm cache, for one language, and summarizes the numbers.
 - README sections "Performance" (measured numbers) and "Troubleshooting" (the common errors and what to do), and in `docs/examples.md` a session for `ow clean`.
@@ -42,7 +45,9 @@
 - Java: `static void main`, `public static void main` and `public static final void main` all count as the entry point, in `ow compile` and in `ow run`.
 - C#: with several `.csproj` files the one named like the folder is built (alphabetical order could build the wrong project). When none matches, the error lists them and says to rename one to `<folder>.csproj`.
 - Coverage gates raised to 76.0% for Rust and 49.0% for Go, and the Go measurement now uses `-coverpkg=./...` so the translator behind `cmd/ow-translate` is counted.
-- The macOS language checks run in one job, one language after another (python, javascript, rust, c, cpp, go, shell, java, perl): a public repository gets only a few macOS runners at the same time, and a matrix of ten jobs waited until GitHub cancelled it.
+- The macOS language checks run in three jobs of three or four languages each (python, javascript, ruby, perl / php, go, c, cpp / rust, lua, shell, swift), through the reusable workflow. A public repository gets only a few macOS runners at the same time, and a job per language waited in the queue until GitHub cancelled it; the job name lists the languages, so a red job still says which group broke.
+- The Go coverage gate is 88.0, just below the measured 89.2%, and the workflow says how the number was taken.
+- The `test` job on Ubuntu runs `ow doctor --allow-missing` as an informational step that cannot fail the job.
 - The C# and C runners check for their tool only when a build is needed, so a run from the cache starts one process fewer.
 
 ### Fixed

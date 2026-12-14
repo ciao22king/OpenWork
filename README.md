@@ -51,20 +51,25 @@ says what it checks:
   job checks that the crates and the README name the same version.
 - `test` (Ubuntu, Windows): `cargo test --workspace --all-features`, the
   release build, every command end to end, the Go race tests and the sample
-  project. A skipped test fails the job on Ubuntu.
-- `macOS`: everything that needs macOS in one job, one step after another: the
-  Rust tests, the nine languages, the release build with its artifact, and
-  `setup.sh`. A public repository gets only a few macOS runners at the same
-  time, and separate macOS jobs waited in the queue until GitHub cancelled
-  them; one job always gets a runner.
+  project. A skipped test fails the job on Ubuntu. On Ubuntu one step runs
+  `ow doctor --allow-missing` and never fails the job.
+- `macOS`: the macOS checks that are not per language: the Rust tests, the
+  release build with its artifact, and `setup.sh`.
+- `macOS languages (<list>)`: three jobs, each running three or four languages
+  through the reusable workflow [.github/workflows/language.yml](.github/workflows/language.yml).
+  A public repository gets only a few macOS runners at the same time, and a job
+  per language waited in the queue until GitHub cancelled it, so each job
+  covers a small group and its name lists the languages it runs. A red job says
+  which group broke; the log groups say which language.
 - `test, one thread`: the same tests with `--test-threads=1`, and the tests
   that share a project folder three times in a row.
 - `coverage`: `cargo llvm-cov` for Rust and `go test -coverprofile` for Go.
   The job fails under the gate and uploads the report as an artifact. The Go
   measurement uses `-coverpkg=./...`, so the translator behind
-  `cmd/ow-translate` counts too. The gate is in the `RUST_MIN_COVERAGE`
-  (76.0) and `GO_MIN_COVERAGE` (49.0) variables at the top of the workflow;
-  raise them when the numbers rise.
+  `cmd/ow-translate` counts too, and its unit tests call the internal functions
+  directly. The gate is in the `RUST_MIN_COVERAGE` (76.0) and
+  `GO_MIN_COVERAGE` (88.0) variables at the top of the workflow; raise them
+  when the numbers rise.
 - `go`: `gofmt -l`, `go vet`, `go build`, `go test -race` and `govulncheck`.
 - `c core`: the C core with `-Wall -Wextra -Werror -pedantic` on GCC and
   Clang, and its tests under AddressSanitizer and UndefinedBehaviorSanitizer.
@@ -113,6 +118,26 @@ sh scripts/check-docs.sh target/debug/ow
 sh scripts/check-repo-text.sh target/debug/ow
 sh scripts/bench.sh target/release/ow c 10
 ```
+
+## Check the environment
+
+`ow doctor` checks the tool of every supported language and prints one line for
+each, with the version it found or the command that installs it:
+
+```text
+python       ok        Python 3.12.3                  (python3)
+javascript   ok        v24.22.1                       (node)
+ruby         missing   install: brew install ruby | apt-get install ruby
+go           ok        go version go1.27.5 linux/amd64 (go)
+rust         ok        rustc 1.100.1 (20ddd0171 2026-11-25) (rustc (cargo))
+
+17 of 19 tools found. Missing: ruby, kotlin
+```
+
+The command exits 1 when a tool is missing, so a script can stop early:
+`ow doctor --allow-missing` reports without failing. `--lang <language>` checks
+one language, and `--json` prints the same report as JSON for a script. Colour
+appears only on a terminal; a pipe gets plain text.
 
 ## Performance
 
@@ -183,6 +208,7 @@ ow new hello.ow
 ow new my-project --lang python
 ow check hello.ow
 ow clean --dry-run
+ow doctor
 ow check hello.ow arguments.ow
 cat app.ow | ow run - -- first-argument
 ow run hello.ow

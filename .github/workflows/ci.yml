@@ -28,7 +28,9 @@ env:
   # `cargo llvm-cov` and `go test -coverprofile`; raise them when the numbers
   # rise. The coverage job prints the current value on every run.
   RUST_MIN_COVERAGE: "76.0"
-  GO_MIN_COVERAGE: "49.0"
+  # Measured 89.2% on 2026-12-14 with `-coverpkg=./...`. The gate sits just
+  # below it, so a drop of a few lines fails the job.
+  GO_MIN_COVERAGE: "88.0"
 
 jobs:
   rust-static:
@@ -218,6 +220,13 @@ jobs:
               *) echo "Unexpected language test skip on Ubuntu:"; echo "$skipped"; exit 1 ;;
             esac
           fi
+      - name: Report the environment (informational)
+        # `ow doctor` must not fail a job: the steps above already ran the
+        # tests that need a tool, and the missing ones are reported here.
+        if: matrix.os == 'ubuntu-latest'
+        continue-on-error: true
+        shell: bash
+        run: target/release/ow doctor --allow-missing
       - name: Test every command (end to end)
         shell: bash
         run: |
@@ -527,12 +536,10 @@ jobs:
         if: always()
         run: rm -rf target "${TMPDIR:-/tmp}/openwork" "${TMPDIR:-/tmp}"/ow-lang.*
   macos:
-    # Everything that needs macOS runs here, one step after another: the Rust
-    # tests, the language checks, the release build with its artifact and
-    # setup.sh. A public repository gets only a few macOS runners at the same
-    # time, and separate macOS jobs sat in the queue until GitHub cancelled
-    # them. One job always gets a runner and uses fewer macOS minutes.
-    name: macOS (tests, languages, release, setup)
+    # The macOS checks that are not per language: the Rust tests, the release
+    # build with its artifact and setup.sh. The languages run in the
+    # `macos-languages` jobs below, which call the reusable workflow.
+    name: macOS (tests, release, setup)
     runs-on: macos-latest
     timeout-minutes: 60
     steps:
@@ -558,13 +565,6 @@ jobs:
         run: cargo test --workspace --all-features
       - name: Build ow
         run: cargo build --release
-      - name: Run every language
-        run: |
-          for language in python javascript rust c cpp go shell java perl swift; do
-            echo "::group::lang $language"
-            sh scripts/test-language.sh "$language" target/release/ow
-            echo "::endgroup::"
-          done
       - name: Run the release binary
         run: |
           target/release/ow --version
@@ -584,6 +584,23 @@ jobs:
       - name: Remove the build output
         if: always()
         run: rm -rf target "${TMPDIR:-/tmp}/openwork" "${TMPDIR:-/tmp}"/ow-lang.*
+
+  macos-languages:
+    # Three or four languages per job: a public repository gets only a few
+    # macOS runners at once, and a job per language waited in the queue until
+    # GitHub cancelled it. The job name lists what it runs.
+    name: macOS languages (${{ matrix.langs }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - langs: python,javascript,ruby,perl
+          - langs: php,go,c,cpp
+          - langs: rust,lua,shell,swift
+    uses: ./.github/workflows/language.yml
+    with:
+      os: macos-latest
+      langs: ${{ matrix.langs }}
 
   sdks:
     # Dart and Kotlin need an SDK, so they share one job that caches the
@@ -1062,6 +1079,7 @@ jobs:
       - c-core
       - languages
       - macos
+      - macos-languages
       - sdks
       - swift
       - e2e
