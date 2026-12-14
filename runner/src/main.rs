@@ -976,16 +976,18 @@ fn run_csharp_project(
     if build_needed(&marker, &inputs) {
         eprintln!("building C# project...");
         let start = Instant::now();
-        let status = std::process::Command::new("dotnet")
+        // `dotnet build` writes to stdout, but `ow run` owns stdout for the
+        // app, so the build text goes to stderr. The output is collected and
+        // then written to stderr: `Stdio::from(Stderr)` needs Rust 1.74 and
+        // this project supports 1.70.
+        let output = std::process::Command::new("dotnet")
             .arg("build")
             .arg(&csproj_path)
             .current_dir(&project_dir)
             .env("DOTNET_NOLOGO", "true")
             .env("DOTNET_CLI_TELEMETRY_OPTOUT", "1")
             .env("DOTNET_SKIP_FIRST_TIME_EXPERIENCE", "1")
-            .stdout(std::process::Stdio::from(std::io::stderr()))
-            .stderr(std::process::Stdio::inherit())
-            .status()
+            .output()
             .map_err(|error| {
                 if error.kind() == std::io::ErrorKind::NotFound {
                     missing_dotnet_message()
@@ -993,7 +995,10 @@ fn run_csharp_project(
                     format!("could not run dotnet: {error}")
                 }
             })?;
-        if !status.success() {
+        let mut build_text = io::stderr();
+        let _ = build_text.write_all(&output.stdout);
+        let _ = build_text.write_all(&output.stderr);
+        if !output.status.success() {
             return Ok(1);
         }
         let _ = fs::write(&marker, b"");
@@ -3927,25 +3932,82 @@ mod tests {
         assert!(checked_exit_code(300).unwrap_err().contains("0 to 255"));
     }
 
+    /// Give `path` the modification time of `reference`. `File::set_modified`
+    /// needs Rust 1.75 and this project supports 1.70, so the tests use the
+    /// system tool: `touch -r` on Unix, PowerShell on Windows.
+    fn copy_modified_time(reference: &Path, path: &Path) {
+        #[cfg(unix)]
+        let status = std::process::Command::new("touch")
+            .arg("-r")
+            .arg(reference)
+            .arg(path)
+            .status();
+        #[cfg(windows)]
+        let status = std::process::Command::new("powershell")
+            .arg("-NoProfile")
+            .arg("-Command")
+            .arg(format!(
+                "(Get-Item -LiteralPath '{}').LastWriteTime = (Get-Item -LiteralPath '{}').LastWriteTime",
+                path.display(),
+                reference.display()
+            ))
+            .status();
+        assert!(
+            status.map(|status| status.success()).unwrap_or(false),
+            "could not set the date of {}",
+            path.display()
+        );
+    }
+
+    /// Give `path` a date far in the past, so a lock looks abandoned.
+    fn make_modified_time_old(path: &Path) {
+        #[cfg(unix)]
+        let status = std::process::Command::new("touch")
+            .arg("-t")
+            .arg("202001010000.00")
+            .arg(path)
+            .status();
+        #[cfg(windows)]
+        let status = std::process::Command::new("powershell")
+            .arg("-NoProfile")
+            .arg("-Command")
+            .arg(format!(
+                "(Get-Item -LiteralPath '{}').LastWriteTime = [datetime]'2020-01-01T00:00:00'",
+                path.display()
+            ))
+            .status();
+        assert!(
+            status.map(|status| status.success()).unwrap_or(false),
+            "could not set the date of {}",
+            path.display()
+        );
+    }
+
     #[test]
     fn rebuilds_when_the_input_changed_without_a_newer_date() {
         let directory = std::env::temp_dir().join("openwork-stamp-test");
         let _ = std::fs::remove_dir_all(&directory);
         std::fs::create_dir_all(&directory).unwrap();
         let source = directory.join("main.py");
+        let reference = directory.join("reference");
         let binary = directory.join("app");
         std::fs::write(&source, "print(1)\n").unwrap();
+        std::fs::write(&reference, b"").unwrap();
         std::fs::write(&binary, b"").unwrap();
         write_build_stamp(&binary, std::slice::from_ref(&source));
         assert!(!build_needed(&binary, std::slice::from_ref(&source)));
 
-        // Same size, same date: only the contents differ, as on a file system
-        // with one-second timestamps.
-        let date = std::fs::metadata(&source).unwrap().modified().unwrap();
+        // Same size and the date the build recorded: only the contents
+        // differ, as on a file system with one-second timestamps.
         std::fs::write(&source, "print(2)\n").unwrap();
-        let file = std::fs::File::options().write(true).open(&source).unwrap();
-        file.set_modified(date).unwrap();
+        copy_modified_time(&reference, &source);
         assert!(build_needed(&binary, std::slice::from_ref(&source)));
+
+        // The same contents and a new date: no rebuild.
+        let stamp = write_build_stamp;
+        stamp(&binary, std::slice::from_ref(&source));
+        copy_modified_time(&source, &reference);
+        assert!(!build_needed(&binary, std::slice::from_ref(&source)));
 
         let _ = std::fs::remove_dir_all(&directory);
     }
@@ -3997,13 +4059,7 @@ mod tests {
         std::fs::create_dir_all(&directory).unwrap();
         let lock = directory.join(".build.lock");
         std::fs::write(&lock, b"").unwrap();
-        let old = std::time::SystemTime::now() - std::time::Duration::from_secs(120);
-        std::fs::File::options()
-            .write(true)
-            .open(&lock)
-            .unwrap()
-            .set_modified(old)
-            .unwrap();
+        make_modified_time_old(&lock);
 
         let held = acquire_build_lock_with_timeout(&directory, 50).unwrap();
         drop(held);

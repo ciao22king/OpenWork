@@ -1,0 +1,33 @@
+# Rules for `cargo deny check`. CI runs this on every push.
+[advisories]
+yanked = "deny"
+ignore = []
+
+[licenses]
+# The project is Apache-2.0. These licences are compatible with it, so a new
+# dependency under one of them needs no change here.
+allow = [
+    "Apache-2.0",
+    "Apache-2.0 WITH LLVM-exception",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "ISC",
+    "MIT",
+    "MIT-0",
+    "Unicode-3.0",
+    "Unlicense",
+    "Zlib",
+]
+# An allowed licence that no crate uses is not a problem: the list is there for
+# the next dependency.
+unused-allowed-license = "allow"
+confidence-threshold = 0.93
+
+[bans]
+multiple-versions = "deny"
+wildcards = "deny"
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]

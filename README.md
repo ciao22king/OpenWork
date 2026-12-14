@@ -38,6 +38,75 @@ CI workflow runs it on Linux, macOS, and Windows.
 Go is needed only for the build. `runner/build.rs` builds the translator and
 links it into the `ow` binary, so `ow compile` works with no extra file.
 
+## CI
+
+Every push and every pull request runs the workflow in
+[.github/workflows/ci.yml](.github/workflows/ci.yml). Each job has a name that
+says what it checks:
+
+- `rust static`: `cargo fmt --check`, `cargo clippy -D warnings`, `cargo doc`
+  with warnings as errors, and no `unwrap`, `expect` or `panic` in the library
+  crates.
+- `msrv`: build and test with Rust 1.70, the oldest supported version. This
+  job checks that the crates and the README name the same version.
+- `test` (Ubuntu, macOS, Windows): `cargo test --workspace --all-features`,
+  the release build, every command end to end, the Go race tests and the
+  sample project. A skipped test fails the job on Ubuntu.
+- `test, one thread`: the same tests with `--test-threads=1`, and the tests
+  that share a project folder three times in a row.
+- `coverage`: `cargo llvm-cov` for Rust and `go test -coverprofile` for Go.
+  The job fails under the gate and uploads the report as an artifact. The gate
+  is in the `RUST_MIN_COVERAGE` and `GO_MIN_COVERAGE` variables at the top of
+  the workflow; raise them when the numbers rise.
+- `go`: `gofmt -l`, `go vet`, `go build`, `go test -race` and `govulncheck`.
+- `c core`: the C core with `-Wall -Wextra -Werror -pedantic` on GCC and
+  Clang, and its tests under AddressSanitizer and UndefinedBehaviorSanitizer.
+- `lang <language>`: one job for each of the sixteen languages that need no
+  large download, on Ubuntu, and eight of them on macOS too. Each job creates
+  a project with `ow new`, compiles it, runs it with arguments, checks the
+  exit code, a broken source and a second run from the cache. `sdks` runs Dart
+  and Kotlin, `swift` runs Swift on Linux.
+- `end to end`: projects in folders with spaces, accents and special
+  characters, a move, a cache hit, a rebuild, a deleted cache and the exit
+  codes.
+- `docs`: every `ow` example in `README.md`, `docs/*.md` and `CHANGELOG.md`
+  compiles and runs, the command sessions in `docs/examples.md` run, no Italian
+  word is left in the tracked files, and every language in the README table
+  has a job.
+- `scripts and workflow files`: `shellcheck`, `actionlint`, `yamllint` and the
+  PowerShell parser on `setup.ps1`.
+- `security`: `cargo deny check`, `cargo audit` and `gitleaks`.
+- `release build` (Ubuntu, macOS, Windows): a release build with its
+  artifacts, and a run of the built binary. This verifies the release build; it
+  publishes nothing.
+- `setup` (Ubuntu, macOS, Windows): `setup.sh`, `setup.ps1` and the `curl`
+  install.
+
+Two steps report a problem without failing the build, and both say why in the
+workflow: `cargo audit` (the advisory database is a network service, and
+`cargo deny` checks the same advisories as a blocking step) and the
+PowerShell parse of `setup.ps1` when `pwsh` is not on the runner (the Windows
+`setup` job runs `setup.ps1` for real).
+
+Read the state from the single job **`CI status`**: it depends on every other
+job and fails when one of them fails. Every action is pinned to a commit, each
+job has a time limit, and a new push cancels the run that is still going.
+
+Run the same checks on your machine:
+
+```sh
+cargo fmt --all --check
+cargo clippy --workspace --all-targets --all-features -- -D warnings
+cargo test --workspace --all-features
+sh scripts/test-cli.sh target/debug/ow
+sh scripts/test-language.sh python target/debug/ow
+sh scripts/test-e2e.sh target/debug/ow
+sh scripts/test-cache.sh target/debug/ow
+sh scripts/test-c-core.sh
+sh scripts/check-docs.sh target/debug/ow
+sh scripts/check-repo-text.sh target/debug/ow
+```
+
 ## Install
 
 `setup.sh` (Linux, macOS) and `setup.ps1` (Windows) check Rust, Go, and a C
@@ -81,7 +150,7 @@ ow languages
 ow languages --json
 ```
 
-`ow new --lang <language>` creates a small runnable project for one of the nineteen supported languages: python, javascript, typescript, ruby, perl, php, java, kotlin, csharp, swift, dart, go, c, cpp, rust, lua, r, elixir, shell. See [docs/esempi.md](docs/esempi.md) for copy-paste examples.
+`ow new --lang <language>` creates a small runnable project for one of the nineteen supported languages: python, javascript, typescript, ruby, perl, php, java, kotlin, csharp, swift, dart, go, c, cpp, rust, lua, r, elixir, shell. See [docs/examples.md](docs/examples.md) for copy-paste examples.
 
 `ow new` refuses to overwrite an existing file. Application arguments are
 available to the program by zero-based index: `arg(0)` returns the first value.
@@ -217,7 +286,7 @@ Try the included examples:
 
 ## `.ow` language
 
-The complete reference is in [docs/linguaggio.md](docs/linguaggio.md): variables, types, operators, statements, functions, `try`/`catch`, input/output, files, errors, and every built-in.
+The complete reference is in [docs/language.md](docs/language.md): variables, types, operators, statements, functions, `try`/`catch`, input/output, files, errors, and every built-in.
 
 A taste:
 

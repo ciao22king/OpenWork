@@ -223,6 +223,16 @@ fn collect_functions(
     Ok(())
 }
 
+/// The scope at the top of the stack. Every caller pushes a scope first, so
+/// the stack is never empty; an empty stack is a bug that returns an error
+/// instead of stopping the host program.
+fn top_scope(scopes: &mut [HashSet<String>], line: usize) -> Result<&mut HashSet<String>, Error> {
+    match scopes.last_mut() {
+        Some(scope) => Ok(scope),
+        None => Err(Error::new(line, "internal error: the scope stack is empty")),
+    }
+}
+
 fn validate_statements(
     statements: &[Statement],
     scopes: &mut Vec<HashSet<String>>,
@@ -232,7 +242,7 @@ fn validate_statements(
         match statement {
             Statement::Let { name, value, line } => {
                 validate_expression(value, scopes, functions)?;
-                let current_scope = scopes.last_mut().expect("root scope always exists");
+                let current_scope = top_scope(scopes, *line)?;
                 if !current_scope.insert(name.clone()) {
                     return Err(Error::new(
                         *line,
@@ -292,7 +302,7 @@ fn validate_statements(
                     }
                 }
                 scopes.push(HashSet::new());
-                let current = scopes.last_mut().expect("root scope always exists");
+                let current = top_scope(scopes, *line)?;
                 if !current.insert(name.clone()) {
                     scopes.pop();
                     return Err(Error::new(
@@ -316,7 +326,7 @@ fn validate_statements(
                 try_result?;
 
                 scopes.push(HashSet::new());
-                let current = scopes.last_mut().expect("root scope always exists");
+                let current = top_scope(scopes, *line)?;
                 if !current.insert(catch_name.clone()) {
                     scopes.pop();
                     return Err(Error::new(
@@ -348,7 +358,7 @@ fn validate_statements(
                             break;
                         }
                     }
-                    let current = scopes.last_mut().expect("root scope always exists");
+                    let current = top_scope(scopes, *line)?;
                     if !current.insert(param.clone()) {
                         result = Err(Error::new(*line, format!("duplicate parameter `{param}`")));
                         break;
@@ -447,7 +457,7 @@ fn validate_expression(
                     "split" => Some("1 or 2 arguments"),
                     _ => None,
                 };
-                let expected = expected.expect("builtin has an arity");
+                let expected = expected.unwrap_or("1 argument");
                 let allowed = match name.as_str() {
                     "contains" | "starts" | "ends" | "min" | "max" | "index" | "repeat" | "pow"
                     | "append" | "gcd" | "lcm" | "join" => arguments.len() == 2,

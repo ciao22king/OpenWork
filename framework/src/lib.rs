@@ -1,3 +1,11 @@
+#![cfg_attr(
+    not(test),
+    deny(clippy::unwrap_used, clippy::expect_used, clippy::panic)
+)]
+// A library crate must not stop its host with a panic: return an `Error`
+// instead. The tests use `unwrap` and `panic` on purpose, so the attribute is
+// off for them, and the runner binary is not covered here.
+
 mod lexer;
 mod logic;
 mod parser;
@@ -1471,10 +1479,8 @@ print sum
         let _ = std::fs::remove_dir_all(&path);
     }
 
-    #[test]
-    fn doc_examples_compile_and_run() {
-        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../docs/linguaggio.md");
-        let text = std::fs::read_to_string(path).unwrap();
+    /// The ```ow blocks of a document, in order.
+    fn ow_blocks(text: &str) -> Vec<String> {
         let mut blocks: Vec<String> = Vec::new();
         let mut in_block = false;
         let mut current = String::new();
@@ -1496,17 +1502,45 @@ print sum
                 current.push('\n');
             }
         }
-        assert!(!blocks.is_empty(), "no ow code blocks found");
-        for (i, block) in blocks.iter().enumerate() {
-            let program = super::compile(block).unwrap_or_else(|e| {
-                panic!("example {} does not compile: {}\n---\n{}", i, e, block)
-            });
-            let mut output = Vec::new();
-            let mut runtime = super::Runtime::default();
-            runtime
-                .execute(&program, &[], &mut output)
-                .unwrap_or_else(|e| panic!("example {} does not run: {}\n---\n{}", i, e, block));
+        blocks
+    }
+
+    /// Every ```ow block in README.md, CHANGELOG.md and docs/*.md must compile
+    /// and run. A document that drifts away from the language turns CI red.
+    #[test]
+    fn doc_examples_compile_and_run() {
+        let root = concat!(env!("CARGO_MANIFEST_DIR"), "/..");
+        let mut files = vec![format!("{root}/README.md"), format!("{root}/CHANGELOG.md")];
+        let mut docs: Vec<std::path::PathBuf> = std::fs::read_dir(format!("{root}/docs"))
+            .unwrap()
+            .filter_map(|entry| entry.ok())
+            .map(|entry| entry.path())
+            .filter(|path| path.extension().is_some_and(|ext| ext == "md"))
+            .collect();
+        docs.sort();
+        files.extend(docs.iter().map(|path| path.display().to_string()));
+
+        let mut total = 0;
+        for file in &files {
+            let text =
+                std::fs::read_to_string(file).unwrap_or_else(|e| panic!("cannot read {file}: {e}"));
+            for (index, block) in ow_blocks(&text).iter().enumerate() {
+                total += 1;
+                let program = super::compile(block).unwrap_or_else(|e| {
+                    panic!("{file}: example {index} does not compile: {e}\n---\n{block}")
+                });
+                let mut output = Vec::new();
+                super::Runtime::default()
+                    .execute(&program, &[], &mut output)
+                    .unwrap_or_else(|e| {
+                        panic!("{file}: example {index} does not run: {e}\n---\n{block}")
+                    });
+            }
         }
+        assert!(
+            total >= 17,
+            "only {total} ow examples found in the documents"
+        );
     }
 
     #[test]
