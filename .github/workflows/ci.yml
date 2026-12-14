@@ -330,6 +330,7 @@ jobs:
           cargo llvm-cov report --html
           measured=$(jq -r '.data[0].totals.lines.percent' coverage.json)
           scripts/check-coverage.sh rust "$measured" "$RUST_MIN_COVERAGE"
+          echo "::notice title=Rust coverage::lines ${measured}% (gate ${RUST_MIN_COVERAGE}%)"
           {
             echo "### Rust coverage"
             echo ""
@@ -341,6 +342,7 @@ jobs:
           go test -count=1 -coverprofile=coverage.out -covermode=atomic ./...
           measured=$(go tool cover -func=coverage.out | tail -1 | awk '{print $3}' | tr -d '%')
           ../scripts/check-coverage.sh go "$measured" "$GO_MIN_COVERAGE"
+          echo "::notice title=Go coverage::statements ${measured}% (gate ${GO_MIN_COVERAGE}%)"
           {
             echo "### Go coverage"
             echo ""
