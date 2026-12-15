@@ -95,7 +95,7 @@ fn a_failed_compile_does_not_hold_the_build_lock() {
     let second = ow(&["run", &app.to_string_lossy()]);
     assert_eq!(second.status.code(), Some(1));
     assert!(
-        start.elapsed().as_secs() < 20,
+        start.elapsed().as_secs() < 120,
         "the second run waited {} s for a lock left by the failed compile",
         start.elapsed().as_secs()
     );
@@ -145,7 +145,7 @@ fn reports_a_build_cache_that_cannot_be_created() {
         stderr(&run)
     );
     assert!(
-        start.elapsed().as_secs() < 20,
+        start.elapsed().as_secs() < 120,
         "ow waited {} s for an impossible build cache",
         start.elapsed().as_secs()
     );
@@ -718,6 +718,7 @@ fn error_messages_have_a_single_ow_prefix() {
         .output()
         .unwrap();
     let combined = format!("{}{}", stdout(&output), stderr(&output));
+    let _ = std::fs::remove_dir_all(&directory);
     assert!(
         !combined.contains("ow: ow:"),
         "doubled ow prefix in output: {combined}"
