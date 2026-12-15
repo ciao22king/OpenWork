@@ -535,6 +535,86 @@ fn installed_reads_a_temporary_home() {
 }
 
 #[test]
+fn config_path_and_show_work_on_missing_file() {
+    let directory = temporary("openwork-cli-config-test");
+    let output = Command::new(env!("CARGO_BIN_EXE_ow"))
+        .args(["config", "path"])
+        .env("HOME", &directory)
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
+    assert!(output.status.success());
+    assert!(stdout(&output).contains("config.toml"));
+    let show = Command::new(env!("CARGO_BIN_EXE_ow"))
+        .args(["config", "show"])
+        .env("HOME", &directory)
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
+    assert!(show.status.success(), "{}", stderr(&show));
+    assert!(stdout(&show).contains("from default"));
+    let _ = std::fs::remove_dir_all(&directory);
+}
+
+#[test]
+fn config_unknown_key_errors() {
+    let directory = temporary("openwork-cli-config-unknown");
+    let cfgdir = directory.join(".openwork");
+    std::fs::create_dir_all(&cfgdir).unwrap();
+    std::fs::write(cfgdir.join("config.toml"), "bogus = 1\n").unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_ow"))
+        .args(["config", "show"])
+        .env("HOME", &directory)
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(1));
+    assert!(stderr(&output).contains("unknown key `bogus`"));
+    let _ = std::fs::remove_dir_all(&directory);
+}
+
+#[test]
+fn config_precedence_env_over_file() {
+    let directory = temporary("openwork-cli-config-prec");
+    let cfgdir = directory.join(".openwork");
+    std::fs::create_dir_all(&cfgdir).unwrap();
+    std::fs::write(cfgdir.join("config.toml"), "jobs = 9\n").unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_ow"))
+        .args(["config", "show"])
+        .env("HOME", &directory)
+        .env("OW_JOBS", "42")
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{}", stderr(&output));
+    assert!(stdout(&output).contains("jobs = 42"));
+    assert!(stdout(&output).contains("environment variable"));
+    let _ = std::fs::remove_dir_all(&directory);
+}
+
+#[test]
+fn color_env_controls_escape_codes() {
+    let directory = temporary("openwork-cli-color-test");
+    let no_color = Command::new(env!("CARGO_BIN_EXE_ow"))
+        .args(["doctor"])
+        .env("HOME", &directory)
+        .env("NO_COLOR", "1")
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
+    assert!(!String::from_utf8_lossy(&no_color.stdout).contains('\u{001b}'));
+    let forced = Command::new(env!("CARGO_BIN_EXE_ow"))
+        .args(["doctor"])
+        .env("HOME", &directory)
+        .env("CLICOLOR_FORCE", "1")
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
+    assert!(String::from_utf8_lossy(&forced.stdout).contains('\u{001b}'));
+    let _ = std::fs::remove_dir_all(&directory);
+}
+
+#[test]
 fn missing_input_file_is_a_clean_error_not_a_panic() {
     let output = ow(&["check", "/tmp/openwork-definitely-missing-file.ow"]);
     assert!(!output.status.success());

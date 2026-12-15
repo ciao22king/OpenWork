@@ -42,14 +42,22 @@ fn main() -> ExitCode {
     let args = match collect_args() {
         Ok(args) => args,
         Err(message) => {
-            eprintln!("ow: {message}");
+            if color_enabled() {
+                eprintln!("\u{1b}[31mow:\u{1b}[0m {message}");
+            } else {
+                eprintln!("ow: {message}");
+            }
             return ExitCode::FAILURE;
         }
     };
     match execute(&args) {
         Ok(code) => exit_code(code),
         Err(message) => {
-            eprintln!("ow: {message}");
+            if color_enabled() {
+                eprintln!("\u{1b}[31mow:\u{1b}[0m {message}");
+            } else {
+                eprintln!("ow: {message}");
+            }
             ExitCode::FAILURE
         }
     }
@@ -60,7 +68,11 @@ fn exit_code(code: i32) -> ExitCode {
     match checked_exit_code(code) {
         Ok(code) => ExitCode::from(code),
         Err(message) => {
-            eprintln!("ow: {message}");
+            if color_enabled() {
+                eprintln!("\u{1b}[31mow:\u{1b}[0m {message}");
+            } else {
+                eprintln!("ow: {message}");
+            }
             ExitCode::FAILURE
         }
     }
@@ -191,6 +203,7 @@ fn execute(args: &[String]) -> Result<i32, String> {
                         | "installed"
                         | "uninstall"
                         | "completions"
+                        | "config"
                 ) =>
         {
             print_command_help(command);
@@ -267,6 +280,12 @@ fn execute(args: &[String]) -> Result<i32, String> {
         [command, flag] if command == "installed" && flag == "--json" => installed_packages(true),
         [command, name] if command == "uninstall" => uninstall_package(name),
         [command, shell] if command == "completions" => completions_command(shell),
+        [command, sub] if command == "config" && sub == "path" => config_path_cmd(),
+        [command, sub] if command == "config" && sub == "show" => config_show(),
+        [command] if command == "config" => {
+            eprintln!("usage: ow config <path|show>");
+            Ok(2)
+        }
         [command, directory] if command == "compile" => compile_directory(directory, None, false),
         [command, directory, flag]
             if command == "compile" && (flag == "--force" || flag == "-f") =>
@@ -826,6 +845,98 @@ complete -c ow -n '__fish_seen_subcommand_from languages' -l json -l wide
 complete -c ow -n '__fish_seen_subcommand_from install' -l list -l upgrade
 complete -c ow -n '__fish_seen_subcommand_from completions' -a 'bash zsh fish'
 "#;
+
+fn config_path() -> PathBuf {
+    match dirs_home() {
+        Some(home) => home.join(".openwork").join("config.toml"),
+        None => PathBuf::from(".openwork/config.toml"),
+    }
+}
+
+fn config_path_cmd() -> Result<i32, String> {
+    out_line(config_path().display());
+    Ok(0)
+}
+
+/// Read the config file. A missing file is not an error. An unknown key is.
+fn read_config() -> Result<std::collections::BTreeMap<String, String>, String> {
+    let path = config_path();
+    if !path.is_file() {
+        return Ok(std::collections::BTreeMap::new());
+    }
+    let text = std::fs::read_to_string(&path)
+        .map_err(|error| format!("could not read {}: {error}", path.display()))?;
+    let mut map = std::collections::BTreeMap::new();
+    for (line_no, raw) in text.lines().enumerate() {
+        let line = raw.trim();
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        let (key, value) = line.split_once('=').ok_or_else(|| {
+            format!(
+                "invalid line {} in {}: expected `key = value`",
+                line_no + 1,
+                path.display()
+            )
+        })?;
+        let key = key.trim().to_owned();
+        let value = value.trim().trim_matches('"').to_owned();
+        match key.as_str() {
+            "default_language" | "jobs" | "color" => {}
+            other => {
+                return Err(format!(
+                    "unknown key `{other}` in {} (known keys: default_language, jobs, color)",
+                    path.display()
+                ))
+            }
+        }
+        map.insert(key, value);
+    }
+    Ok(map)
+}
+
+fn config_show() -> Result<i32, String> {
+    let map = read_config()?;
+    let path = config_path();
+    out_line(format_args!("config file: {}", path.display()));
+    // default_language
+    let (dv, dsrc) = effective("default_language", &map, "python", &["OW_DEFAULT_LANGUAGE"]);
+    out_line(format_args!("default_language = {}  (from {})", dv, dsrc));
+    let (jv, jsrc) = effective("jobs", &map, "1", &["OW_JOBS"]);
+    out_line(format_args!("jobs = {}  (from {})", jv, jsrc));
+    let (cv, csrc) = effective("color", &map, "auto", &["OW_COLOR"]);
+    out_line(format_args!("color = {}  (from {})", cv, csrc));
+    Ok(0)
+}
+
+fn effective(
+    key: &str,
+    map: &std::collections::BTreeMap<String, String>,
+    default: &str,
+    envs: &[&str],
+) -> (String, &'static str) {
+    for env_name in envs {
+        if let Ok(value) = std::env::var(env_name) {
+            if !value.is_empty() {
+                return (value, "environment variable");
+            }
+        }
+    }
+    if let Some(value) = map.get(key) {
+        return (value.clone(), "config file");
+    }
+    (default.to_owned(), "default")
+}
+
+fn color_enabled() -> bool {
+    if std::env::var_os("NO_COLOR").is_some() {
+        return false;
+    }
+    if std::env::var("CLICOLOR_FORCE").ok().as_deref() == Some("1") {
+        return true;
+    }
+    std::io::stdout().is_terminal()
+}
 
 fn run_curl(args: &[&str]) -> Result<String, String> {
     let output = std::process::Command::new("curl")
@@ -2758,7 +2869,14 @@ fn run_c_project(
         write_build_stamp(&binary, &sources);
         eprintln!("compiled in {} ms", start.elapsed().as_millis());
     } else {
-        eprintln!("reusing cached build for {}", project_dir.display());
+        if color_enabled() {
+            eprintln!(
+                "\u{1b}[32mreusing cached build\u{1b}[0m for {}",
+                project_dir.display()
+            );
+        } else {
+            eprintln!("reusing cached build for {}", project_dir.display());
+        }
     }
     let mut command = std::process::Command::new(&binary);
     command.args(args);
@@ -2850,7 +2968,14 @@ fn run_cpp_project(
         write_build_stamp(&binary, &sources);
         eprintln!("compiled in {} ms", start.elapsed().as_millis());
     } else {
-        eprintln!("reusing cached build for {}", project_dir.display());
+        if color_enabled() {
+            eprintln!(
+                "\u{1b}[32mreusing cached build\u{1b}[0m for {}",
+                project_dir.display()
+            );
+        } else {
+            eprintln!("reusing cached build for {}", project_dir.display());
+        }
     }
     let mut command = std::process::Command::new(&binary);
     command.args(args);
@@ -3032,7 +3157,14 @@ fn run_rust_project(
         write_build_stamp(&binary, &sources);
         eprintln!("compiled in {} ms", start.elapsed().as_millis());
     } else {
-        eprintln!("reusing cached build for {}", project_dir.display());
+        if color_enabled() {
+            eprintln!(
+                "\u{1b}[32mreusing cached build\u{1b}[0m for {}",
+                project_dir.display()
+            );
+        } else {
+            eprintln!("reusing cached build for {}", project_dir.display());
+        }
     }
     let mut command = std::process::Command::new(&binary);
     command.args(args);
@@ -3947,10 +4079,17 @@ fn compile_directory(directory: &str, output: Option<&str>, force: bool) -> Resu
     if let Some(language) = translator::selected_language() {
         if let Some(ignored) = translator::ignored_languages() {
             if !ignored.is_empty() {
-                out_line(format_args!(
-                    "Selected language: {} (ignored alternatives: {})",
-                    language, ignored
-                ));
+                if color_enabled() {
+                    out_line(format_args!(
+                        "\u{1b}[36mSelected language:\u{1b}[0m {} (ignored alternatives: {})",
+                        language, ignored
+                    ));
+                } else {
+                    out_line(format_args!(
+                        "Selected language: {} (ignored alternatives: {})",
+                        language, ignored
+                    ));
+                }
             }
         }
     }
@@ -4418,10 +4557,7 @@ fn doctor_command(args: &[String]) -> Result<i32, String> {
     if json {
         out_line(doctor_json(&entries));
     } else {
-        // Colour only on a terminal that can show it, so a pipe stays plain.
-        let colour = io::stdout().is_terminal()
-            && env::var_os("NO_COLOR").is_none()
-            && env::var("TERM").map(|term| term != "dumb").unwrap_or(false);
+        let colour = color_enabled();
         let (green, red, reset) = if colour {
             ("\u{1b}[32m", "\u{1b}[31m", "\u{1b}[0m")
         } else {
@@ -4709,6 +4845,13 @@ fn print_command_help(command: &str) {
              ow install hello\n\
              ow install --list\n"
         }
+        "config" => {
+            "ow config path\n\
+             ow config show\n\
+             \n\
+             Read ~/.openwork/config.toml. Keys: default_language, jobs, color (auto, always, never).\n\
+             Missing file is not an error. Unknown key is an error.\n"
+        }
         "clean" => {
             "ow clean [--dry-run]\n\
              \n\
@@ -4752,6 +4895,8 @@ USAGE:\n\
   ow installed [--json]                 List installed packages\n\
   ow uninstall <name>                   Remove an installed package\n\
   ow completions <shell>                Print a completion script (bash, zsh, fish)\n\
+  ow config path                        Print the config file path\n\
+  ow config show                        Print effective config values and sources\n\
   ow doctor [--json] [--lang <language>] Check every language tool, version and install steps\n\
   ow --version                          Show version\n\
   ow --help                             Show this help\n\
