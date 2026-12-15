@@ -3,6 +3,8 @@
 use std::io::Write;
 use std::process::{Command, Stdio};
 
+mod common;
+
 fn ow() -> std::path::PathBuf {
     std::path::PathBuf::from(env!("CARGO_BIN_EXE_ow"))
 }
@@ -39,14 +41,6 @@ fn normalize_newlines(text: &str) -> String {
     text.replace("\r\n", "\n")
 }
 
-/// A tool listed in `OW_REQUIRE_TOOLS` must be installed: CI sets it so a
-/// missing tool fails the build instead of quietly skipping a language test.
-fn required_tool(tool: &str) -> bool {
-    std::env::var("OW_REQUIRE_TOOLS")
-        .map(|list| list.split(',').any(|item| item.trim() == tool))
-        .unwrap_or(false)
-}
-
 macro_rules! skip_if_missing {
     ($tool:expr, $arg:expr) => {
         let ok = Command::new($tool)
@@ -55,7 +49,7 @@ macro_rules! skip_if_missing {
             .map(|o| o.status.success())
             .unwrap_or(false);
         if !ok {
-            if required_tool($tool) {
+            if common::required_tool($tool) {
                 panic!("{} is required by OW_REQUIRE_TOOLS but is missing", $tool);
             }
             eprintln!("skip: {} missing", $tool);

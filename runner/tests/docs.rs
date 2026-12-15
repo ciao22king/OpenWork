@@ -9,6 +9,8 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+mod common;
+
 fn ow() -> PathBuf {
     PathBuf::from(env!("CARGO_BIN_EXE_ow"))
 }
@@ -123,31 +125,6 @@ fn language_info(heading: &str) -> Option<(&'static str, &'static str)> {
     })
 }
 
-fn tool_present(tool: &str) -> bool {
-    let (candidates, argument): (Vec<&str>, &str) = match tool {
-        "lua" => (vec!["lua", "lua5.4", "lua5.3"], "--version"),
-        "python3" => (vec!["python3", "python"], "--version"),
-        "go" => (vec!["go"], "version"),
-        "cargo" => (vec!["cargo"], "--version"),
-        other => (vec![other], "--version"),
-    };
-    candidates.iter().any(|candidate| {
-        Command::new(candidate)
-            .arg(argument)
-            .output()
-            .map(|output| output.status.success())
-            .unwrap_or(false)
-    })
-}
-
-/// A tool listed in `OW_REQUIRE_TOOLS` must be installed: CI sets it so a
-/// missing tool fails the build instead of quietly skipping a document.
-fn required_tool(tool: &str) -> bool {
-    std::env::var("OW_REQUIRE_TOOLS")
-        .map(|list| list.split(',').any(|item| item.trim() == tool))
-        .unwrap_or(false)
-}
-
 fn path_with_ow() -> String {
     let bin = ow();
     let bin = bin.parent().expect("the ow binary has a folder");
@@ -192,7 +169,7 @@ fn prepare_readme_folder(dir: &Path) {
 
 #[test]
 fn readme_commands_run() {
-    assert!(tool_present("python3"), "the README block needs Python 3");
+    assert!(common::tool_present("python3"), "the README block needs Python 3");
     let text = std::fs::read_to_string(root().join("README.md")).unwrap();
     let mut ran = 0;
     for block in blocks(&text, "sh") {
@@ -237,8 +214,8 @@ fn language_examples_print_the_documented_output() {
     for example in examples {
         let (tool, language) = language_info(&example.heading)
             .unwrap_or_else(|| panic!("unknown section `{}`", example.heading));
-        if !tool_present(tool) {
-            if required_tool(tool) {
+        if !common::tool_present(tool) {
+            if common::required_tool(tool) {
                 panic!("{tool} is required by OW_REQUIRE_TOOLS but is missing");
             }
             eprintln!("skip: {} ({tool} missing)", example.heading);
@@ -286,4 +263,16 @@ fn language_examples_print_the_documented_output() {
     // examples that need Dart, Kotlin or Swift skip only when the job does not
     // promise them; their own jobs run them.
     eprintln!("checked {checked} of {total} documented examples");
+}
+
+#[test]
+fn tool_present_handles_lua() {
+    // Lua is installed in CI; locally it may be absent. When it is required,
+    // tool_present must report it as present (lua uses -v, not --version).
+    if common::required_tool("lua") {
+        assert!(
+            common::tool_present("lua"),
+            "lua is required by OW_REQUIRE_TOOLS but tool_present returned false"
+        );
+    }
 }
