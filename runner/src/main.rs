@@ -42,6 +42,7 @@ fn main() -> ExitCode {
     let args = match collect_args() {
         Ok(args) => args,
         Err(message) => {
+            let message = message.strip_prefix("ow: ").unwrap_or(message.as_str());
             if color_enabled() {
                 eprintln!("\u{1b}[31mow:\u{1b}[0m {message}");
             } else {
@@ -53,6 +54,7 @@ fn main() -> ExitCode {
     match execute(&args) {
         Ok(code) => exit_code(code),
         Err(message) => {
+            let message = message.strip_prefix("ow: ").unwrap_or(message.as_str());
             if color_enabled() {
                 eprintln!("\u{1b}[31mow:\u{1b}[0m {message}");
             } else {
@@ -68,6 +70,7 @@ fn exit_code(code: i32) -> ExitCode {
     match checked_exit_code(code) {
         Ok(code) => ExitCode::from(code),
         Err(message) => {
+            let message = message.strip_prefix("ow: ").unwrap_or(message.as_str());
             if color_enabled() {
                 eprintln!("\u{1b}[31mow:\u{1b}[0m {message}");
             } else {
@@ -1305,7 +1308,11 @@ fn register_command() -> Result<i32, String> {
                 .status()
                 .map_err(|error| format!("could not run reg.exe: {error}"))?;
             if !status.success() {
-                return Err(user_error("register", "reg.exe failed", "check the registry and try again"));
+                return Err(user_error(
+                    "register",
+                    "reg.exe failed",
+                    "check the registry and try again",
+                ));
             }
             Ok(())
         };
@@ -1638,7 +1645,9 @@ fn run_file(path: &str, args: &[String], timed: bool, list: bool) -> Result<i32,
         let (_project, language, entry, project_dir, kind) = meta.unwrap();
         if kind == "gui" && language == "python" {
             #[cfg(unix)]
-            if std::env::var_os("DISPLAY").map(|v| v.is_empty()).unwrap_or(true)
+            if std::env::var_os("DISPLAY")
+                .map(|v| v.is_empty())
+                .unwrap_or(true)
                 && std::env::var_os("WAYLAND_DISPLAY")
                     .map(|v| v.is_empty())
                     .unwrap_or(true)
@@ -3998,6 +4007,7 @@ fn finish(mut errors: Vec<String>, total: usize) -> Result<i32, String> {
         return Err(errors.remove(0));
     }
     for message in &errors {
+        let message = message.strip_prefix("ow: ").unwrap_or(message.as_str());
         eprintln!("ow: {message}");
     }
     Err(format!("{} of {total} files failed", errors.len()))
