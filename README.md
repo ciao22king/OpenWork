@@ -142,7 +142,7 @@ ow languages
 ow languages --json
 ```
 
-`ow new --lang <language>` creates a small runnable project for one of the nineteen supported languages: python, javascript, typescript, ruby, perl, php, java, kotlin, csharp, swift, dart, go, c, cpp, rust, lua, r, elixir, shell. See [docs/examples.md](docs/examples.md) for copy-paste examples.
+`ow new --lang <language>` creates a small runnable project for one of the nineteen supported languages: python, javascript, typescript, ruby, perl, php, java, kotlin, csharp, swift, dart, go, c, cpp, rust, lua, r, elixir, shell. See [docs/examples.md](docs/examples.md) for copy-paste examples. See [docs/gui.md](docs/gui.md) for GUI apps.
 
 `ow new` refuses to overwrite an existing file. Application arguments are
 available to the program by zero-based index: `arg(0)` returns the first value.

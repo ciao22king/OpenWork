@@ -216,6 +216,8 @@ fn execute(args: &[String]) -> Result<i32, String> {
                         | "uninstall"
                         | "completions"
                         | "config"
+                        | "register"
+                        | "unregister"
                 ) =>
         {
             print_command_help(command);
@@ -226,23 +228,7 @@ fn execute(args: &[String]) -> Result<i32, String> {
         [command] if command == "clean" => clean_cache(false),
         [command, flag] if command == "clean" && flag == "--dry-run" => clean_cache(true),
         [command, files @ ..] if command == "check" && !files.is_empty() => check_files(files),
-        [command, path] if command == "new" => create_file(path, "hello"),
-        [command, path, flag, name] if command == "new" && (flag == "--lang" || flag == "-l") => {
-            create_project(path, name)
-        }
-        [command, flag, name, path] if command == "new" && (flag == "--lang" || flag == "-l") => {
-            create_project(path, name)
-        }
-        [command, path, flag, name]
-            if command == "new" && (flag == "--template" || flag == "-t") =>
-        {
-            create_file(path, name)
-        }
-        [command, flag, name, path]
-            if command == "new" && (flag == "--template" || flag == "-t") =>
-        {
-            create_file(path, name)
-        }
+        [command, rest @ ..] if command == "new" => new_command(rest),
         [command, path] if command == "fmt" => format_file(path, false),
         [command, flag, path] if command == "fmt" && (flag == "-w" || flag == "--write") => {
             format_file(path, true)
@@ -299,6 +285,11 @@ fn execute(args: &[String]) -> Result<i32, String> {
         [command] if command == "config" => {
             eprintln!("{}", user_error("config", "usage", "ow config <path|show>"));
             Ok(2)
+        }
+        [command] if command == "register" => register_command(),
+        [command] if command == "unregister" => unregister_command(),
+        [path] if path.ends_with(".ow") || std::path::Path::new(path).exists() => {
+            run_command(std::slice::from_ref(path))
         }
         [command, directory] if command == "compile" => compile_directory(directory, None, false),
         [command, directory, flag]
@@ -795,19 +786,30 @@ fn info_files_json(paths: &[String]) -> Result<i32, String> {
 }
 
 fn info_one_json(path: &str) -> Result<String, String> {
-    let path = Path::new(path);
+    let resolved_path: String = if Path::new(path).is_dir() {
+        let ow = Path::new(path).with_extension("ow");
+        if !ow.exists() {
+            compile_directory(path, Some(&ow.to_string_lossy()), false)?;
+        }
+        ow.to_string_lossy().into_owned()
+    } else {
+        path.to_owned()
+    };
+    let path = Path::new(&resolved_path);
     validate_extension(path)?;
     let certificate = certificate::Certificate::read(&certificate::path_for(path))?;
     let mut language = String::new();
     let mut project = String::new();
     let mut project_dir = String::new();
+    let mut kind = "cli".to_owned();
     let mut tool = String::new();
     let mut tool_found = false;
     let mut install = String::new();
     if let Ok(source) = fs::read_to_string(path) {
-        if let Some((p, lang, _, pd)) = parse_wrapper_meta(&source) {
+        if let Some((p, lang, _, pd, k)) = parse_wrapper_meta(&source) {
             project = p;
             language = lang;
+            kind = k;
             let resolved = find_project_dir(path, &pd, "");
             project_dir = resolved.display().to_string();
             if let Some(row) = language_row(&language) {
@@ -828,6 +830,7 @@ fn info_one_json(path: &str) -> Result<String, String> {
     out.push_str(&format!("\"app\": \"{}\",", json_escape(&certificate.app)));
     out.push_str(&format!("\"project\": \"{}\",", json_escape(&project)));
     out.push_str(&format!("\"language\": \"{}\",", json_escape(&language)));
+    out.push_str(&format!("\"kind\": \"{}\",", json_escape(&kind)));
     out.push_str(&format!(
         "\"project_dir\": \"{}\",",
         json_escape(&project_dir)
@@ -1160,6 +1163,255 @@ fn update_check() -> Result<i32, String> {
     Ok(0)
 }
 
+#[allow(dead_code)]
+fn windows_registry_command_string(ow_path: &str) -> String {
+    format!("\"{}\" run \"%1\"", ow_path)
+}
+
+#[allow(clippy::needless_return)]
+fn register_command() -> Result<i32, String> {
+    let exe = std::env::current_exe()
+        .map_err(|error| format!("could not find the ow binary: {error}"))?;
+    let exe_display = exe.display().to_string();
+
+    #[cfg(target_os = "linux")]
+    {
+        let home = dirs_home().ok_or_else(|| "could not find the home directory".to_owned())?;
+        let apps_dir = home.join(".local").join("share").join("applications");
+        let mime_dir = home
+            .join(".local")
+            .join("share")
+            .join("mime")
+            .join("packages");
+        std::fs::create_dir_all(&apps_dir)
+            .map_err(|error| format!("could not create {}: {error}", apps_dir.display()))?;
+        std::fs::create_dir_all(&mime_dir)
+            .map_err(|error| format!("could not create {}: {error}", mime_dir.display()))?;
+        let desktop_path = apps_dir.join("openwork-runner.desktop");
+        let desktop_content = format!(
+            "[Desktop Entry]\nType=Application\nName=OpenWork Runner\nExec={} run %f\nMimeType=application/x-openwork;\nTerminal=true\n",
+            exe_display
+        );
+        std::fs::write(&desktop_path, desktop_content)
+            .map_err(|error| format!("could not write {}: {error}", desktop_path.display()))?;
+        let mime_path = mime_dir.join("application-x-openwork.xml");
+        let mime_content = r#"<?xml version="1.0" encoding="UTF-8"?>
+<mime-info xmlns="http://www.freedesktop.org/standards/shared-mime-info">
+  <mime-type type="application/x-openwork">
+    <comment>OpenWork app</comment>
+    <glob pattern="*.ow"/>
+  </mime-type>
+</mime-info>
+"#;
+        std::fs::write(&mime_path, mime_content)
+            .map_err(|error| format!("could not write {}: {error}", mime_path.display()))?;
+        // Run the database tools when they are available.
+        for (tool, dir) in [
+            (
+                "update-mime-database",
+                home.join(".local").join("share").join("mime"),
+            ),
+            ("update-desktop-database", apps_dir.clone()),
+        ] {
+            match std::process::Command::new(tool).arg(&dir).status() {
+                Ok(status) if status.success() => {}
+                Ok(_) => eprintln!("warning: `{tool}` returned an error; run it manually"),
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                    eprintln!(
+                        "note: `{tool}` is missing; run `{} {}` manually",
+                        tool,
+                        dir.display()
+                    );
+                }
+                Err(error) => eprintln!("warning: could not run `{tool}`: {error}"),
+            }
+        }
+        out_line(format_args!("Registered .ow files for the current user."));
+        out_line(format_args!("  desktop: {}", desktop_path.display()));
+        out_line(format_args!("  mime:    {}", mime_path.display()));
+        out_line("Undo with `ow unregister`.");
+        return Ok(0);
+    }
+
+    #[cfg(target_os = "macos")]
+    {
+        let home = dirs_home().ok_or_else(|| "could not find the home directory".to_owned())?;
+        let app_dir = home.join("Applications").join("OpenWork Runner.app");
+        let contents = app_dir.join("Contents");
+        let macos_dir = contents.join("MacOS");
+        std::fs::create_dir_all(&macos_dir)
+            .map_err(|error| format!("could not create {}: {error}", macos_dir.display()))?;
+        let runner = macos_dir.join("OpenWork Runner");
+        let script = format!("#!/bin/sh\nexec {} run \"$@\"\n", exe_display);
+        std::fs::write(&runner, script)
+            .map_err(|error| format!("could not write {}: {error}", runner.display()))?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&runner, std::fs::Permissions::from_mode(0o755)).map_err(
+                |error| format!("could not make {} executable: {error}", runner.display()),
+            )?;
+        }
+        let plist_path = contents.join("Info.plist");
+        let plist = r#"<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>CFBundleName</key>
+  <string>OpenWork Runner</string>
+  <key>CFBundleIdentifier</key>
+  <string>com.openwork.runner</string>
+  <key>CFBundleExecutable</key>
+  <string>OpenWork Runner</string>
+  <key>CFBundleDocumentTypes</key>
+  <array>
+    <dict>
+      <key>CFBundleTypeExtensions</key>
+      <array>
+        <string>ow</string>
+      </array>
+      <key>CFBundleTypeName</key>
+      <string>OpenWork app</string>
+      <key>LSHandlerRank</key>
+      <string>Owner</string>
+    </dict>
+  </array>
+</dict>
+</plist>
+"#;
+        std::fs::write(&plist_path, plist)
+            .map_err(|error| format!("could not write {}: {error}", plist_path.display()))?;
+        // Register with LaunchServices when available.
+        let lsregister = "/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister";
+        if std::path::Path::new(lsregister).exists() {
+            let _ = std::process::Command::new(lsregister)
+                .args(["-f", app_dir.to_str().unwrap_or("")])
+                .status();
+        } else {
+            eprintln!("note: lsregister is missing; open the app bundle once to register it");
+        }
+        out_line(format_args!("Registered .ow files for the current user."));
+        out_line(format_args!("  app: {}", app_dir.display()));
+        out_line("Undo with `ow unregister`.");
+        return Ok(0);
+    }
+
+    #[cfg(target_os = "windows")]
+    {
+        let cmd = windows_registry_command_string(&exe_display);
+        let run_reg = |args: &[&str]| -> Result<(), String> {
+            let status = std::process::Command::new("reg")
+                .args(args)
+                .status()
+                .map_err(|error| format!("could not run reg.exe: {error}"))?;
+            if !status.success() {
+                return Err(user_error("register", "reg.exe failed", "check the registry and try again"));
+            }
+            Ok(())
+        };
+        match run_reg(&[
+            "add",
+            "HKCU\\Software\\Classes\\.ow",
+            "/ve",
+            "/d",
+            "OpenWork.ow",
+            "/f",
+        ]) {
+            Ok(()) => {}
+            Err(error) => {
+                // reg.exe may be unavailable; print manual steps.
+                eprintln!("note: reg.exe is missing or failed: {error}");
+                eprintln!("manual step: create HKCU\\Software\\Classes\\.ow with default value OpenWork.ow");
+            }
+        }
+        let _ = run_reg(&[
+            "add",
+            "HKCU\\Software\\Classes\\OpenWork.ow",
+            "/ve",
+            "/d",
+            "OpenWork app",
+            "/f",
+        ]);
+        let _ = run_reg(&[
+            "add",
+            "HKCU\\Software\\Classes\\OpenWork.ow\\shell\\open\\command",
+            "/ve",
+            "/d",
+            &cmd,
+            "/f",
+        ]);
+        out_line("Registered .ow files for the current user.");
+        out_line(format!("  command: {}", cmd));
+        out_line("Undo with `ow unregister`.");
+        return Ok(0);
+    }
+
+    #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
+    {
+        Err(user_error(
+            "register",
+            "this platform is not supported",
+            "register the .ow association manually",
+        ))
+    }
+}
+
+#[allow(clippy::needless_return)]
+fn unregister_command() -> Result<i32, String> {
+    #[cfg(target_os = "linux")]
+    {
+        let home = dirs_home().ok_or_else(|| "could not find the home directory".to_owned())?;
+        let apps_dir = home.join(".local").join("share").join("applications");
+        let mime_dir = home
+            .join(".local")
+            .join("share")
+            .join("mime")
+            .join("packages");
+        let _ = std::fs::remove_file(apps_dir.join("openwork-runner.desktop"));
+        let _ = std::fs::remove_file(mime_dir.join("application-x-openwork.xml"));
+        for (tool, dir) in [
+            (
+                "update-mime-database",
+                home.join(".local").join("share").join("mime"),
+            ),
+            ("update-desktop-database", apps_dir),
+        ] {
+            let _ = std::process::Command::new(tool).arg(&dir).status();
+        }
+        out_line("Unregistered .ow files for the current user.");
+        return Ok(0);
+    }
+    #[cfg(target_os = "macos")]
+    {
+        let home = dirs_home().ok_or_else(|| "could not find the home directory".to_owned())?;
+        let app_dir = home.join("Applications").join("OpenWork Runner.app");
+        let _ = std::fs::remove_dir_all(&app_dir);
+        out_line("Unregistered .ow files for the current user.");
+        return Ok(0);
+    }
+    #[cfg(target_os = "windows")]
+    {
+        for key in [
+            "HKCU\\Software\\Classes\\.ow",
+            "HKCU\\Software\\Classes\\OpenWork.ow",
+        ] {
+            let _ = std::process::Command::new("reg")
+                .args(["delete", key, "/f"])
+                .status();
+        }
+        out_line("Unregistered .ow files for the current user.");
+        return Ok(0);
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
+    {
+        Err(user_error(
+            "unregister",
+            "this platform is not supported",
+            "remove the .ow association manually",
+        ))
+    }
+}
+
 fn user_error(command: &str, subject: &str, next: &str) -> String {
     if next.is_empty() {
         format!("ow: {}: {}", command, subject)
@@ -1191,6 +1443,30 @@ fn dirs_home() -> Option<std::path::PathBuf> {
     std::env::var_os("HOME")
         .or_else(|| std::env::var_os("USERPROFILE"))
         .map(std::path::PathBuf::from)
+}
+
+fn supports_gui(language: &str) -> bool {
+    matches!(language, "python" | "javascript")
+}
+
+fn read_project_kind(dir: &Path) -> String {
+    for name in ["openwork.toml", "project.toml", "ow.toml", "manifest.toml"] {
+        let path = dir.join(name);
+        if let Ok(text) = fs::read_to_string(&path) {
+            for line in text.lines() {
+                let line = line.trim();
+                if line.starts_with("kind") {
+                    if let Some((_, value)) = line.split_once('=') {
+                        let value = value.trim().trim_matches('"');
+                        if value == "gui" || value == "cli" {
+                            return value.to_owned();
+                        }
+                    }
+                }
+            }
+        }
+    }
+    "cli".to_owned()
 }
 
 fn validate_extension(path: &Path) -> Result<(), String> {
@@ -1343,14 +1619,37 @@ fn run_command(args: &[String]) -> Result<i32, String> {
 }
 
 fn run_file(path: &str, args: &[String], timed: bool, list: bool) -> Result<i32, String> {
-    let path = Path::new(path);
+    let resolved_path: String = if Path::new(path).is_dir() {
+        let ow = Path::new(path).with_extension("ow");
+        if !ow.exists() {
+            compile_directory(path, Some(&ow.to_string_lossy()), false)?;
+        }
+        ow.to_string_lossy().into_owned()
+    } else {
+        path.to_owned()
+    };
+    let path = Path::new(&resolved_path);
     let source = read_source(path)?;
     warn_when_changed(path);
     let meta = parse_wrapper_meta(&source);
     // Format 2 wrappers and plain .ow apps keep the old behaviour.
     let project_mode = meta.is_some() && !list;
     if project_mode {
-        let (_project, language, entry, project_dir) = meta.unwrap();
+        let (_project, language, entry, project_dir, kind) = meta.unwrap();
+        if kind == "gui" && language == "python" {
+            #[cfg(unix)]
+            if std::env::var_os("DISPLAY").map(|v| v.is_empty()).unwrap_or(true)
+                && std::env::var_os("WAYLAND_DISPLAY")
+                    .map(|v| v.is_empty())
+                    .unwrap_or(true)
+            {
+                return Err(user_error(
+                    "run",
+                    "no display is available for this GUI app",
+                    "set DISPLAY or run on a machine with a graphical session",
+                ));
+            }
+        }
         let run = |path: &Path, project: &str, entry: &str, args: &[String]| {
             match language.as_str() {
             "python" => run_python_project(path, project, entry, args),
@@ -3614,11 +3913,12 @@ fn write_build_stamp(output: &Path, inputs: &[PathBuf]) {
 }
 
 /// Read the project name, language and entry file from a generated wrapper.
-fn parse_wrapper_meta(source: &str) -> Option<(String, String, String, String)> {
+fn parse_wrapper_meta(source: &str) -> Option<(String, String, String, String, String)> {
     let mut project = None;
     let mut language = None;
     let mut entry = None;
     let mut project_dir = None;
+    let mut kind = None;
     for line in source.lines() {
         let trimmed = line.trim();
         if let Some(value) = parse_let(trimmed, "project") {
@@ -3629,6 +3929,8 @@ fn parse_wrapper_meta(source: &str) -> Option<(String, String, String, String)> 
             language = Some(value);
         } else if let Some(value) = parse_let(trimmed, "entry") {
             entry = Some(value);
+        } else if let Some(value) = parse_let(trimmed, "kind") {
+            kind = Some(value);
         }
     }
     match (project, language) {
@@ -3637,6 +3939,7 @@ fn parse_wrapper_meta(source: &str) -> Option<(String, String, String, String)> 
             language,
             entry.unwrap_or_default(),
             project_dir.unwrap_or(project),
+            kind.unwrap_or_else(|| "cli".to_owned()),
         )),
         _ => None,
     }
@@ -3777,8 +4080,93 @@ fn create_file(path: &str, template: &str) -> Result<i32, String> {
     Ok(0)
 }
 
-fn create_project(directory: &str, language: &str) -> Result<i32, String> {
+fn new_command(args: &[String]) -> Result<i32, String> {
+    let mut path: Option<String> = None;
+    let mut language: Option<String> = None;
+    let mut kind = "cli".to_owned();
+    let mut template: Option<String> = None;
+    let mut i = 0;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--lang" | "-l" => {
+                i += 1;
+                if i >= args.len() {
+                    return Err(user_error(
+                        "new",
+                        "missing value for `--lang`",
+                        "pass a language name",
+                    ));
+                }
+                language = Some(args[i].clone());
+            }
+            "--kind" | "-k" => {
+                i += 1;
+                if i >= args.len() {
+                    return Err(user_error(
+                        "new",
+                        "missing value for `--kind`",
+                        "use `cli` or `gui`",
+                    ));
+                }
+                kind = args[i].clone();
+            }
+            "--template" | "-t" => {
+                i += 1;
+                if i >= args.len() {
+                    return Err(user_error(
+                        "new",
+                        "missing value for `--template`",
+                        "use hello, loop, function or input",
+                    ));
+                }
+                template = Some(args[i].clone());
+            }
+            other => {
+                if path.is_none() {
+                    path = Some(other.to_owned());
+                } else {
+                    return Err(user_error(
+                        "new",
+                        "too many positional arguments",
+                        "pass one path",
+                    ));
+                }
+            }
+        }
+        i += 1;
+    }
+    let Some(path) = path else {
+        return Err(user_error(
+            "new",
+            "missing path",
+            "ow new <path> [--lang <language>] [--kind <cli|gui>]",
+        ));
+    };
+    if let Some(language) = language {
+        create_project(&path, &language, &kind)
+    } else {
+        create_file(&path, template.as_deref().unwrap_or("hello"))
+    }
+}
+
+fn create_project(directory: &str, language: &str, kind: &str) -> Result<i32, String> {
+    let kind = kind.trim().to_lowercase();
+    if kind != "cli" && kind != "gui" {
+        return Err(user_error(
+            "new",
+            &format!("unknown app kind `{kind}`"),
+            "use `cli` or `gui`",
+        ));
+    }
     let language = language.trim().to_lowercase();
+    // Validate GUI support early.
+    if kind == "gui" && !supports_gui(&language) {
+        return Err(user_error(
+            "new",
+            &format!("`{language}` has no built-in GUI support"),
+            "use --lang python or --lang javascript for GUI apps, or install a GUI toolkit for this language",
+        ));
+    }
     let canonical = match language.as_str() {
         "python" | "py" => "python",
         "javascript" | "js" => "javascript",
@@ -3816,7 +4204,8 @@ fn create_project(directory: &str, language: &str) -> Result<i32, String> {
             ));
         }
     }
-    let files = project_files(canonical)?;
+    let mut files = project_files(canonical, &kind)?;
+    files.push(("openwork.toml".to_owned(), format!("kind = \"{}\"\n", kind)));
     // Build the whole project in a temporary folder next to the target and move
     // it into place at the end, so a failed write never leaves half a project.
     let parent = dir
@@ -3869,14 +4258,23 @@ fn create_project(directory: &str, language: &str) -> Result<i32, String> {
     Ok(0)
 }
 
-fn project_files(language: &str) -> Result<Vec<(String, String)>, String> {
+fn project_files(language: &str, kind: &str) -> Result<Vec<(String, String)>, String> {
     let data = "hello from data.txt\n".to_owned();
     let mut files = Vec::new();
     files.push(("data.txt".to_owned(), data));
     match language {
-        "python" => files.push((
-            "main.py".to_owned(),
-            r#"import sys
+        "python" => {
+            let content = if kind == "gui" {
+                r#"import tkinter as tk
+
+root = tk.Tk()
+root.title("OpenWork")
+label = tk.Label(root, text="Hello from OpenWork!")
+label.pack(padx=20, pady=20)
+root.mainloop()
+"#
+            } else {
+                r#"import sys
 
 def main():
     name = sys.argv[1] if len(sys.argv) > 1 else "world"
@@ -3887,17 +4285,45 @@ def main():
 if __name__ == "__main__":
     main()
 "#
-            .to_owned(),
-        )),
-        "javascript" => files.push((
-            "main.js".to_owned(),
-            r#"const fs = require("fs");
+            };
+            files.push(("main.py".to_owned(), content.to_owned()));
+        }
+        "javascript" => {
+            if kind == "gui" {
+                files.push((
+                    "main.js".to_owned(),
+                    r#"const http = require("http");
+const fs = require("fs");
+const port = 8080;
+const server = http.createServer((req, res) => {
+  res.writeHead(200, { "Content-Type": "text/html" });
+  res.end(fs.readFileSync("index.html", "utf8"));
+});
+server.listen(port, () => {
+  console.log(`OpenWork GUI: http://localhost:${port}/`);
+});
+"#
+                    .to_owned(),
+                ));
+                files.push((
+                    "index.html".to_owned(),
+                    r#"<!DOCTYPE html>
+<html><body><h1>Hello from OpenWork!</h1></body></html>
+"#
+                    .to_owned(),
+                ));
+            } else {
+                files.push((
+                    "main.js".to_owned(),
+                    r#"const fs = require("fs");
 const name = process.argv[2] || "world";
 console.log(`Hello, ${name}!`);
 process.stdout.write(fs.readFileSync("data.txt", "utf8"));
 "#
-            .to_owned(),
-        )),
+                    .to_owned(),
+                ));
+            }
+        }
         "typescript" => files.push((
             "main.ts".to_owned(),
             r#"// @ts-nocheck
@@ -4363,11 +4789,21 @@ fn compile_directory(directory: &str, output: Option<&str>, force: bool) -> Resu
     let mut generated = translator::create_wrapper(directory)
         .map_err(|error| format!("could not compile {}: {error}", directory.display()))?;
     let project_locator = relative_project_path(&output_path, directory);
+    let project_kind = read_project_kind(directory);
     if let Some(position) = generated.find("let project = ") {
         if let Some(line_end) = generated[position..].find('\n') {
             let insert_at = position + line_end + 1;
             let locator_line = format!("let project_dir = {}\n", quote_wrapper(&project_locator));
             generated.insert_str(insert_at, &locator_line);
+        }
+    }
+    if !generated.contains("let kind = ") {
+        if let Some(position) = generated.find("let language = ") {
+            if let Some(line_end) = generated[position..].find('\n') {
+                let insert_at = position + line_end + 1;
+                let kind_line = format!("let kind = {}\n", quote_wrapper(&project_kind));
+                generated.insert_str(insert_at, &kind_line);
+            }
         }
     }
     openwork_framework::check(&generated)
@@ -4530,16 +4966,26 @@ fn info_files(paths: &[String]) -> Result<i32, String> {
 }
 
 fn info_one(path: &str) -> Result<String, String> {
-    let path = Path::new(path);
+    let resolved_path: String = if Path::new(path).is_dir() {
+        let ow = Path::new(path).with_extension("ow");
+        if !ow.exists() {
+            compile_directory(path, Some(&ow.to_string_lossy()), false)?;
+        }
+        ow.to_string_lossy().into_owned()
+    } else {
+        path.to_owned()
+    };
+    let path = Path::new(&resolved_path);
     validate_extension(path)?;
     let certificate = certificate::Certificate::read(&certificate::path_for(path))?;
     let mut text = String::new();
     text.push_str(&format!("app:       {}\n", certificate.app));
     text.push_str(&format!("project:   {}\n", certificate.project));
     if let Ok(source) = fs::read_to_string(path) {
-        if let Some((project, language, _, project_dir)) = parse_wrapper_meta(&source) {
+        if let Some((project, language, _, project_dir, kind)) = parse_wrapper_meta(&source) {
             let resolved = find_project_dir(path, &project_dir, "");
             text.push_str(&format!("language:  {}\n", language));
+            text.push_str(&format!("kind:      {}\n", kind));
             text.push_str(&format!("project dir: {}\n", resolved.display()));
             let _ = project;
             if let Some(row) = language_row(&language) {
@@ -5167,9 +5613,13 @@ fn print_command_help(command: &str) {
              Create a starter app from a template (hello, loop, function, input), or a small\n\
              project for one of the nineteen supported languages.\n\
              \n\
+             `--kind cli` (default) or `--kind gui`. GUI is supported for: Python (tkinter),\n\
+             JavaScript (local web page).\n\
+             \n\
              Example:\n\
              ow new app.ow --template hello\n\
-             ow new demo --lang python\n"
+             ow new demo --lang python\n\
+             ow new demo --lang python --kind gui\n"
         }
         "compile" => {
             "ow compile <folder> [-o <file.ow>] [--force]\n\
@@ -5285,6 +5735,8 @@ USAGE:\n\
   ow search <word>                      Search package names and descriptions\n\
   ow update-check                       Check for a newer ow version\n\
   ow doctor [--json] [--lang <language>] Check every language tool, version and install steps\n\
+  ow register                           Install the .ow file association for the current user\n\
+  ow unregister                         Remove the .ow file association\n\
   ow --version                          Show version\n\
   ow --help                             Show this help\n\
 \n\
@@ -6254,7 +6706,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&parent);
         std::fs::create_dir_all(&parent).unwrap();
         let target = parent.join("demo");
-        create_project(&target.to_string_lossy(), "python").unwrap();
+        create_project(&target.to_string_lossy(), "python", "cli").unwrap();
         assert!(target.join("main.py").is_file());
         assert!(target.join("data.txt").is_file());
         // Nothing of the staging folder is left next to the project.
@@ -6266,7 +6718,7 @@ mod tests {
         assert_eq!(names, vec!["demo".to_owned()]);
         // A folder that already holds files is refused and stays as it was.
         std::fs::write(target.join("keep.txt"), "keep").unwrap();
-        let error = create_project(&target.to_string_lossy(), "python").unwrap_err();
+        let error = create_project(&target.to_string_lossy(), "python", "cli").unwrap_err();
         assert!(error.contains("not empty"));
         assert!(target.join("keep.txt").is_file());
         // The refused call leaves no staging folder behind.
