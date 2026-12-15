@@ -61,9 +61,8 @@ jobs:
   # ------------------------------------------------------------- macOS ---
   install-macos-x64:
     name: Install (macOS x64)
-    # macos-13 (x64) runner pool stalled for over an hour; using macos-latest
-    # (arm64) as a fallback until an x64 runner is available.
-    runs-on: macos-latest
+    # macos-13 is retired; macos-14 is deprecated; use the Intel x64 runner.
+    runs-on: macos-15-intel
     timeout-minutes: 30
     steps:
       - name: Checkout
