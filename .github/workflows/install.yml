@@ -141,16 +141,21 @@ jobs:
           git clone --depth 1 "https://github.com/${GITHUB_REPOSITORY}.git" .
           git fetch --depth 1 origin "${GITHUB_REF}"
           git checkout --force FETCH_HEAD
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: actions/setup-go@v5
-        with:
-          go-version-file: go/go.mod
-          cache: false
-      - name: Build the runner
+      - name: Build and test the runner
         shell: bash
         run: |
           set -eu -o pipefail
+          echo "rustc: $(rustc --version)"
+          echo "go: $(go version)"
           cargo build --release -p openwork-runner 2>&1 | tail -n 120
+          OW="$PWD/target/release/ow.exe"
+          test -x "$OW"
+          "$OW" --version
+          TMP=$(mktemp -d)
+          cd "$TMP"
+          "$OW" new hello.ow
+          "$OW" check hello.ow
+          test "$($OW run hello.ow)" = "Hello from OpenWork!"
       - name: Verify the built ow
         shell: bash
         run: |
@@ -200,7 +205,8 @@ jobs:
           IMAGE="termux/termux-docker@sha256:9af22a24652650f4a0c1ab5a984e7bcb05a8cf0961ed181d2907a4de6b4d9c55"
           docker run --rm -v "$PWD:/src" "$IMAGE" bash -lc '
             set -eu
-            LOG=/tmp/termux-install.log
+            LOG="$HOME/termux-install.log"
+            mkdir -p "$(dirname "$LOG")"
             if ! bash /src/scripts/termux-install.sh >"$LOG" 2>&1; then
               echo "==== INSTALL FAILED: tail of log ===="
               tail -n 120 "$LOG"
