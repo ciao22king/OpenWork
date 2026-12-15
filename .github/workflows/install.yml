@@ -210,9 +210,12 @@ jobs:
           IMAGE="termux/termux-docker@sha256:9af22a24652650f4a0c1ab5a984e7bcb05a8cf0961ed181d2907a4de6b4d9c55"
           docker run --rm -v "$PWD:/src" "$IMAGE" bash -lc '
             set -eu
+            # Copy the (read-only) source into a writable home directory.
+            rm -rf "$HOME/OpenWork"
+            cp -r /src "$HOME/OpenWork"
             LOG="$HOME/termux-install.log"
             mkdir -p "$(dirname "$LOG")"
-            if ! bash /src/scripts/termux-install.sh >"$LOG" 2>&1; then
+            if ! bash "$HOME/OpenWork/scripts/termux-install.sh" >"$LOG" 2>&1; then
               echo "==== INSTALL FAILED: tail of log ===="
               tail -n 120 "$LOG"
               exit 1
