@@ -194,7 +194,9 @@ jobs:
   # ------------------------------------------------------------- Termux ----
   install-termux:
     name: Install (Termux)
-    runs-on: ubuntu-latest
+    # Use an arm64 runner so the container matches a real phone (aarch64);
+    # Go's -buildmode=c-archive is not supported on android/amd64 (x86_64).
+    runs-on: ubuntu-24.04-arm
     timeout-minutes: 45
     steps:
       - name: Checkout
@@ -207,7 +209,7 @@ jobs:
         shell: bash
         run: |
           set -eu
-          IMAGE="termux/termux-docker@sha256:9af22a24652650f4a0c1ab5a984e7bcb05a8cf0961ed181d2907a4de6b4d9c55"
+          IMAGE="termux/termux-docker@sha256:cd3f166fad38077285a087a61564a1f69de87afab90312ee81033050a731f69a"
           docker run --rm -v "$PWD:/src" "$IMAGE" bash -lc '
             set -eu
             # Copy the (read-only) source into a writable home directory.
