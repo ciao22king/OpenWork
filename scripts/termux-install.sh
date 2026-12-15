@@ -131,7 +131,35 @@ fi
 # Step 2: install packages.
 echo "step 2 of 4: install Rust, Go, clang and binutils — a few minutes"
 pkg update
+pkg upgrade -y
 pkg install -y rust golang clang binutils git
+
+# Install the std package that matches this device's architecture.
+case "$ARCH" in
+  aarch64) STD_PKG="rust-std-aarch64-linux-android" ;;
+  armv7l|arm) STD_PKG="rust-std-armv7-linux-androideabi" ;;
+  x86_64) STD_PKG="rust-std-x86-64-linux-android" ;;
+  i686) STD_PKG="rust-std-i686-linux-android" ;;
+  *) fail "Unsupported architecture: $ARCH" ;;
+esac
+pkg install -y "$STD_PKG"
+
+# Verify rust and its std package agree, and that rlibs are present.
+RUSTC_VER=$(rustc --version | awk '{print $2}')
+STD_VER=$(dpkg-query -W -f='${Version}' "$STD_PKG" 2>/dev/null || echo "")
+STD_VER_NUM=$(printf '%s' "$STD_VER" | cut -d- -f1)
+RLIB_COUNT=$(find "$PREFIX/lib/rustlib" -path '*/lib/libstd-*.rlib' 2>/dev/null | wc -l | tr -d ' ')
+if [ "$RUSTC_VER" != "$STD_VER_NUM" ]; then
+  echo "Error: Rust compiler version ($RUSTC_VER) does not match $STD_PKG ($STD_VER)." >&2
+  echo "Repair with: pkg upgrade -y && pkg install -y rust $STD_PKG" >&2
+  exit 1
+fi
+if [ "$RLIB_COUNT" -lt 1 ]; then
+  echo "Error: no libstd-*.rlib found under $PREFIX/lib/rustlib/*/lib." >&2
+  echo "Repair with: pkg upgrade -y && pkg install -y rust $STD_PKG" >&2
+  exit 1
+fi
+echo "Rust $RUSTC_VER and $STD_PKG $STD_VER match; $RLIB_COUNT rlib(s) present."
 
 # Step 3: build.
 echo "step 3 of 4: build OpenWork — may take a while"

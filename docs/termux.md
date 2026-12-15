@@ -67,6 +67,22 @@ parallelism). Also `OW_JOBS` env var overrides parallelism.
 
 On a mid-range phone expect roughly 20-40 minutes for the first build.
 
+## If Rust fails with rlib errors
+
+If the build fails with errors like `crate hashbrown required to be available
+in rlib format, but was not found in this form` (and the same for
+`rustc_demangle`, `cfg_if`, `gimli`, `object`, `memchr`, `panic_unwind`),
+the `rust` package and the `rust-std-<arch>-linux-android` package are out
+of step, usually after a half-finished `pkg upgrade`. Repair with:
+
+```sh
+pkg upgrade -y
+pkg install -y rust rust-std-<arch>-linux-android
+```
+
+Replace `<arch>` with your device's architecture (`aarch64`, `armv7`,
+`x86_64` or `i686`). Then re-run the install script.
+
 ## Update
 
 ```sh
