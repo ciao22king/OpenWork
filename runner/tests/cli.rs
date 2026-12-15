@@ -644,13 +644,27 @@ fn update_check_prints_status() {
 fn no_new_raw_user_facing_errors_in_main_rs() {
     let src = include_str!("../src/main.rs");
     let allow = include_str!("raw_allowlist.txt");
-    let allowed: std::collections::HashSet<&str> = allow.lines().collect();
+    let permanent = include_str!("permanent_allowlist.txt");
+    let mut allowed: std::collections::HashSet<String> =
+        allow.lines().map(|s| s.trim().to_owned()).collect();
+    for line in permanent.lines() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() || trimmed.starts_with('#') {
+            continue;
+        }
+        // Strip trailing comment.
+        let code = trimmed.split("  #").next().unwrap_or(trimmed).trim();
+        allowed.insert(code.to_owned());
+    }
+    let allowed_refs: std::collections::HashSet<&str> =
+        allowed.iter().map(|s| s.as_str()).collect();
     for (i, line) in src.lines().enumerate() {
         let s = line.trim();
-        let is_raw = s.contains("eprintln!")
-            || s.contains("Err(format!")
-            || (s.contains("Err(") && s.contains(".into())"));
-        if is_raw && !allowed.contains(s) {
+        let has_helper = s.contains("user_error");
+        let is_raw = (!has_helper && s.contains("eprintln!"))
+            || (!has_helper && s.contains("Err(format!"))
+            || (!has_helper && s.contains("Err(") && s.contains(".into())"));
+        if is_raw && !allowed_refs.contains(s) {
             panic!(
                 "runner/src/main.rs:{}: new raw user-facing error not in allowlist: {}",
                 i + 1,

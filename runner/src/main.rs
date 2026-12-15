@@ -100,16 +100,24 @@ fn status_code(status: &std::process::ExitStatus) -> i32 {
     match signal_number(status) {
         Some(signal) => {
             eprintln!(
-                "ow: the app was stopped by {} (signal {}); reporting 128 + {} = {}",
-                signal_name(signal),
-                signal,
-                signal,
-                128 + signal
+                "{}",
+                user_error(
+                    "run",
+                    &format!(
+                        "the app was stopped by {} (signal {})",
+                        signal_name(signal),
+                        signal
+                    ),
+                    &format!("reporting 128 + {} = {}", signal, 128 + signal)
+                )
             );
             128 + signal
         }
         None => {
-            eprintln!("ow: the app ended without an exit code; reporting 1");
+            eprintln!(
+                "{}",
+                user_error("run", "the app ended without an exit code", "reporting 1")
+            );
             1
         }
     }
@@ -154,10 +162,14 @@ fn collect_args() -> Result<Vec<String>, String> {
         match argument.into_string() {
             Ok(text) => args.push(text),
             Err(raw) => {
-                return Err(format!(
-                    "argument {} is not valid UTF-8: {} (use a path with valid UTF-8)",
-                    index + 1,
-                    raw.to_string_lossy()
+                return Err(user_error(
+                    "run",
+                    &format!(
+                        "argument {} is not valid UTF-8: {}",
+                        index + 1,
+                        raw.to_string_lossy()
+                    ),
+                    "use a path with valid UTF-8",
                 ));
             }
         }
@@ -285,7 +297,7 @@ fn execute(args: &[String]) -> Result<i32, String> {
         [command, sub] if command == "config" && sub == "path" => config_path_cmd(),
         [command, sub] if command == "config" && sub == "show" => config_show(),
         [command] if command == "config" => {
-            eprintln!("usage: ow config <path|show>");
+            eprintln!("{}", user_error("config", "usage", "ow config <path|show>"));
             Ok(2)
         }
         [command, directory] if command == "compile" => compile_directory(directory, None, false),
@@ -329,12 +341,18 @@ fn install_package(name: &str) -> Result<i32, String> {
             .chars()
             .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
     {
-        return Err(format!(
-            "invalid package name `{name}`: use only letters, digits, `-` and `_`"
+        return Err(user_error(
+            "install",
+            &format!("invalid package name `{name}`"),
+            "use only letters, digits, `-` and `_`",
         ));
     }
     if name.contains("/") || name.contains("\\") || name == "." || name == ".." {
-        return Err(format!("invalid package name `{name}`"));
+        return Err(user_error(
+            "install",
+            &format!("invalid package name `{name}`"),
+            "use only letters, digits, `-` and `_`",
+        ));
     }
 
     // Make sure curl is available.
@@ -348,7 +366,13 @@ fn install_package(name: &str) -> Result<i32, String> {
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
             return Err("the `curl` command is missing: install curl and try again".to_owned());
         }
-        Err(error) => return Err(format!("could not check for curl: {error}")),
+        Err(error) => {
+            return Err(user_error(
+                "install",
+                &format!("could not check for curl: {error}"),
+                "install curl and try again",
+            ))
+        }
     }
 
     let manifest_url = format!(
@@ -359,7 +383,14 @@ fn install_package(name: &str) -> Result<i32, String> {
     let manifest = match run_curl(&["-fsSL", &manifest_url]) {
         Ok(text) => text,
         Err(_) => {
-            eprintln!("package {name} not found");
+            eprintln!(
+                "{}",
+                user_error(
+                    "install",
+                    &format!("package `{name}` not found"),
+                    "check the name with `ow install --list`"
+                )
+            );
             return Ok(1);
         }
     };
@@ -391,13 +422,17 @@ fn install_package(name: &str) -> Result<i32, String> {
         }
     }
     if entry.is_empty() {
-        return Err(format!(
-            "package `{name}` has no entry point in its manifest"
+        return Err(user_error(
+            "install",
+            &format!("package `{name}` has no entry point in its manifest"),
+            "check the manifest",
         ));
     }
     if pkg_name != name {
-        return Err(format!(
-            "package manifest name `{pkg_name}` does not match requested name `{name}`"
+        return Err(user_error(
+            "install",
+            &format!("package manifest name `{pkg_name}` does not match requested name `{name}`"),
+            "check the manifest",
         ));
     }
 
@@ -406,9 +441,10 @@ fn install_package(name: &str) -> Result<i32, String> {
         None => return Err("could not find the home directory".to_owned()),
     };
     if let Err(error) = std::fs::create_dir_all(&target_dir) {
-        return Err(format!(
-            "could not create {}: {error}",
-            target_dir.display()
+        return Err(user_error(
+            "install",
+            &format!("could not create {}: {error}", target_dir.display()),
+            "check permissions and try again",
         ));
     }
     // Keep the manifest so `ow installed` can show the version.
@@ -423,7 +459,11 @@ fn install_package(name: &str) -> Result<i32, String> {
     let entry_content = match run_curl(&["-fsSL", &entry_url]) {
         Ok(text) => text,
         Err(error) => {
-            return Err(format!("could not download entry file `{entry}`: {error}"));
+            return Err(user_error(
+                "install",
+                &format!("could not download entry file `{entry}`: {error}"),
+                "check the network and try again",
+            ));
         }
     };
     let entry_path = target_dir.join(&entry);
@@ -468,14 +508,24 @@ fn install_list() -> Result<i32, String> {
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
             return Err("the `curl` command is missing: install curl and try again".to_owned());
         }
-        Err(error) => return Err(format!("could not check for curl: {error}")),
+        Err(error) => {
+            return Err(user_error(
+                "install",
+                &format!("could not check for curl: {error}"),
+                "install curl and try again",
+            ))
+        }
     }
     let url = "https://api.github.com/repos/ciao22king/OpenWork/contents/packages";
     eprintln!("fetching package list...");
     let body = match run_curl(&["-fsSL", url]) {
         Ok(text) => text,
         Err(error) => {
-            return Err(format!("could not fetch the package list: {error}"));
+            return Err(user_error(
+                "install",
+                &format!("could not fetch the package list: {error}"),
+                "check the network and try again",
+            ));
         }
     };
     // Extract directory names from the JSON response.
@@ -578,8 +628,10 @@ fn uninstall_package(name: &str) -> Result<i32, String> {
             .chars()
             .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
     {
-        return Err(format!(
-            "invalid package name `{name}`: use only letters, digits, `-` and `_`"
+        return Err(user_error(
+            "install",
+            &format!("invalid package name `{name}`"),
+            "use only letters, digits, `-` and `_`",
         ));
     }
     let dir = match dirs_home() {
@@ -587,7 +639,14 @@ fn uninstall_package(name: &str) -> Result<i32, String> {
         None => return Err("could not find the home directory".to_owned()),
     };
     if !dir.exists() {
-        eprintln!("package `{name}` is not installed");
+        eprintln!(
+            "{}",
+            user_error(
+                "uninstall",
+                &format!("package `{name}` is not installed"),
+                "run `ow installed` to see installed packages"
+            )
+        );
         return Ok(1);
     }
     std::fs::remove_dir_all(&dir)
@@ -603,8 +662,10 @@ fn install_package_upgrade(name: &str) -> Result<i32, String> {
             .chars()
             .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
     {
-        return Err(format!(
-            "invalid package name `{name}`: use only letters, digits, `-` and `_`"
+        return Err(user_error(
+            "install",
+            &format!("invalid package name `{name}`"),
+            "use only letters, digits, `-` and `_`",
         ));
     }
     // Fetch manifest.
@@ -618,7 +679,13 @@ fn install_package_upgrade(name: &str) -> Result<i32, String> {
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
             return Err("the `curl` command is missing: install curl and try again".to_owned());
         }
-        Err(error) => return Err(format!("could not check for curl: {error}")),
+        Err(error) => {
+            return Err(user_error(
+                "install",
+                &format!("could not check for curl: {error}"),
+                "install curl and try again",
+            ))
+        }
     }
     let manifest_url = format!(
         "https://raw.githubusercontent.com/ciao22king/OpenWork/main/packages/{}/package.toml",
@@ -627,7 +694,14 @@ fn install_package_upgrade(name: &str) -> Result<i32, String> {
     let manifest = match run_curl(&["-fsSL", &manifest_url]) {
         Ok(text) => text,
         Err(_) => {
-            eprintln!("package {name} not found");
+            eprintln!(
+                "{}",
+                user_error(
+                    "install",
+                    &format!("package `{name}` not found"),
+                    "check the name with `ow install --list`"
+                )
+            );
             return Ok(1);
         }
     };
@@ -788,7 +862,13 @@ fn completions_command(shell: &str) -> Result<i32, String> {
         "bash" => BASH_COMPLETION,
         "zsh" => ZSH_COMPLETION,
         "fish" => FISH_COMPLETION,
-        other => return Err(format!("unknown shell `{other}`: use bash, zsh or fish")),
+        other => {
+            return Err(user_error(
+                "completions",
+                &format!("unknown shell `{other}`"),
+                "use bash, zsh or fish",
+            ))
+        }
     };
     out_text(script);
     Ok(0)
@@ -886,10 +966,11 @@ fn read_config() -> Result<std::collections::BTreeMap<String, String>, String> {
         match key.as_str() {
             "default_language" | "jobs" | "color" => {}
             other => {
-                return Err(format!(
-                    "unknown key `{other}` in {} (known keys: default_language, jobs, color)",
-                    path.display()
-                ))
+                return Err(user_error(
+                    "config",
+                    &format!("unknown key `{other}` in {}", path.display()),
+                    "known keys: default_language, jobs, color",
+                ));
             }
         }
         map.insert(key, value);
@@ -1093,10 +1174,14 @@ fn run_curl(args: &[&str]) -> Result<String, String> {
         .output()
         .map_err(|error| format!("curl failed: {error}"))?;
     if !output.status.success() {
-        return Err(format!(
-            "curl exited with status {}: {}",
-            output.status,
-            String::from_utf8_lossy(&output.stderr)
+        return Err(user_error(
+            "run",
+            &format!(
+                "curl exited with status {}: {}",
+                output.status,
+                String::from_utf8_lossy(&output.stderr)
+            ),
+            "check the network and try again",
         ));
     }
     String::from_utf8(output.stdout).map_err(|error| format!("curl output is not UTF-8: {error}"))
@@ -1110,12 +1195,17 @@ fn dirs_home() -> Option<std::path::PathBuf> {
 
 fn validate_extension(path: &Path) -> Result<(), String> {
     if path.as_os_str().is_empty() {
-        return Err("no file path given: pass a file that ends with `.ow`".to_owned());
+        return Err(user_error(
+            "check",
+            "no file path given",
+            "pass a file that ends with `.ow`",
+        ));
     }
     if path.extension().and_then(|extension| extension.to_str()) != Some("ow") {
-        return Err(format!(
-            "expected a file that ends with `.ow`: {}",
-            path.display()
+        return Err(user_error(
+            "check",
+            &format!("expected a file that ends with `.ow`: {}", path.display()),
+            "pass a .ow file",
         ));
     }
     Ok(())
@@ -1136,7 +1226,11 @@ fn run_writing(source: &str, path: &Path, args: &[String]) -> Result<i32, String
         Ok(()) => Ok(0),
         // The reader went away, as in `ow run app.ow | head`. Not an error.
         Err(error) if error.kind() == io::ErrorKind::BrokenPipe => Ok(0),
-        Err(error) => Err(format!("could not write output: {error}")),
+        Err(error) => Err(user_error(
+            "info",
+            &format!("could not write output: {error}"),
+            "check the path and try again",
+        )),
     }
 }
 
@@ -1198,14 +1292,14 @@ fn parse_run_options(args: &[String]) -> Result<RunOptions, String> {
             }
             // `-` alone means standard input, so it is a path and not a flag.
             flag if flag.starts_with('-') && flag != "-" => {
-                return Err(format!(
-                    "unknown option `{flag}` for `run`: known options are --time, --list and --show-command, and app arguments go after `--`. Run `ow --help` to see the usage"
-                ))
+                return Err(user_error("run", &format!("unknown option `{flag}` for `run`"), "known options are --time, --list and --show-command; app arguments go after `--`. Run `ow --help`"));
             }
             other => {
                 if let Some(existing) = &path {
-                    return Err(format!(
-                        "`run` takes one file, but got `{existing}` and `{other}`: pass one file and put the app arguments after `--`"
+                    return Err(user_error(
+                        "run",
+                        &format!("`run` takes one file, but got `{existing}` and `{other}`"),
+                        "pass one file and put app arguments after `--`",
                     ));
                 }
                 path = Some(other.to_owned());
@@ -1278,10 +1372,7 @@ fn run_file(path: &str, args: &[String], timed: bool, list: bool) -> Result<i32,
             "c" => run_c_project(path, project, entry, args),
             "cpp" => run_cpp_project(path, project, entry, args),
             "rust" => run_rust_project(path, project, entry, args),
-            _ => Err(format!(
-                "language `{}` is not runnable yet (only Python, JavaScript, TypeScript, Ruby, Perl, PHP, Java, Kotlin, C#, Swift, Dart, Go, C, C++, Rust, Lua, R, Elixir and Shell projects can be run)",
-                language
-            )),
+            _ => Err(user_error("run", &format!("language `{language}` is not runnable yet"), "supported: Python, JavaScript, TypeScript, Ruby, Perl, PHP, Java, Kotlin, C#, Swift, Dart, Go, C, C++, Rust, Lua, R, Elixir, Shell")),
         }
         };
         if timed {
@@ -1364,8 +1455,12 @@ fn find_project_dir(ow_path: &Path, project: &str, entry: &str) -> std::path::Pa
             // Running a different folder than the one the wrapper names is
             // surprising, so say which folder was used.
             eprintln!(
-                "ow: warning: project folder `{project}` not found; using {}",
-                found.display()
+                "{}",
+                user_error(
+                    "run",
+                    &format!("warning: project folder `{project}` not found"),
+                    &format!("using {}", found.display())
+                )
             );
             return found;
         }
@@ -1405,17 +1500,26 @@ fn run_python_project(
 ) -> Result<i32, String> {
     let project_dir = find_project_dir(ow_path, project, entry);
     if !project_dir.is_dir() {
-        return Err(format!(
-            "project directory not found: {}",
-            project_dir.display()
+        return Err(user_error(
+            "run",
+            &format!("project directory not found: {}", project_dir.display()),
+            "check the path and try again",
         ));
     }
     if entry.is_empty() {
-        return Err(format!("no startup file for project `{}`", project));
+        return Err(user_error(
+            "run",
+            &format!("no startup file for project `{project}`"),
+            "check the project folder",
+        ));
     }
     let entry_path = project_dir.join(entry);
     if !entry_path.is_file() {
-        return Err(format!("startup file not found: {}", entry_path.display()));
+        return Err(user_error(
+            "run",
+            &format!("startup file not found: {}", entry_path.display()),
+            "check the path and try again",
+        ));
     }
     let interpreter = find_python_interpreter()?;
     let mut command = std::process::Command::new(&interpreter);
@@ -1450,7 +1554,11 @@ fn find_python_interpreter() -> Result<String, String> {
             Ok(_) => continue,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
             Err(error) => {
-                return Err(format!("could not check for Python: {error}"));
+                return Err(user_error(
+                    "run",
+                    &format!("could not check for Python: {error}"),
+                    "install Python and try again",
+                ));
             }
         }
     }
@@ -1470,13 +1578,18 @@ fn run_java_project(
 ) -> Result<i32, String> {
     let project_dir = find_project_dir(ow_path, project, entry);
     if !project_dir.is_dir() {
-        return Err(format!(
-            "project directory not found: {}",
-            project_dir.display()
+        return Err(user_error(
+            "run",
+            &format!("project directory not found: {}", project_dir.display()),
+            "check the path and try again",
         ));
     }
     if entry.is_empty() {
-        return Err(format!("no startup file for project `{}`", project));
+        return Err(user_error(
+            "run",
+            &format!("no startup file for project `{project}`"),
+            "check the project folder",
+        ));
     }
     match std::process::Command::new("javac").arg("-version").output() {
         Ok(output) if output.status.success() => {}
@@ -1484,7 +1597,13 @@ fn run_java_project(
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
             return Err(missing_java_message());
         }
-        Err(error) => return Err(format!("could not check for javac: {error}")),
+        Err(error) => {
+            return Err(user_error(
+                "run",
+                &format!("could not check for javac: {error}"),
+                "install the JDK and try again",
+            ))
+        }
     }
     match std::process::Command::new("java").arg("-version").output() {
         Ok(output) if output.status.success() => {}
@@ -1652,17 +1771,26 @@ fn run_kotlin_project(
 ) -> Result<i32, String> {
     let project_dir = find_project_dir(ow_path, project, entry);
     if !project_dir.is_dir() {
-        return Err(format!(
-            "project directory not found: {}",
-            project_dir.display()
+        return Err(user_error(
+            "run",
+            &format!("project directory not found: {}", project_dir.display()),
+            "check the path and try again",
         ));
     }
     if entry.is_empty() {
-        return Err(format!("no startup file for project `{}`", project));
+        return Err(user_error(
+            "run",
+            &format!("no startup file for project `{project}`"),
+            "check the project folder",
+        ));
     }
     let entry_path = project_dir.join(entry);
     if !entry_path.is_file() {
-        return Err(format!("startup file not found: {}", entry_path.display()));
+        return Err(user_error(
+            "run",
+            &format!("startup file not found: {}", entry_path.display()),
+            "check the path and try again",
+        ));
     }
 
     let has_kotlinc = std::process::Command::new("kotlinc")
@@ -1789,17 +1917,26 @@ fn run_shell_project(
 ) -> Result<i32, String> {
     let project_dir = find_project_dir(ow_path, project, entry);
     if !project_dir.is_dir() {
-        return Err(format!(
-            "project directory not found: {}",
-            project_dir.display()
+        return Err(user_error(
+            "run",
+            &format!("project directory not found: {}", project_dir.display()),
+            "check the path and try again",
         ));
     }
     if entry.is_empty() {
-        return Err(format!("no startup file for project `{}`", project));
+        return Err(user_error(
+            "run",
+            &format!("no startup file for project `{project}`"),
+            "check the project folder",
+        ));
     }
     let entry_path = project_dir.join(entry);
     if !entry_path.is_file() {
-        return Err(format!("startup file not found: {}", entry_path.display()));
+        return Err(user_error(
+            "run",
+            &format!("startup file not found: {}", entry_path.display()),
+            "check the path and try again",
+        ));
     }
     let interpreter = find_bash_interpreter()?;
     let mut command = std::process::Command::new(&interpreter);
@@ -1846,13 +1983,18 @@ fn run_csharp_project(
 ) -> Result<i32, String> {
     let project_dir = find_project_dir(ow_path, project, entry);
     if !project_dir.is_dir() {
-        return Err(format!(
-            "project directory not found: {}",
-            project_dir.display()
+        return Err(user_error(
+            "run",
+            &format!("project directory not found: {}", project_dir.display()),
+            "check the path and try again",
         ));
     }
     if entry.is_empty() {
-        return Err(format!("no startup file for project `{}`", project));
+        return Err(user_error(
+            "run",
+            &format!("no startup file for project `{project}`"),
+            "check the project folder",
+        ));
     }
     let csproj_path = project_dir.join(entry);
     if !csproj_path.is_file() {
@@ -1961,17 +2103,26 @@ fn run_lua_project(
 ) -> Result<i32, String> {
     let project_dir = find_project_dir(ow_path, project, entry);
     if !project_dir.is_dir() {
-        return Err(format!(
-            "project directory not found: {}",
-            project_dir.display()
+        return Err(user_error(
+            "run",
+            &format!("project directory not found: {}", project_dir.display()),
+            "check the path and try again",
         ));
     }
     if entry.is_empty() {
-        return Err(format!("no startup file for project `{}`", project));
+        return Err(user_error(
+            "run",
+            &format!("no startup file for project `{project}`"),
+            "check the project folder",
+        ));
     }
     let entry_path = project_dir.join(entry);
     if !entry_path.is_file() {
-        return Err(format!("startup file not found: {}", entry_path.display()));
+        return Err(user_error(
+            "run",
+            &format!("startup file not found: {}", entry_path.display()),
+            "check the path and try again",
+        ));
     }
     let interpreter = find_lua_interpreter()?;
     let mut command = std::process::Command::new(&interpreter);
@@ -2024,17 +2175,26 @@ fn run_dart_project(
 ) -> Result<i32, String> {
     let project_dir = find_project_dir(ow_path, project, entry);
     if !project_dir.is_dir() {
-        return Err(format!(
-            "project directory not found: {}",
-            project_dir.display()
+        return Err(user_error(
+            "run",
+            &format!("project directory not found: {}", project_dir.display()),
+            "check the path and try again",
         ));
     }
     if entry.is_empty() {
-        return Err(format!("no startup file for project `{}`", project));
+        return Err(user_error(
+            "run",
+            &format!("no startup file for project `{project}`"),
+            "check the project folder",
+        ));
     }
     let entry_path = project_dir.join(entry);
     if !entry_path.is_file() {
-        return Err(format!("startup file not found: {}", entry_path.display()));
+        return Err(user_error(
+            "run",
+            &format!("startup file not found: {}", entry_path.display()),
+            "check the path and try again",
+        ));
     }
     match std::process::Command::new("dart").arg("--version").output() {
         Ok(output) if output.status.success() => {}
@@ -2088,17 +2248,26 @@ fn run_ruby_project(
 ) -> Result<i32, String> {
     let project_dir = find_project_dir(ow_path, project, entry);
     if !project_dir.is_dir() {
-        return Err(format!(
-            "project directory not found: {}",
-            project_dir.display()
+        return Err(user_error(
+            "run",
+            &format!("project directory not found: {}", project_dir.display()),
+            "check the path and try again",
         ));
     }
     if entry.is_empty() {
-        return Err(format!("no startup file for project `{}`", project));
+        return Err(user_error(
+            "run",
+            &format!("no startup file for project `{project}`"),
+            "check the project folder",
+        ));
     }
     let entry_path = project_dir.join(entry);
     if !entry_path.is_file() {
-        return Err(format!("startup file not found: {}", entry_path.display()));
+        return Err(user_error(
+            "run",
+            &format!("startup file not found: {}", entry_path.display()),
+            "check the path and try again",
+        ));
     }
     let interpreter = find_ruby_interpreter()?;
     let mut command = std::process::Command::new(&interpreter);
@@ -2146,17 +2315,26 @@ fn run_php_project(
 ) -> Result<i32, String> {
     let project_dir = find_project_dir(ow_path, project, entry);
     if !project_dir.is_dir() {
-        return Err(format!(
-            "project directory not found: {}",
-            project_dir.display()
+        return Err(user_error(
+            "run",
+            &format!("project directory not found: {}", project_dir.display()),
+            "check the path and try again",
         ));
     }
     if entry.is_empty() {
-        return Err(format!("no startup file for project `{}`", project));
+        return Err(user_error(
+            "run",
+            &format!("no startup file for project `{project}`"),
+            "check the project folder",
+        ));
     }
     let entry_path = project_dir.join(entry);
     if !entry_path.is_file() {
-        return Err(format!("startup file not found: {}", entry_path.display()));
+        return Err(user_error(
+            "run",
+            &format!("startup file not found: {}", entry_path.display()),
+            "check the path and try again",
+        ));
     }
     let interpreter = find_php_interpreter()?;
     let mut command = std::process::Command::new(&interpreter);
@@ -2204,17 +2382,26 @@ fn run_perl_project(
 ) -> Result<i32, String> {
     let project_dir = find_project_dir(ow_path, project, entry);
     if !project_dir.is_dir() {
-        return Err(format!(
-            "project directory not found: {}",
-            project_dir.display()
+        return Err(user_error(
+            "run",
+            &format!("project directory not found: {}", project_dir.display()),
+            "check the path and try again",
         ));
     }
     if entry.is_empty() {
-        return Err(format!("no startup file for project `{}`", project));
+        return Err(user_error(
+            "run",
+            &format!("no startup file for project `{project}`"),
+            "check the project folder",
+        ));
     }
     let entry_path = project_dir.join(entry);
     if !entry_path.is_file() {
-        return Err(format!("startup file not found: {}", entry_path.display()));
+        return Err(user_error(
+            "run",
+            &format!("startup file not found: {}", entry_path.display()),
+            "check the path and try again",
+        ));
     }
     let interpreter = find_perl_interpreter()?;
     let mut command = std::process::Command::new(&interpreter);
@@ -2246,17 +2433,26 @@ fn run_swift_project(
 ) -> Result<i32, String> {
     let project_dir = find_project_dir(ow_path, project, entry);
     if !project_dir.is_dir() {
-        return Err(format!(
-            "project directory not found: {}",
-            project_dir.display()
+        return Err(user_error(
+            "run",
+            &format!("project directory not found: {}", project_dir.display()),
+            "check the path and try again",
         ));
     }
     if entry.is_empty() {
-        return Err(format!("no startup file for project `{}`", project));
+        return Err(user_error(
+            "run",
+            &format!("no startup file for project `{project}`"),
+            "check the project folder",
+        ));
     }
     let entry_path = project_dir.join(entry);
     if !entry_path.is_file() {
-        return Err(format!("startup file not found: {}", entry_path.display()));
+        return Err(user_error(
+            "run",
+            &format!("startup file not found: {}", entry_path.display()),
+            "check the path and try again",
+        ));
     }
     let interpreter = find_swift_interpreter()?;
     let mut command = std::process::Command::new(&interpreter);
@@ -2304,17 +2500,26 @@ fn run_r_project(
 ) -> Result<i32, String> {
     let project_dir = find_project_dir(ow_path, project, entry);
     if !project_dir.is_dir() {
-        return Err(format!(
-            "project directory not found: {}",
-            project_dir.display()
+        return Err(user_error(
+            "run",
+            &format!("project directory not found: {}", project_dir.display()),
+            "check the path and try again",
         ));
     }
     if entry.is_empty() {
-        return Err(format!("no startup file for project `{}`", project));
+        return Err(user_error(
+            "run",
+            &format!("no startup file for project `{project}`"),
+            "check the project folder",
+        ));
     }
     let entry_path = project_dir.join(entry);
     if !entry_path.is_file() {
-        return Err(format!("startup file not found: {}", entry_path.display()));
+        return Err(user_error(
+            "run",
+            &format!("startup file not found: {}", entry_path.display()),
+            "check the path and try again",
+        ));
     }
     let interpreter = find_r_interpreter()?;
     let mut command = std::process::Command::new(&interpreter);
@@ -2363,17 +2568,26 @@ fn run_elixir_project(
 ) -> Result<i32, String> {
     let project_dir = find_project_dir(ow_path, project, entry);
     if !project_dir.is_dir() {
-        return Err(format!(
-            "project directory not found: {}",
-            project_dir.display()
+        return Err(user_error(
+            "run",
+            &format!("project directory not found: {}", project_dir.display()),
+            "check the path and try again",
         ));
     }
     if entry.is_empty() {
-        return Err(format!("no startup file for project `{}`", project));
+        return Err(user_error(
+            "run",
+            &format!("no startup file for project `{project}`"),
+            "check the project folder",
+        ));
     }
     let entry_path = project_dir.join(entry);
     if !entry_path.is_file() {
-        return Err(format!("startup file not found: {}", entry_path.display()));
+        return Err(user_error(
+            "run",
+            &format!("startup file not found: {}", entry_path.display()),
+            "check the path and try again",
+        ));
     }
     let interpreter = find_elixir_interpreter()?;
     let mut command = std::process::Command::new(&interpreter);
@@ -2437,17 +2651,26 @@ fn run_javascript_project(
 ) -> Result<i32, String> {
     let project_dir = find_project_dir(ow_path, project, entry);
     if !project_dir.is_dir() {
-        return Err(format!(
-            "project directory not found: {}",
-            project_dir.display()
+        return Err(user_error(
+            "run",
+            &format!("project directory not found: {}", project_dir.display()),
+            "check the path and try again",
         ));
     }
     if entry.is_empty() {
-        return Err(format!("no startup file for project `{}`", project));
+        return Err(user_error(
+            "run",
+            &format!("no startup file for project `{project}`"),
+            "check the project folder",
+        ));
     }
     let entry_path = project_dir.join(entry);
     if !entry_path.is_file() {
-        return Err(format!("startup file not found: {}", entry_path.display()));
+        return Err(user_error(
+            "run",
+            &format!("startup file not found: {}", entry_path.display()),
+            "check the path and try again",
+        ));
     }
     let interpreter = find_node_interpreter()?;
     let mut command = std::process::Command::new(&interpreter);
@@ -2495,13 +2718,18 @@ fn run_typescript_project(
 ) -> Result<i32, String> {
     let project_dir = find_project_dir(ow_path, project, entry);
     if !project_dir.is_dir() {
-        return Err(format!(
-            "project directory not found: {}",
-            project_dir.display()
+        return Err(user_error(
+            "run",
+            &format!("project directory not found: {}", project_dir.display()),
+            "check the path and try again",
         ));
     }
     if entry.is_empty() {
-        return Err(format!("no startup file for project `{}`", project));
+        return Err(user_error(
+            "run",
+            &format!("no startup file for project `{project}`"),
+            "check the project folder",
+        ));
     }
     // Need both tsc and node.
     match std::process::Command::new("tsc").arg("--version").output() {
@@ -2617,13 +2845,18 @@ fn run_go_project(
 ) -> Result<i32, String> {
     let project_dir = find_project_dir(ow_path, project, entry);
     if !project_dir.is_dir() {
-        return Err(format!(
-            "project directory not found: {}",
-            project_dir.display()
+        return Err(user_error(
+            "run",
+            &format!("project directory not found: {}", project_dir.display()),
+            "check the path and try again",
         ));
     }
     if entry.is_empty() {
-        return Err(format!("no startup file for project `{}`", project));
+        return Err(user_error(
+            "run",
+            &format!("no startup file for project `{project}`"),
+            "check the project folder",
+        ));
     }
     match std::process::Command::new("go").arg("version").output() {
         Ok(output) if output.status.success() => {}
@@ -2953,9 +3186,10 @@ fn run_c_project(
 ) -> Result<i32, String> {
     let project_dir = find_project_dir(ow_path, project, entry);
     if !project_dir.is_dir() {
-        return Err(format!(
-            "project directory not found: {}",
-            project_dir.display()
+        return Err(user_error(
+            "run",
+            &format!("project directory not found: {}", project_dir.display()),
+            "check the path and try again",
         ));
     }
     let sources = collect_sources(&project_dir, &["c"]);
@@ -3052,9 +3286,10 @@ fn run_cpp_project(
 ) -> Result<i32, String> {
     let project_dir = find_project_dir(ow_path, project, entry);
     if !project_dir.is_dir() {
-        return Err(format!(
-            "project directory not found: {}",
-            project_dir.display()
+        return Err(user_error(
+            "run",
+            &format!("project directory not found: {}", project_dir.display()),
+            "check the path and try again",
         ));
     }
     let sources = collect_sources(&project_dir, &["cc", "cpp", "cxx"]);
@@ -3182,9 +3417,10 @@ fn run_rust_project(
 ) -> Result<i32, String> {
     let project_dir = find_project_dir(ow_path, project, entry);
     if !project_dir.is_dir() {
-        return Err(format!(
-            "project directory not found: {}",
-            project_dir.display()
+        return Err(user_error(
+            "run",
+            &format!("project directory not found: {}", project_dir.display()),
+            "check the path and try again",
         ));
     }
     if project_dir.join("Cargo.toml").is_file() {

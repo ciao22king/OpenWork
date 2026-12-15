@@ -23,7 +23,8 @@ func TestNoNewRawUserFacingErrors(t *testing.T) {
 		}
 		for i, line := range strings.Split(string(b), "\n") {
 			s := strings.TrimSpace(line)
-			isRaw := strings.Contains(s, "fmt.Errorf") || strings.Contains(s, "errors.New") || (strings.Contains(s, "Fprintln") && strings.Contains(s, "os.Stderr"))
+			hasHelper := strings.Contains(s, "userError")
+			isRaw := !hasHelper && (strings.Contains(s, "fmt.Errorf") || strings.Contains(s, "errors.New") || (strings.Contains(s, "Fprintln") && strings.Contains(s, "os.Stderr")))
 			if isRaw && !allowed[s] {
 				t.Fatalf("%s:%d: new raw user-facing error not in allowlist: %s", f, i+1, s)
 			}

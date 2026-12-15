@@ -1,0 +1,17 @@
+eprintln!("\u{1b}[31mow:\u{1b}[0m {message}");  # internal: color wrapper, not a user-facing error
+eprintln!("ow: {message}");  # internal: color wrapper, not a user-facing error
+eprintln!("fetching manifest for `{name}`...");  # internal: progress/success/debug/color wrapper, not a user-facing error
+eprintln!("downloading `{entry}`...");  # internal: progress/success/debug/color wrapper, not a user-facing error
+eprintln!("installed `{name}` {} to {}", version, target_dir.display());  # internal: progress/success/debug/color wrapper, not a user-facing error
+eprintln!("  {}", description);  # internal: progress/success/debug/color wrapper, not a user-facing error
+eprintln!("  by {}", author);  # internal: progress/success/debug/color wrapper, not a user-facing error
+eprintln!("  {}", homepage);  # internal: progress/success/debug/color wrapper, not a user-facing error
+eprintln!("running `{}`...", entry);  # internal: progress/success/debug/color wrapper, not a user-facing error
+eprintln!("fetching package list...");  # internal: progress/success/debug/color wrapper, not a user-facing error
+eprintln!("no packages found");  # internal: progress/success/debug/color wrapper, not a user-facing error
+eprintln!("no packages installed");  # internal: progress/success/debug/color wrapper, not a user-facing error
+eprintln!("uninstalled `{name}`");  # internal: progress/success/debug/color wrapper, not a user-facing error
+eprintln!("already up to date");  # internal: progress/success/debug/color wrapper, not a user-facing error
+eprintln!("elapsed: {} ms", start.elapsed().as_millis());  # internal: progress/success/debug/color wrapper, not a user-facing error
+eprintln!("working directory: {}", project_dir.display());  # internal: progress/success/debug/color wrapper, not a user-facing error
+eprintln!("command: {:?}", command);  # internal: progress/success/debug/color wrapper, not a user-facing error
