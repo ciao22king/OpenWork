@@ -2832,7 +2832,7 @@ fn run_r_project(
     let interpreter = find_r_interpreter()?;
     let mut command = std::process::Command::new(&interpreter);
     command.arg("--vanilla");
-    command.arg(&entry_path);
+    command.arg(entry);
     command.args(args);
     command.current_dir(&project_dir);
     command.stdin(std::process::Stdio::inherit());
