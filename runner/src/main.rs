@@ -944,13 +944,20 @@ fn search_packages(word: &str) -> Result<i32, String> {
     // curl availability.
     match std::process::Command::new("curl").arg("--version").output() {
         Ok(output) if output.status.success() => {}
-        Ok(_) => return Err("the `curl` command is missing or unusable: install curl and try again".to_owned()),
+        Ok(_) => {
+            return Err(
+                "the `curl` command is missing or unusable: install curl and try again".to_owned(),
+            )
+        }
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
             return Err("the `curl` command is missing: install curl and try again".to_owned());
         }
         Err(error) => return Err(format!("could not check for curl: {error}")),
     }
-    let body = run_curl(&["-fsSL", "https://api.github.com/repos/ciao22king/OpenWork/contents/packages"])?;
+    let body = run_curl(&[
+        "-fsSL",
+        "https://api.github.com/repos/ciao22king/OpenWork/contents/packages",
+    ])?;
     // Collect package names.
     let mut names: Vec<String> = Vec::new();
     for part in body.split('{') {
@@ -987,8 +994,7 @@ fn search_packages(word: &str) -> Result<i32, String> {
                     }
                 }
             }
-            if name.to_lowercase().contains(&needle)
-                || description.to_lowercase().contains(&needle)
+            if name.to_lowercase().contains(&needle) || description.to_lowercase().contains(&needle)
             {
                 matches.push((name.clone(), description));
             }
@@ -1011,7 +1017,11 @@ fn search_packages(word: &str) -> Result<i32, String> {
 fn update_check() -> Result<i32, String> {
     match std::process::Command::new("curl").arg("--version").output() {
         Ok(output) if output.status.success() => {}
-        Ok(_) => return Err("the `curl` command is missing or unusable: install curl and try again".to_owned()),
+        Ok(_) => {
+            return Err(
+                "the `curl` command is missing or unusable: install curl and try again".to_owned(),
+            )
+        }
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
             return Err("the `curl` command is missing: install curl and try again".to_owned());
         }
@@ -1034,7 +1044,10 @@ fn update_check() -> Result<i32, String> {
     if remote_version == local_version && remote_build == local_build {
         println!("up to date ({} build {})", local_version, local_build);
     } else {
-        println!("newer version available: {} (build {})", remote_version, remote_build);
+        println!(
+            "newer version available: {} (build {})",
+            remote_version, remote_build
+        );
     }
     Ok(0)
 }
