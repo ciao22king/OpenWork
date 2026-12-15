@@ -96,6 +96,18 @@ func run(args []string, stdout, stderr io.Writer) int {
 			return 1
 		}
 	}
+	if len(args) == 2 && (args[0] == "--selected-language" || args[0] == "--ignored-languages") {
+		if _, err := translator.Generate(args[1]); err != nil {
+			fmt.Fprintf(stderr, "ow-translate: %v\n", err)
+			return 1
+		}
+		if args[0] == "--selected-language" {
+			fmt.Fprintln(stdout, translator.LastSelectedLanguage())
+		} else {
+			fmt.Fprintln(stdout, translator.LastIgnoredLanguages())
+		}
+		return 0
+	}
 	if len(args) != 1 {
 		usage(stderr)
 		return 2
