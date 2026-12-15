@@ -141,14 +141,29 @@ jobs:
           git clone --depth 1 "https://github.com/${GITHUB_REPOSITORY}.git" .
           git fetch --depth 1 origin "${GITHUB_REF}"
           git checkout --force FETCH_HEAD
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-gnu
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go/go.mod
+          cache: false
+      - name: Install MinGW
+        uses: msys2/setup-msys2@v2
+        with:
+          msystem: MINGW64
+          install: mingw-w64-x86_64-gcc
+      - name: Add MinGW to PATH
+        shell: bash
+        run: echo "C:/msys64/mingw64/bin" >> "$GITHUB_PATH"
       - name: Build and test the runner
         shell: bash
         run: |
           set -eu -o pipefail
           echo "rustc: $(rustc --version)"
           echo "go: $(go version)"
-          cargo build --release -p openwork-runner 2>&1 | tail -n 120
-          OW="$PWD/target/release/ow.exe"
+          cargo build --release --target x86_64-pc-windows-gnu -p openwork-runner
+          OW="$PWD/target/x86_64-pc-windows-gnu/release/ow.exe"
           test -x "$OW"
           "$OW" --version
           TMP=$(mktemp -d)
@@ -156,18 +171,6 @@ jobs:
           "$OW" new hello.ow
           "$OW" check hello.ow
           test "$($OW run hello.ow)" = "Hello from OpenWork!"
-      - name: Verify the built ow
-        shell: bash
-        run: |
-          set -eu
-          OW="$PWD/target/release/ow.exe"
-          test -x "$OW"
-          "$OW" --version
-          TMP=$(mktemp -d)
-          cd "$TMP"
-          "$OW" new hello.ow
-          "$OW" check hello.ow
-          test "$("$OW" run hello.ow)" = "Hello from OpenWork!"
 
   # ------------------------------------------------------------- Winget ----
   winget-validate:
