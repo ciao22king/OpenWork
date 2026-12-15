@@ -410,3 +410,14 @@ fn counts_the_files_that_failed() {
     );
     let _ = std::fs::remove_dir_all(&directory);
 }
+
+#[test]
+fn missing_input_file_is_a_clean_error_not_a_panic() {
+    let output = ow(&["check", "/tmp/openwork-definitely-missing-file.ow"]);
+    assert!(!output.status.success());
+    let err = stderr(&output);
+    assert!(
+        !err.contains("panicked") && !err.contains("SIGSEGV"),
+        "unexpected panic/signal: {err}"
+    );
+}
