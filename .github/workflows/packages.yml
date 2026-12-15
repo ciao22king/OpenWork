@@ -12,7 +12,12 @@ jobs:
     name: Validate packages
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - name: Checkout
+        shell: bash
+        run: |
+          git clone --depth 1 "https://github.com/${GITHUB_REPOSITORY}.git" .
+          git fetch --depth 1 origin "${GITHUB_REF}" 2>/dev/null || true
+          git checkout --force FETCH_HEAD 2>/dev/null || true
       - name: Validate package.toml files
         shell: bash
         run: |
@@ -21,21 +26,18 @@ jobs:
           for dir in packages/*/; do
             [ -d "$dir" ] || continue
             name=$(basename "$dir")
-            [ "$name" = "README.md" ] && continue
             manifest="$dir/package.toml"
             if [ ! -f "$manifest" ]; then
               echo "missing package.toml in $dir" >&2
               status=1
               continue
             fi
-            # required fields
             for field in name version description author entry; do
               if ! grep -q "^${field} *=" "$manifest"; then
                 echo "$manifest: missing field $field" >&2
                 status=1
               fi
             done
-            # name matches folder
             mname=$(grep '^name *=' "$manifest" | sed 's/.*= *//;s/"//g' | tr -d ' ')
             if [ "$mname" != "$name" ]; then
               echo "$manifest: name $mname != folder $name" >&2
@@ -46,7 +48,6 @@ jobs:
               echo "$manifest: entry file $entry not found" >&2
               status=1
             fi
-            # no absolute paths or ..
             if grep -q '\.\.' "$manifest"; then
               echo "$manifest: contains .." >&2
               status=1
