@@ -1494,9 +1494,15 @@ fn validate_extension(path: &Path) -> Result<(), String> {
     Ok(())
 }
 
-fn read_source(path: &Path) -> Result<String, String> {
+fn read_source(path: &Path, command: &str) -> Result<String, String> {
     validate_extension(path)?;
-    fs::read_to_string(path).map_err(|error| format!("could not read {}: {error}", path.display()))
+    fs::read_to_string(path).map_err(|error| {
+        user_error(
+            command,
+            &format!("could not read {}: {error}", path.display()),
+            "",
+        )
+    })
 }
 
 fn run_writing(source: &str, path: &Path, args: &[String]) -> Result<i32, String> {
@@ -1636,7 +1642,7 @@ fn run_file(path: &str, args: &[String], timed: bool, list: bool) -> Result<i32,
         path.to_owned()
     };
     let path = Path::new(&resolved_path);
-    let source = read_source(path)?;
+    let source = read_source(path, "run")?;
     warn_when_changed(path);
     let meta = parse_wrapper_meta(&source);
     // Format 2 wrappers and plain .ow apps keep the old behaviour.
@@ -4026,7 +4032,7 @@ fn check_files(paths: &[String]) -> Result<i32, String> {
 
 fn check_one(path: &str) -> Result<(), String> {
     let path = Path::new(path);
-    let source = read_source(path)?;
+    let source = read_source(path, "check")?;
     openwork_framework::check(&source).map_err(|error| report(path, &source, &error))
 }
 
@@ -5788,13 +5794,14 @@ mod tests {
         assert_eq!(framework_version, version);
     }
     use super::{
-        acquire_build_lock_with_timeout, build_needed, checked_exit_code, collect_sources,
-        create_project, doctor_command, doctor_entries, doctor_json, doctor_status, execute,
-        format_file, format_source, is_main_method_line, java_main_class, parse_let,
-        parse_run_options, print_command_help, project_name, prune_stale_cache, quote_wrapper,
-        report, signal_name, status_code, validate_extension, write_atomic, write_build_stamp,
-        DoctorEntry, RunOptions, LANGUAGES,
+        acquire_build_lock_with_timeout, build_needed, checked_exit_code, create_project,
+        doctor_command, doctor_entries, doctor_json, doctor_status, execute, format_file,
+        format_source, is_main_method_line, java_main_class, parse_let, parse_run_options,
+        print_command_help, project_name, prune_stale_cache, quote_wrapper, report,
+        validate_extension, write_atomic, write_build_stamp, DoctorEntry, RunOptions, LANGUAGES,
     };
+    #[cfg(unix)]
+    use super::{collect_sources, signal_name, status_code};
     use std::path::Path;
 
     #[test]

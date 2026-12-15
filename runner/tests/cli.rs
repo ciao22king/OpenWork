@@ -676,49 +676,17 @@ fn no_new_raw_user_facing_errors_in_main_rs() {
 
 #[test]
 fn error_messages_have_a_single_ow_prefix() {
-    if !tool_available("python3", "--version") && !tool_available("python", "--version") {
-        eprintln!("skip: python missing");
-        return;
-    }
     let directory = temporary("openwork-cli-gui-prefix");
-    let project = directory.join("guiapp");
-    std::fs::create_dir_all(&project).unwrap();
     let ow_bin = env!("CARGO_BIN_EXE_ow");
 
-    let status = Command::new(ow_bin)
-        .args([
-            "new",
-            &project.to_string_lossy(),
-            "--lang",
-            "python",
-            "--kind",
-            "gui",
-        ])
-        .status()
-        .unwrap();
-    assert!(status.success());
-
-    let app = directory.join("guiapp.ow");
-    let status = Command::new(ow_bin)
-        .args([
-            "compile",
-            &project.to_string_lossy(),
-            "-o",
-            &app.to_string_lossy(),
-        ])
-        .status()
-        .unwrap();
-    assert!(status.success());
-
+    // A missing file fails at once on every platform and never opens a
+    // window, so the single-prefix check stays valid on Windows too.
     let output = Command::new(ow_bin)
         .arg("run")
-        .arg(&app)
-        .env_remove("DISPLAY")
-        .env_remove("WAYLAND_DISPLAY")
+        .arg(directory.join("missing.ow"))
         .output()
         .unwrap();
     let combined = format!("{}{}", stdout(&output), stderr(&output));
-    let _ = std::fs::remove_dir_all(&directory);
     assert!(
         !combined.contains("ow: ow:"),
         "doubled ow prefix in output: {combined}"
@@ -727,4 +695,60 @@ fn error_messages_have_a_single_ow_prefix() {
         combined.contains("ow: run:"),
         "expected a single ow prefix: {combined}"
     );
+
+    // The GUI no-display guard only exists on Unix; on Windows the tkinter
+    // window would open and hang, so compile and run it only there.
+    #[cfg(unix)]
+    {
+        if tool_available("python3", "--version") || tool_available("python", "--version") {
+            let project = directory.join("guiapp");
+            std::fs::create_dir_all(&project).unwrap();
+
+            let status = Command::new(ow_bin)
+                .args([
+                    "new",
+                    &project.to_string_lossy(),
+                    "--lang",
+                    "python",
+                    "--kind",
+                    "gui",
+                ])
+                .status()
+                .unwrap();
+            assert!(status.success());
+
+            let app = directory.join("guiapp.ow");
+            let status = Command::new(ow_bin)
+                .args([
+                    "compile",
+                    &project.to_string_lossy(),
+                    "-o",
+                    &app.to_string_lossy(),
+                ])
+                .status()
+                .unwrap();
+            assert!(status.success());
+
+            let output = Command::new(ow_bin)
+                .arg("run")
+                .arg(&app)
+                .env_remove("DISPLAY")
+                .env_remove("WAYLAND_DISPLAY")
+                .output()
+                .unwrap();
+            let combined = format!("{}{}", stdout(&output), stderr(&output));
+            assert!(
+                !combined.contains("ow: ow:"),
+                "doubled ow prefix in output: {combined}"
+            );
+            assert!(
+                combined.contains("ow: run:"),
+                "expected a single ow prefix: {combined}"
+            );
+        } else {
+            eprintln!("skip: python missing");
+        }
+    }
+
+    let _ = std::fs::remove_dir_all(&directory);
 }

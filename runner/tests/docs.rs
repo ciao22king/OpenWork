@@ -169,7 +169,10 @@ fn prepare_readme_folder(dir: &Path) {
 
 #[test]
 fn readme_commands_run() {
-    assert!(common::tool_present("python3"), "the README block needs Python 3");
+    assert!(
+        common::tool_present("python3"),
+        "the README block needs Python 3"
+    );
     let text = std::fs::read_to_string(root().join("README.md")).unwrap();
     let mut ran = 0;
     for block in blocks(&text, "sh") {
