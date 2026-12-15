@@ -429,6 +429,112 @@ fn counts_the_files_that_failed() {
 }
 
 #[test]
+fn completions_scripts_are_nonempty_and_list_commands() {
+    for shell in ["bash", "zsh", "fish"] {
+        let output = ow(&["completions", shell]);
+        assert!(output.status.success(), "{}", stderr(&output));
+        let text = stdout(&output);
+        assert!(!text.is_empty());
+        for command in ["run", "check", "verify", "info", "install", "doctor"] {
+            assert!(text.contains(command), "{} missing {}", shell, command);
+        }
+    }
+}
+
+#[test]
+fn installed_lists_and_uninstall_unknown_fails() {
+    let output = ow(&["uninstall", "definitely-not-installed"]);
+    assert_eq!(output.status.code(), Some(1));
+    assert!(stderr(&output).contains("not installed"));
+}
+
+#[test]
+fn info_json_parses() {
+    let directory = temporary("openwork-cli-infojson-test");
+    let project = directory.join("project");
+    std::fs::create_dir_all(&project).unwrap();
+    std::fs::write(project.join("hello.py"), "print('hello')\n").unwrap();
+    let app = directory.join("demo.ow");
+    let compiled = ow(&[
+        "compile",
+        &project.to_string_lossy(),
+        "-o",
+        &app.to_string_lossy(),
+    ]);
+    assert!(compiled.status.success(), "{}", stderr(&compiled));
+    let output = ow(&["info", "--json", &app.to_string_lossy()]);
+    assert!(output.status.success(), "{}", stderr(&output));
+    let text = stdout(&output);
+    assert!(text.trim_start().starts_with('{'));
+    assert!(text.contains("\"app\""));
+    assert!(text.contains("\"status\""));
+    let _ = std::fs::remove_dir_all(&directory);
+}
+
+#[test]
+fn cached_build_message_prints_on_second_run() {
+    if !tool_available("cc", "--version") {
+        eprintln!("skip: cc missing");
+        return;
+    }
+    let directory = temporary("openwork-cli-cachedmsg-test");
+    let project = directory.join("proj");
+    std::fs::create_dir_all(&project).unwrap();
+    std::fs::write(
+        project.join("main.c"),
+        "#include <stdio.h>\nint main(void) { printf(\"hi\\n\"); return 0; }\n",
+    )
+    .unwrap();
+    let app = directory.join("proj.ow");
+    let compiled = ow(&[
+        "compile",
+        &project.to_string_lossy(),
+        "-o",
+        &app.to_string_lossy(),
+    ]);
+    assert!(compiled.status.success(), "{}", stderr(&compiled));
+    let first = ow(&["run", &app.to_string_lossy()]);
+    assert!(first.status.success(), "{}", stderr(&first));
+    let second = ow(&["run", &app.to_string_lossy()]);
+    assert!(second.status.success(), "{}", stderr(&second));
+    assert!(
+        stderr(&second).contains("reusing cached build"),
+        "{}",
+        stderr(&second)
+    );
+    let _ = std::fs::remove_dir_all(&directory);
+}
+
+#[test]
+fn installed_reads_a_temporary_home() {
+    let directory = temporary("openwork-cli-installed-test");
+    let pkg = directory.join(".openwork").join("packages").join("demo");
+    std::fs::create_dir_all(&pkg).unwrap();
+    std::fs::write(
+        pkg.join("package.toml"),
+        "name = \"demo\"\nversion = \"2.0.0\"\ndescription = \"d\"\nauthor = \"a\"\nentry = \"main.ow\"\n",
+    )
+    .unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_ow"))
+        .args(["installed"])
+        .env("HOME", &directory)
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{}", stderr(&output));
+    assert!(stdout(&output).contains("demo 2.0.0"));
+    let json = Command::new(env!("CARGO_BIN_EXE_ow"))
+        .args(["installed", "--json"])
+        .env("HOME", &directory)
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
+    assert!(json.status.success());
+    assert!(stdout(&json).contains("\"name\": \"demo\""));
+    let _ = std::fs::remove_dir_all(&directory);
+}
+
+#[test]
 fn missing_input_file_is_a_clean_error_not_a_panic() {
     let output = ow(&["check", "/tmp/openwork-definitely-missing-file.ow"]);
     assert!(!output.status.success());

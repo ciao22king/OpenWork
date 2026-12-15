@@ -188,6 +188,9 @@ fn execute(args: &[String]) -> Result<i32, String> {
                         | "clean"
                         | "doctor"
                         | "install"
+                        | "installed"
+                        | "uninstall"
+                        | "completions"
                 ) =>
         {
             print_command_help(command);
@@ -223,6 +226,20 @@ fn execute(args: &[String]) -> Result<i32, String> {
             format_file(path, true)
         }
         [command, files @ ..] if command == "verify" && !files.is_empty() => verify_files(files),
+        [command, flag, files @ ..]
+            if command == "info" && flag == "--json" && !files.is_empty() =>
+        {
+            info_files_json(files)
+        }
+        [command, files @ ..]
+            if command == "info"
+                && files.len() >= 2
+                && files.last().map(|s| s == "--json").unwrap_or(false) =>
+        {
+            let mut v = files.to_vec();
+            v.pop();
+            info_files_json(&v)
+        }
         [command, files @ ..] if command == "info" && !files.is_empty() => info_files(files),
         [command] if command == "languages" => languages_command(false, false),
         [command, flag] if command == "languages" && flag == "--json" => {
@@ -242,7 +259,14 @@ fn execute(args: &[String]) -> Result<i32, String> {
             )
         }
         [command, flag] if command == "install" && flag == "--list" => install_list(),
+        [command, flag, name] if command == "install" && flag == "--upgrade" => {
+            install_package_upgrade(name)
+        }
         [command, name] if command == "install" => install_package(name),
+        [command] if command == "installed" => installed_packages(false),
+        [command, flag] if command == "installed" && flag == "--json" => installed_packages(true),
+        [command, name] if command == "uninstall" => uninstall_package(name),
+        [command, shell] if command == "completions" => completions_command(shell),
         [command, directory] if command == "compile" => compile_directory(directory, None, false),
         [command, directory, flag]
             if command == "compile" && (flag == "--force" || flag == "-f") =>
@@ -366,6 +390,8 @@ fn install_package(name: &str) -> Result<i32, String> {
             target_dir.display()
         ));
     }
+    // Keep the manifest so `ow installed` can show the version.
+    let _ = std::fs::write(target_dir.join("package.toml"), &manifest);
 
     // Download the entry file.
     let entry_url = format!(
@@ -460,6 +486,346 @@ fn install_list() -> Result<i32, String> {
     }
     Ok(0)
 }
+
+/// List the packages installed under ~/.openwork/packages.
+fn installed_packages(json: bool) -> Result<i32, String> {
+    let dir = match dirs_home() {
+        Some(home) => home.join(".openwork").join("packages"),
+        None => return Err("could not find the home directory".to_owned()),
+    };
+    let mut entries: Vec<(String, String)> = Vec::new();
+    if dir.is_dir() {
+        for item in std::fs::read_dir(&dir)
+            .map_err(|error| format!("could not read {}: {error}", dir.display()))?
+        {
+            let item =
+                item.map_err(|error| format!("could not read {}: {error}", dir.display()))?;
+            let path = item.path();
+            if !path.is_dir() {
+                continue;
+            }
+            let name = item.file_name().to_string_lossy().to_string();
+            let mut version = String::new();
+            let manifest = path.join("package.toml");
+            if manifest.is_file() {
+                if let Ok(text) = std::fs::read_to_string(&manifest) {
+                    for line in text.lines() {
+                        let line = line.trim();
+                        if let Some((key, value)) = line.split_once('=') {
+                            if key.trim() == "version" {
+                                version = value.trim().trim_matches('"').to_owned();
+                            }
+                        }
+                    }
+                }
+            }
+            entries.push((name, version));
+        }
+    }
+    entries.sort();
+    if json {
+        let mut out = String::from("{\"packages\": [");
+        for (index, (name, version)) in entries.iter().enumerate() {
+            if index > 0 {
+                out.push(',');
+            }
+            out.push_str(&format!(
+                "{{\"name\": \"{}\", \"version\": \"{}\"}}",
+                json_escape(name),
+                json_escape(version)
+            ));
+        }
+        out.push_str("]}");
+        out_line(out);
+    } else if entries.is_empty() {
+        eprintln!("no packages installed");
+    } else {
+        for (name, version) in &entries {
+            if version.is_empty() {
+                println!("{}", name);
+            } else {
+                println!("{} {}", name, version);
+            }
+        }
+    }
+    Ok(0)
+}
+
+fn uninstall_package(name: &str) -> Result<i32, String> {
+    if name.is_empty()
+        || !name
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+    {
+        return Err(format!(
+            "invalid package name `{name}`: use only letters, digits, `-` and `_`"
+        ));
+    }
+    let dir = match dirs_home() {
+        Some(home) => home.join(".openwork").join("packages").join(name),
+        None => return Err("could not find the home directory".to_owned()),
+    };
+    if !dir.exists() {
+        eprintln!("package `{name}` is not installed");
+        return Ok(1);
+    }
+    std::fs::remove_dir_all(&dir)
+        .map_err(|error| format!("could not remove {}: {error}", dir.display()))?;
+    eprintln!("uninstalled `{name}`");
+    Ok(0)
+}
+
+fn install_package_upgrade(name: &str) -> Result<i32, String> {
+    // Validate name.
+    if name.is_empty()
+        || !name
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+    {
+        return Err(format!(
+            "invalid package name `{name}`: use only letters, digits, `-` and `_`"
+        ));
+    }
+    // Fetch manifest.
+    match std::process::Command::new("curl").arg("--version").output() {
+        Ok(output) if output.status.success() => {}
+        Ok(_) => {
+            return Err(
+                "the `curl` command is missing or unusable: install curl and try again".to_owned(),
+            )
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            return Err("the `curl` command is missing: install curl and try again".to_owned());
+        }
+        Err(error) => return Err(format!("could not check for curl: {error}")),
+    }
+    let manifest_url = format!(
+        "https://raw.githubusercontent.com/ciao22king/OpenWork/main/packages/{}/package.toml",
+        name
+    );
+    let manifest = match run_curl(&["-fsSL", &manifest_url]) {
+        Ok(text) => text,
+        Err(_) => {
+            eprintln!("package {name} not found");
+            return Ok(1);
+        }
+    };
+    let mut repo_version = String::new();
+    for line in manifest.lines() {
+        let line = line.trim();
+        if let Some((key, value)) = line.split_once('=') {
+            if key.trim() == "version" {
+                repo_version = value.trim().trim_matches('"').to_owned();
+            }
+        }
+    }
+    // Check installed version.
+    if let Some(home) = dirs_home() {
+        let manifest_path = home
+            .join(".openwork")
+            .join("packages")
+            .join(name)
+            .join("package.toml");
+        if manifest_path.is_file() {
+            if let Ok(text) = std::fs::read_to_string(&manifest_path) {
+                let mut installed_version = String::new();
+                for line in text.lines() {
+                    let line = line.trim();
+                    if let Some((key, value)) = line.split_once('=') {
+                        if key.trim() == "version" {
+                            installed_version = value.trim().trim_matches('"').to_owned();
+                        }
+                    }
+                }
+                if !installed_version.is_empty()
+                    && compare_versions(&repo_version, &installed_version) <= 0
+                {
+                    eprintln!("already up to date");
+                    return Ok(0);
+                }
+            }
+        }
+    }
+    // Reinstall by delegating to install_package.
+    install_package(name)
+}
+
+fn compare_versions(a: &str, b: &str) -> i32 {
+    let parse = |s: &str| -> Vec<i64> {
+        s.split('.')
+            .map(|part| part.trim().parse::<i64>().unwrap_or(0))
+            .collect()
+    };
+    let va = parse(a);
+    let vb = parse(b);
+    let len = va.len().max(vb.len());
+    for i in 0..len {
+        let x = va.get(i).copied().unwrap_or(0);
+        let y = vb.get(i).copied().unwrap_or(0);
+        if x < y {
+            return -1;
+        }
+        if x > y {
+            return 1;
+        }
+    }
+    0
+}
+
+fn json_escape(value: &str) -> String {
+    let mut out = String::new();
+    for ch in value.chars() {
+        match ch {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            c if (c as u32) < 0x20 => out.push_str(&format!("\\u{:04x}", c as u32)),
+            c => out.push(c),
+        }
+    }
+    out
+}
+
+fn info_files_json(paths: &[String]) -> Result<i32, String> {
+    let mut errors = Vec::new();
+    for path in paths {
+        match info_one_json(path) {
+            Ok(text) => out_line(text),
+            Err(message) => errors.push(message),
+        }
+    }
+    finish(errors, paths.len())
+}
+
+fn info_one_json(path: &str) -> Result<String, String> {
+    let path = Path::new(path);
+    validate_extension(path)?;
+    let certificate = certificate::Certificate::read(&certificate::path_for(path))?;
+    let mut language = String::new();
+    let mut project = String::new();
+    let mut project_dir = String::new();
+    let mut tool = String::new();
+    let mut tool_found = false;
+    let mut install = String::new();
+    if let Ok(source) = fs::read_to_string(path) {
+        if let Some((p, lang, _, pd)) = parse_wrapper_meta(&source) {
+            project = p;
+            language = lang;
+            let resolved = find_project_dir(path, &pd, "");
+            project_dir = resolved.display().to_string();
+            if let Some(row) = language_row(&language) {
+                tool = row.tool.to_owned();
+                tool_found = probe_found(row);
+                if !tool_found {
+                    install = row.install.to_owned();
+                }
+            }
+            let _ = pd;
+        }
+    }
+    let status = match certificate::check(path) {
+        Ok(_) => "OK, the app matches its certificate",
+        Err(_) => "NOT OK",
+    };
+    let mut out = String::from("{");
+    out.push_str(&format!("\"app\": \"{}\",", json_escape(&certificate.app)));
+    out.push_str(&format!("\"project\": \"{}\",", json_escape(&project)));
+    out.push_str(&format!("\"language\": \"{}\",", json_escape(&language)));
+    out.push_str(&format!(
+        "\"project_dir\": \"{}\",",
+        json_escape(&project_dir)
+    ));
+    out.push_str(&format!("\"tool\": \"{}\",", json_escape(&tool)));
+    out.push_str(&format!("\"tool_found\": {},", tool_found));
+    out.push_str(&format!("\"install\": \"{}\",", json_escape(&install)));
+    out.push_str(&format!("\"size\": {},", certificate.size));
+    out.push_str(&format!(
+        "\"sha256\": \"{}\",",
+        json_escape(&certificate.sha256)
+    ));
+    out.push_str(&format!(
+        "\"created\": \"{}\",",
+        json_escape(&certificate.created)
+    ));
+    out.push_str(&format!(
+        "\"built_by\": \"{}\",",
+        json_escape(&certificate.built_by)
+    ));
+    out.push_str(&format!(
+        "\"signature\": \"{}\",",
+        json_escape(&certificate.signature)
+    ));
+    out.push_str(&format!("\"status\": \"{}\"", json_escape(status)));
+    out.push('}');
+    Ok(out)
+}
+
+fn completions_command(shell: &str) -> Result<i32, String> {
+    let script = match shell {
+        "bash" => BASH_COMPLETION,
+        "zsh" => ZSH_COMPLETION,
+        "fish" => FISH_COMPLETION,
+        other => return Err(format!("unknown shell `{other}`: use bash, zsh or fish")),
+    };
+    out_text(script);
+    Ok(0)
+}
+
+const BASH_COMPLETION: &str = r#"# bash completion for ow
+_ow() {
+  local cur="${COMP_WORDS[COMP_CWORD]}"
+  local commands="run check verify info new compile fmt clean install installed uninstall completions languages doctor"
+  if [[ $COMP_CWORD -eq 1 ]]; then
+    COMPREPLY=( $(compgen -W "$commands --version --help" -- "$cur") )
+    return 0
+  fi
+  case "${COMP_WORDS[1]}" in
+    info|verify|check|fmt) COMPREPLY=( $(compgen -W "--json --help" -- "$cur") ) ;;
+    doctor) COMPREPLY=( $(compgen -W "--json --lang --allow-missing --help" -- "$cur") ) ;;
+    languages) COMPREPLY=( $(compgen -W "--json --wide --help" -- "$cur") ) ;;
+    install) COMPREPLY=( $(compgen -W "--list --upgrade --help" -- "$cur") ) ;;
+    completions) COMPREPLY=( $(compgen -W "bash zsh fish" -- "$cur") ) ;;
+    *) COMPREPLY=() ;;
+  esac
+}
+complete -F _ow ow
+"#;
+
+const ZSH_COMPLETION: &str = r#"#compdef ow
+_ow() {
+  local -a commands
+  commands=(
+    'run:Run an app'
+    'check:Validate apps'
+    'verify:Check certificate'
+    'info:Show certificate'
+    'new:Create starter app'
+    'compile:Compile project'
+    'fmt:Format app'
+    'clean:Remove cache'
+    'install:Install package'
+    'installed:List installed packages'
+    'uninstall:Remove package'
+    'completions:Print completion script'
+    'languages:List languages'
+    'doctor:Check tools'
+  )
+  _describe 'command' commands
+}
+compdef _ow ow
+"#;
+
+const FISH_COMPLETION: &str = r#"# fish completion for ow
+complete -c ow -f
+complete -c ow -n '__fish_use_subcommand' -a 'run check verify info new compile fmt clean install installed uninstall completions languages doctor'
+complete -c ow -n '__fish_seen_subcommand_from info verify check fmt' -l json
+complete -c ow -n '__fish_seen_subcommand_from doctor' -l json -l lang -l allow-missing
+complete -c ow -n '__fish_seen_subcommand_from languages' -l json -l wide
+complete -c ow -n '__fish_seen_subcommand_from install' -l list -l upgrade
+complete -c ow -n '__fish_seen_subcommand_from completions' -a 'bash zsh fish'
+"#;
 
 fn run_curl(args: &[&str]) -> Result<String, String> {
     let output = std::process::Command::new("curl")
@@ -2391,6 +2757,8 @@ fn run_c_project(
         }
         write_build_stamp(&binary, &sources);
         eprintln!("compiled in {} ms", start.elapsed().as_millis());
+    } else {
+        eprintln!("reusing cached build for {}", project_dir.display());
     }
     let mut command = std::process::Command::new(&binary);
     command.args(args);
@@ -2481,6 +2849,8 @@ fn run_cpp_project(
         }
         write_build_stamp(&binary, &sources);
         eprintln!("compiled in {} ms", start.elapsed().as_millis());
+    } else {
+        eprintln!("reusing cached build for {}", project_dir.display());
     }
     let mut command = std::process::Command::new(&binary);
     command.args(args);
@@ -2661,6 +3031,8 @@ fn run_rust_project(
         }
         write_build_stamp(&binary, &sources);
         eprintln!("compiled in {} ms", start.elapsed().as_millis());
+    } else {
+        eprintln!("reusing cached build for {}", project_dir.display());
     }
     let mut command = std::process::Command::new(&binary);
     command.args(args);
@@ -4376,6 +4748,10 @@ USAGE:\n\
   ow clean [--dry-run]                  Remove build cache folders whose project is gone\n\
   ow install <name>                     Install a package from the OpenWork packages repo\n\
   ow install --list                     List available packages\n\
+  ow install --upgrade <name>           Reinstall if the repo version is newer\n\
+  ow installed [--json]                 List installed packages\n\
+  ow uninstall <name>                   Remove an installed package\n\
+  ow completions <shell>                Print a completion script (bash, zsh, fish)\n\
   ow doctor [--json] [--lang <language>] Check every language tool, version and install steps\n\
   ow --version                          Show version\n\
   ow --help                             Show this help\n\
