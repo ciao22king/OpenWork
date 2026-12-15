@@ -492,9 +492,12 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        lang: [python, javascript, typescript, ruby, perl, swift, go, c, cpp, rust, shell]
+        # Few macOS jobs: the macOS runners are handed out one at a time and GitHub
+        # cancels the jobs that wait too long in the queue. The other languages
+        # stay in the `languages` job on ubuntu-latest.
+        lang: [python, rust, go, swift]
     runs-on: macos-latest
-    timeout-minutes: 20
+    timeout-minutes: 45
     steps:
       - name: Checkout
         shell: bash
@@ -658,7 +661,7 @@ jobs:
           - ubuntu-latest
           - macos-latest
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 25
+    timeout-minutes: 45
     steps:
       - name: Checkout
         shell: bash
@@ -860,7 +863,7 @@ jobs:
           - os: windows-latest
             target: x86_64-pc-windows-gnu
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 30
+    timeout-minutes: 60
     steps:
       - name: Checkout
         shell: bash
@@ -950,7 +953,7 @@ jobs:
           - macos-latest
           - windows-latest
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 25
+    timeout-minutes: 45
     steps:
       - name: Checkout
         shell: bash
