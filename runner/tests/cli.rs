@@ -205,7 +205,7 @@ fn no_arguments_shows_the_help_and_succeeds() {
 
 #[test]
 fn an_unknown_command_fails_with_the_usage() {
-    let output = ow(&["install", "app.ow"]);
+    let output = ow(&["frobnicate", "app.ow"]);
 
     assert_eq!(output.status.code(), Some(1));
     assert!(stderr(&output).contains("usage: ow <run|check|verify>"));
@@ -214,7 +214,9 @@ fn an_unknown_command_fails_with_the_usage() {
 
 #[test]
 fn every_subcommand_shows_the_help() {
-    for command in ["run", "check", "verify", "info", "new", "compile", "fmt"] {
+    for command in [
+        "run", "check", "verify", "info", "new", "compile", "fmt", "install",
+    ] {
         let output = ow(&[command, "--help"]);
 
         assert!(output.status.success(), "{command}");
@@ -224,11 +226,26 @@ fn every_subcommand_shows_the_help() {
 }
 
 #[test]
+fn install_rejects_an_invalid_name() {
+    let output = ow(&["install", "bad/name"]);
+    assert_eq!(output.status.code(), Some(1));
+    assert!(stderr(&output).contains("invalid package name"));
+}
+
+#[test]
 fn version_prints_the_program_name() {
     let output = ow(&["--version"]);
 
     assert!(output.status.success());
     assert!(stdout(&output).starts_with("ow "));
+    assert!(stdout(&output).contains("(build "));
+}
+
+#[test]
+fn help_does_not_print_the_build_number() {
+    let output = ow(&["--help"]);
+    assert!(output.status.success());
+    assert!(!stdout(&output).contains("(build "));
 }
 
 #[test]

@@ -1,0 +1,6 @@
+name = "hello"
+version = "1.0.0"
+description = "Print a greeting from an OpenWork package."
+author = "OpenWork"
+entry = "hello.ow"
+homepage = "https://github.com/ciao22king/OpenWork"

@@ -167,8 +167,9 @@ fn execute(args: &[String]) -> Result<i32, String> {
         }
         [command, ..] if command == "--version" || command == "-V" => {
             out_line(format_args!(
-                "ow {}",
-                include_str!("../../go/cmd/ow-translate/VERSION").trim()
+                "ow {} (build {})",
+                include_str!("../../go/cmd/ow-translate/VERSION").trim(),
+                include_str!("../../go/cmd/ow-translate/BUILD").trim()
             ));
             Ok(0)
         }
@@ -186,6 +187,7 @@ fn execute(args: &[String]) -> Result<i32, String> {
                         | "languages"
                         | "clean"
                         | "doctor"
+                        | "install"
                 ) =>
         {
             print_command_help(command);
@@ -239,6 +241,8 @@ fn execute(args: &[String]) -> Result<i32, String> {
                 a == "--wide" || b == "--wide",
             )
         }
+        [command, flag] if command == "install" && flag == "--list" => install_list(),
+        [command, name] if command == "install" => install_package(name),
         [command, directory] if command == "compile" => compile_directory(directory, None, false),
         [command, directory, flag]
             if command == "compile" && (flag == "--force" || flag == "-f") =>
@@ -269,6 +273,213 @@ fn execute(args: &[String]) -> Result<i32, String> {
                 .to_owned(),
         ),
     }
+}
+
+/// Install a package from the OpenWork packages repository.
+fn install_package(name: &str) -> Result<i32, String> {
+    // Validate the package name: only letters, digits, '-' and '_', no
+    // slashes, no '..', no absolute paths.
+    if name.is_empty()
+        || !name
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+    {
+        return Err(format!(
+            "invalid package name `{name}`: use only letters, digits, `-` and `_`"
+        ));
+    }
+    if name.contains("/") || name.contains("\\") || name == "." || name == ".." {
+        return Err(format!("invalid package name `{name}`"));
+    }
+
+    // Make sure curl is available.
+    match std::process::Command::new("curl").arg("--version").output() {
+        Ok(output) if output.status.success() => {}
+        Ok(_) => {
+            return Err(
+                "the `curl` command is missing or unusable: install curl and try again".to_owned(),
+            )
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            return Err("the `curl` command is missing: install curl and try again".to_owned());
+        }
+        Err(error) => return Err(format!("could not check for curl: {error}")),
+    }
+
+    let manifest_url = format!(
+        "https://raw.githubusercontent.com/ciao22king/OpenWork/main/packages/{}/package.toml",
+        name
+    );
+    eprintln!("fetching manifest for `{name}`...");
+    let manifest = match run_curl(&["-fsSL", &manifest_url]) {
+        Ok(text) => text,
+        Err(_) => {
+            eprintln!("package {name} not found");
+            return Ok(1);
+        }
+    };
+
+    // Parse the manifest fields.
+    let mut pkg_name = name.to_owned();
+    let mut version = String::new();
+    let mut description = String::new();
+    let mut author = String::new();
+    let mut entry = String::new();
+    let mut homepage = String::new();
+    for line in manifest.lines() {
+        let line = line.trim();
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        if let Some((key, value)) = line.split_once('=') {
+            let key = key.trim();
+            let value = value.trim().trim_matches('"').to_owned();
+            match key {
+                "name" => pkg_name = value,
+                "version" => version = value,
+                "description" => description = value,
+                "author" => author = value,
+                "entry" => entry = value,
+                "homepage" => homepage = value,
+                _ => {}
+            }
+        }
+    }
+    if entry.is_empty() {
+        return Err(format!(
+            "package `{name}` has no entry point in its manifest"
+        ));
+    }
+    if pkg_name != name {
+        return Err(format!(
+            "package manifest name `{pkg_name}` does not match requested name `{name}`"
+        ));
+    }
+
+    let target_dir = match dirs_home() {
+        Some(home) => home.join(".openwork").join("packages").join(name),
+        None => return Err("could not find the home directory".to_owned()),
+    };
+    if let Err(error) = std::fs::create_dir_all(&target_dir) {
+        return Err(format!(
+            "could not create {}: {error}",
+            target_dir.display()
+        ));
+    }
+
+    // Download the entry file.
+    let entry_url = format!(
+        "https://raw.githubusercontent.com/ciao22king/OpenWork/main/packages/{}/{}",
+        name, entry
+    );
+    eprintln!("downloading `{entry}`...");
+    let entry_content = match run_curl(&["-fsSL", &entry_url]) {
+        Ok(text) => text,
+        Err(error) => {
+            return Err(format!("could not download entry file `{entry}`: {error}"));
+        }
+    };
+    let entry_path = target_dir.join(&entry);
+    if let Some(parent) = entry_path.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    std::fs::write(&entry_path, entry_content)
+        .map_err(|error| format!("could not write {}: {error}", entry_path.display()))?;
+    eprintln!("installed `{name}` {} to {}", version, target_dir.display());
+    if !description.is_empty() {
+        eprintln!("  {}", description);
+    }
+    if !author.is_empty() {
+        eprintln!("  by {}", author);
+    }
+    if !homepage.is_empty() {
+        eprintln!("  {}", homepage);
+    }
+
+    // Run the entry point with the runner.
+    eprintln!("running `{}`...", entry);
+    if entry.ends_with(".ow") {
+        // Read and run as an .ow app.
+        let source = std::fs::read_to_string(&entry_path)
+            .map_err(|error| format!("could not read {}: {error}", entry_path.display()))?;
+        return run_writing(&source, &entry_path, &[]);
+    }
+    // Otherwise treat as a script and run with bash/python based on extension.
+    let status = std::process::Command::new("bash")
+        .arg(&entry_path)
+        .current_dir(&target_dir)
+        .status()
+        .map_err(|error| format!("could not run {}: {error}", entry_path.display()))?;
+    Ok(status.code().unwrap_or(1))
+}
+
+fn install_list() -> Result<i32, String> {
+    // curl availability check.
+    match std::process::Command::new("curl").arg("--version").output() {
+        Ok(output) if output.status.success() => {}
+        Ok(_) => return Err("the `curl` command is missing or unusable".to_owned()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            return Err("the `curl` command is missing: install curl and try again".to_owned());
+        }
+        Err(error) => return Err(format!("could not check for curl: {error}")),
+    }
+    let url = "https://api.github.com/repos/ciao22king/OpenWork/contents/packages";
+    eprintln!("fetching package list...");
+    let body = match run_curl(&["-fsSL", url]) {
+        Ok(text) => text,
+        Err(error) => {
+            return Err(format!("could not fetch the package list: {error}"));
+        }
+    };
+    // Extract directory names from the JSON response.
+    let mut names: Vec<String> = Vec::new();
+    for part in body.split('{') {
+        if !part.contains("\"type\":\"dir\"") && !part.contains("\"type\": \"dir\"") {
+            continue;
+        }
+        // find "name":"..." or "name": "..."
+        for key in ["\"name\":\"", "\"name\": \""] {
+            if let Some(start) = part.find(key) {
+                let rest = &part[start + key.len()..];
+                if let Some(end) = rest.find('"') {
+                    let name = &rest[..end];
+                    if !name.contains('.') && !names.contains(&name.to_owned()) {
+                        names.push(name.to_owned());
+                    }
+                }
+            }
+        }
+    }
+    names.sort();
+    if names.is_empty() {
+        eprintln!("no packages found");
+    } else {
+        for name in &names {
+            println!("{}", name);
+        }
+    }
+    Ok(0)
+}
+
+fn run_curl(args: &[&str]) -> Result<String, String> {
+    let output = std::process::Command::new("curl")
+        .args(args)
+        .output()
+        .map_err(|error| format!("curl failed: {error}"))?;
+    if !output.status.success() {
+        return Err(format!(
+            "curl exited with status {}: {}",
+            output.status,
+            String::from_utf8_lossy(&output.stderr)
+        ));
+    }
+    String::from_utf8(output.stdout).map_err(|error| format!("curl output is not UTF-8: {error}"))
+}
+
+fn dirs_home() -> Option<std::path::PathBuf> {
+    std::env::var_os("HOME")
+        .or_else(|| std::env::var_os("USERPROFILE"))
+        .map(std::path::PathBuf::from)
 }
 
 fn validate_extension(path: &Path) -> Result<(), String> {
@@ -4116,6 +4327,16 @@ fn print_command_help(command: &str) {
              ow doctor --lang python\n\
              ow doctor --json --allow-missing\n"
         }
+        "install" => {
+            "ow install <name>\n\
+             ow install --list\n\
+             \n\
+             Install a package from the OpenWork packages repository.\n\
+             \n\
+             Example:\n\
+             ow install hello\n\
+             ow install --list\n"
+        }
         "clean" => {
             "ow clean [--dry-run]\n\
              \n\
@@ -4153,6 +4374,8 @@ USAGE:\n\
   ow compile <directory> [-o <file.ow>] [--force] Create the .ow wrapper and its certificate\n\
   ow fmt <file.ow> [-w]                      Format an app (write in place with -w)\n\
   ow clean [--dry-run]                  Remove build cache folders whose project is gone\n\
+  ow install <name>                     Install a package from the OpenWork packages repo\n\
+  ow install --list                     List available packages\n\
   ow doctor [--json] [--lang <language>] Check every language tool, version and install steps\n\
   ow --version                          Show version\n\
   ow --help                             Show this help\n\

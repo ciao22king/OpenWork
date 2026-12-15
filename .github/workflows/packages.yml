@@ -1,0 +1,59 @@
+name: Packages
+
+on:
+  push:
+    branches: [main]
+    paths: ['packages/**']
+  pull_request:
+    paths: ['packages/**']
+
+jobs:
+  validate:
+    name: Validate packages
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Validate package.toml files
+        shell: bash
+        run: |
+          set -eu
+          status=0
+          for dir in packages/*/; do
+            [ -d "$dir" ] || continue
+            name=$(basename "$dir")
+            [ "$name" = "README.md" ] && continue
+            manifest="$dir/package.toml"
+            if [ ! -f "$manifest" ]; then
+              echo "missing package.toml in $dir" >&2
+              status=1
+              continue
+            fi
+            # required fields
+            for field in name version description author entry; do
+              if ! grep -q "^${field} *=" "$manifest"; then
+                echo "$manifest: missing field $field" >&2
+                status=1
+              fi
+            done
+            # name matches folder
+            mname=$(grep '^name *=' "$manifest" | sed 's/.*= *//;s/"//g' | tr -d ' ')
+            if [ "$mname" != "$name" ]; then
+              echo "$manifest: name $mname != folder $name" >&2
+              status=1
+            fi
+            entry=$(grep '^entry *=' "$manifest" | sed 's/.*= *//;s/"//g' | tr -d ' ')
+            if [ ! -f "$dir/$entry" ]; then
+              echo "$manifest: entry file $entry not found" >&2
+              status=1
+            fi
+            # no absolute paths or ..
+            if grep -q '\.\.' "$manifest"; then
+              echo "$manifest: contains .." >&2
+              status=1
+            fi
+            if echo "$entry" | grep -q '^/'; then
+              echo "$manifest: absolute entry path" >&2
+              status=1
+            fi
+          done
+          exit $status
