@@ -639,3 +639,23 @@ fn update_check_prints_status() {
     let out = stdout(&output);
     assert!(out.contains("up to date") || out.contains("newer version available"));
 }
+
+#[test]
+fn no_new_raw_user_facing_errors_in_main_rs() {
+    let src = include_str!("../src/main.rs");
+    let allow = include_str!("raw_allowlist.txt");
+    let allowed: std::collections::HashSet<&str> = allow.lines().collect();
+    for (i, line) in src.lines().enumerate() {
+        let s = line.trim();
+        let is_raw = s.contains("eprintln!")
+            || s.contains("Err(format!")
+            || (s.contains("Err(") && s.contains(".into())"));
+        if is_raw && !allowed.contains(s) {
+            panic!(
+                "runner/src/main.rs:{}: new raw user-facing error not in allowlist: {}",
+                i + 1,
+                s
+            );
+        }
+    }
+}

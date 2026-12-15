@@ -1,0 +1,231 @@
+eprintln!("\u{1b}[31mow:\u{1b}[0m {message}");
+eprintln!("ow: {message}");
+eprintln!("\u{1b}[31mow:\u{1b}[0m {message}");
+eprintln!("ow: {message}");
+eprintln!("\u{1b}[31mow:\u{1b}[0m {message}");
+eprintln!("ow: {message}");
+eprintln!(
+eprintln!("ow: the app ended without an exit code; reporting 1");
+return Err(format!(
+eprintln!("usage: ow config <path|show>");
+return Err(format!(
+return Err(format!("invalid package name `{name}`"));
+Err(error) => return Err(format!("could not check for curl: {error}")),
+eprintln!("fetching manifest for `{name}`...");
+eprintln!("package {name} not found");
+return Err(format!(
+return Err(format!(
+return Err(format!(
+eprintln!("downloading `{entry}`...");
+return Err(format!("could not download entry file `{entry}`: {error}"));
+eprintln!("installed `{name}` {} to {}", version, target_dir.display());
+eprintln!("  {}", description);
+eprintln!("  by {}", author);
+eprintln!("  {}", homepage);
+eprintln!("running `{}`...", entry);
+Err(error) => return Err(format!("could not check for curl: {error}")),
+eprintln!("fetching package list...");
+return Err(format!("could not fetch the package list: {error}"));
+eprintln!("no packages found");
+eprintln!("no packages installed");
+return Err(format!(
+eprintln!("package `{name}` is not installed");
+eprintln!("uninstalled `{name}`");
+return Err(format!(
+Err(error) => return Err(format!("could not check for curl: {error}")),
+eprintln!("package {name} not found");
+eprintln!("already up to date");
+other => return Err(format!("unknown shell `{other}`: use bash, zsh or fish")),
+return Err(format!(
+eprintln!(
+return Err(format!(
+return Err(format!(
+Err(error) => Err(format!("could not write output: {error}")),
+return Err(format!(
+return Err(format!(
+_ => Err(format!(
+eprintln!("elapsed: {} ms", start.elapsed().as_millis());
+eprintln!("elapsed: {} ms", start.elapsed().as_millis());
+eprintln!("elapsed: {} ms", start.elapsed().as_millis());
+eprintln!(
+eprintln!(
+return Err(format!(
+return Err(format!("no startup file for project `{}`", project));
+return Err(format!("startup file not found: {}", entry_path.display()));
+eprintln!("working directory: {}", project_dir.display());
+eprintln!("command: {:?}", command);
+return Err(format!("could not check for Python: {error}"));
+return Err(format!(
+return Err(format!("no startup file for project `{}`", project));
+Err(error) => return Err(format!("could not check for javac: {error}")),
+Err(error) => return Err(format!("could not check for java: {error}")),
+return Err(format!("no Java sources for project `{}`", project));
+eprintln!("compiling Java project...");
+eprintln!("working directory: {}", project_dir.display());
+eprintln!("command: {:?}", command);
+eprintln!("compiled in {} ms", start.elapsed().as_millis());
+eprintln!("working directory: {}", project_dir.display());
+eprintln!("command: {:?}", command);
+return Err(format!(
+return Err(format!(
+return Err(format!("no startup file for project `{}`", project));
+return Err(format!("startup file not found: {}", entry_path.display()));
+return Err(format!("no Kotlin sources for project `{}`", project));
+eprintln!("compiling Kotlin project...");
+eprintln!("working directory: {}", project_dir.display());
+eprintln!("command: {:?}", command);
+eprintln!("compiled in {} ms", start.elapsed().as_millis());
+eprintln!("working directory: {}", project_dir.display());
+eprintln!("command: {:?}", command);
+eprintln!("working directory: {}", project_dir.display());
+eprintln!("command: {:?}", command);
+return Err(format!(
+return Err(format!("no startup file for project `{}`", project));
+return Err(format!("startup file not found: {}", entry_path.display()));
+eprintln!("working directory: {}", project_dir.display());
+eprintln!("command: {:?}", command);
+Err(error) => Err(format!("could not check for Bash: {error}")),
+return Err(format!(
+return Err(format!("no startup file for project `{}`", project));
+return Err(format!("startup file not found: {}", csproj_path.display()));
+Err(error) => return Err(format!("could not check for dotnet: {error}")),
+eprintln!("building C# project...");
+eprintln!("built in {} ms", start.elapsed().as_millis());
+eprintln!("working directory: {}", project_dir.display());
+eprintln!("command: {:?}", command);
+return Err(format!(
+return Err(format!("no startup file for project `{}`", project));
+return Err(format!("startup file not found: {}", entry_path.display()));
+eprintln!("working directory: {}", project_dir.display());
+eprintln!("command: {:?}", command);
+return Err(format!("could not check for Lua: {error}"));
+return Err(format!(
+return Err(format!("no startup file for project `{}`", project));
+return Err(format!("startup file not found: {}", entry_path.display()));
+Err(error) => return Err(format!("could not check for Dart: {error}")),
+eprintln!("working directory: {}", project_dir.display());
+eprintln!("command: {:?}", command);
+return Err(format!(
+return Err(format!("no startup file for project `{}`", project));
+return Err(format!("startup file not found: {}", entry_path.display()));
+eprintln!("working directory: {}", project_dir.display());
+eprintln!("command: {:?}", command);
+Err(error) => Err(format!("could not check for Ruby: {error}")),
+return Err(format!(
+return Err(format!("no startup file for project `{}`", project));
+return Err(format!("startup file not found: {}", entry_path.display()));
+eprintln!("working directory: {}", project_dir.display());
+eprintln!("command: {:?}", command);
+Err(error) => Err(format!("could not check for PHP: {error}")),
+return Err(format!(
+return Err(format!("no startup file for project `{}`", project));
+return Err(format!("startup file not found: {}", entry_path.display()));
+eprintln!("working directory: {}", project_dir.display());
+eprintln!("command: {:?}", command);
+return Err(format!(
+return Err(format!("no startup file for project `{}`", project));
+return Err(format!("startup file not found: {}", entry_path.display()));
+eprintln!("working directory: {}", project_dir.display());
+eprintln!("command: {:?}", command);
+Err(error) => Err(format!("could not check for Swift: {error}")),
+return Err(format!(
+return Err(format!("no startup file for project `{}`", project));
+return Err(format!("startup file not found: {}", entry_path.display()));
+eprintln!("working directory: {}", project_dir.display());
+eprintln!("command: {:?}", command);
+Err(error) => Err(format!("could not check for R: {error}")),
+return Err(format!(
+return Err(format!("no startup file for project `{}`", project));
+return Err(format!("startup file not found: {}", entry_path.display()));
+eprintln!("working directory: {}", project_dir.display());
+eprintln!("command: {:?}", command);
+Err(error) => Err(format!("could not check for Elixir: {error}")),
+Err(error) => Err(format!("could not check for Perl: {error}")),
+return Err(format!(
+return Err(format!("no startup file for project `{}`", project));
+return Err(format!("startup file not found: {}", entry_path.display()));
+eprintln!("working directory: {}", project_dir.display());
+eprintln!("command: {:?}", command);
+Err(error) => Err(format!("could not check for Node.js: {error}")),
+return Err(format!(
+return Err(format!("no startup file for project `{}`", project));
+Err(error) => return Err(format!("could not check for tsc: {error}")),
+Err(error) => return Err(format!("could not check for Node.js: {error}")),
+return Err(format!("no TypeScript sources for project `{}`", project));
+eprintln!("compiling TypeScript project...");
+eprintln!("working directory: {}", project_dir.display());
+eprintln!("command: {:?}", command);
+eprintln!("compiled in {} ms", start.elapsed().as_millis());
+return Err(format!("compiled entry not found: {}", js_entry.display()));
+eprintln!("working directory: {}", project_dir.display());
+eprintln!("command: {:?}", command);
+return Err(format!(
+return Err(format!("no startup file for project `{}`", project));
+Err(error) => return Err(format!("could not check for Go: {error}")),
+eprintln!("compiling Go project...");
+eprintln!("working directory: {}", project_dir.display());
+eprintln!("command: {:?}", command);
+eprintln!("compiled in {} ms", start.elapsed().as_millis());
+eprintln!("working directory: {}", project_dir.display());
+eprintln!("command: {:?}", command);
+return Err(format!(
+return Err(format!(
+return Err(format!(
+return Err(format!("no C sources for project `{}`", project));
+Err(error) => return Err(format!("could not check for the C compiler: {error}")),
+eprintln!("compiling C project...");
+eprintln!("working directory: {}", project_dir.display());
+eprintln!("command: {:?}", command);
+eprintln!("compiled in {} ms", start.elapsed().as_millis());
+eprintln!(
+eprintln!("reusing cached build for {}", project_dir.display());
+eprintln!("working directory: {}", project_dir.display());
+eprintln!("command: {:?}", command);
+return Err(format!(
+return Err(format!("no C++ sources for project `{}`", project));
+Err(error) => return Err(format!("could not check for the C++ compiler: {error}")),
+eprintln!("compiling C++ project...");
+eprintln!("working directory: {}", project_dir.display());
+eprintln!("command: {:?}", command);
+eprintln!("compiled in {} ms", start.elapsed().as_millis());
+eprintln!(
+eprintln!("reusing cached build for {}", project_dir.display());
+eprintln!("working directory: {}", project_dir.display());
+eprintln!("command: {:?}", command);
+return Err(format!(
+Err(error) => return Err(format!("could not check for Cargo: {error}")),
+eprintln!("building Rust project...");
+eprintln!("built in {} ms", start.elapsed().as_millis());
+eprintln!("working directory: {}", project_dir.display());
+eprintln!("command: {:?}", command);
+return Err(format!("no Rust sources for project `{}`", project));
+return Err(format!("expected one .rs file, found {}", sources.len()));
+Err(error) => return Err(format!("could not check for rustc: {error}")),
+eprintln!("compiling Rust project...");
+eprintln!("compiled in {} ms", start.elapsed().as_millis());
+eprintln!(
+eprintln!("reusing cached build for {}", project_dir.display());
+eprintln!("working directory: {}", project_dir.display());
+eprintln!("command: {:?}", command);
+eprintln!("ow: warning: {message}");
+eprintln!("ow: {message}");
+Err(format!("{} of {total} files failed", errors.len()))
+return Err(format!(
+return Err(format!(
+return Err(format!(
+return Err(format!(
+return Err(format!(
+_ => return Err(format!("unknown language `{language}`")),
+other => Err(format!(
+return Err(format!(
+return Err(format!("could not write {}: {error}", path.display()));
+return Err(format!("could not write {}: {error}", path.display()));
+return Err(format!(
+return Err(format!(
+return Err(format!(
+return Err(format!(
+return Err(format!(
+return Err(format!(
+return Err(format!(
+return Err(format!(
+eprintln!(
