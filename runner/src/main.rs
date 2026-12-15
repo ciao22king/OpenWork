@@ -279,6 +279,8 @@ fn execute(args: &[String]) -> Result<i32, String> {
         [command] if command == "installed" => installed_packages(false),
         [command, flag] if command == "installed" && flag == "--json" => installed_packages(true),
         [command, name] if command == "uninstall" => uninstall_package(name),
+        [command, word] if command == "search" => search_packages(word),
+        [command] if command == "update-check" => update_check(),
         [command, shell] if command == "completions" => completions_command(shell),
         [command, sub] if command == "config" && sub == "path" => config_path_cmd(),
         [command, sub] if command == "config" && sub == "show" => config_show(),
@@ -936,6 +938,105 @@ fn color_enabled() -> bool {
         return true;
     }
     std::io::stdout().is_terminal()
+}
+
+fn search_packages(word: &str) -> Result<i32, String> {
+    // curl availability.
+    match std::process::Command::new("curl").arg("--version").output() {
+        Ok(output) if output.status.success() => {}
+        Ok(_) => return Err("the `curl` command is missing or unusable: install curl and try again".to_owned()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            return Err("the `curl` command is missing: install curl and try again".to_owned());
+        }
+        Err(error) => return Err(format!("could not check for curl: {error}")),
+    }
+    let body = run_curl(&["-fsSL", "https://api.github.com/repos/ciao22king/OpenWork/contents/packages"])?;
+    // Collect package names.
+    let mut names: Vec<String> = Vec::new();
+    for part in body.split('{') {
+        if !part.contains("\"type\":\"dir\"") && !part.contains("\"type\": \"dir\"") {
+            continue;
+        }
+        for key in ["\"name\":\"", "\"name\": \""] {
+            if let Some(start) = part.find(key) {
+                let rest = &part[start + key.len()..];
+                if let Some(end) = rest.find('"') {
+                    let name = &rest[..end];
+                    if !name.contains('.') && !names.contains(&name.to_owned()) {
+                        names.push(name.to_owned());
+                    }
+                }
+            }
+        }
+    }
+    names.sort();
+    let needle = word.to_lowercase();
+    let mut matches: Vec<(String, String)> = Vec::new();
+    for name in &names {
+        let manifest_url = format!(
+            "https://raw.githubusercontent.com/ciao22king/OpenWork/main/packages/{}/package.toml",
+            name
+        );
+        if let Ok(text) = run_curl(&["-fsSL", &manifest_url]) {
+            let mut description = String::new();
+            for line in text.lines() {
+                let line = line.trim();
+                if let Some((k, v)) = line.split_once('=') {
+                    if k.trim() == "description" {
+                        description = v.trim().trim_matches('"').to_owned();
+                    }
+                }
+            }
+            if name.to_lowercase().contains(&needle)
+                || description.to_lowercase().contains(&needle)
+            {
+                matches.push((name.clone(), description));
+            }
+        }
+    }
+    if matches.is_empty() {
+        eprintln!("no packages match `{word}`");
+        return Ok(1);
+    }
+    for (name, description) in &matches {
+        if description.is_empty() {
+            println!("{}", name);
+        } else {
+            println!("{}  {}", name, description);
+        }
+    }
+    Ok(0)
+}
+
+fn update_check() -> Result<i32, String> {
+    match std::process::Command::new("curl").arg("--version").output() {
+        Ok(output) if output.status.success() => {}
+        Ok(_) => return Err("the `curl` command is missing or unusable: install curl and try again".to_owned()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            return Err("the `curl` command is missing: install curl and try again".to_owned());
+        }
+        Err(error) => return Err(format!("could not check for curl: {error}")),
+    }
+    let remote_version = run_curl(&[
+        "-fsSL",
+        "https://raw.githubusercontent.com/ciao22king/OpenWork/main/go/cmd/ow-translate/VERSION",
+    ])?
+    .trim()
+    .to_owned();
+    let remote_build = run_curl(&[
+        "-fsSL",
+        "https://raw.githubusercontent.com/ciao22king/OpenWork/main/go/cmd/ow-translate/BUILD",
+    ])?
+    .trim()
+    .to_owned();
+    let local_version = include_str!("../../go/cmd/ow-translate/VERSION").trim();
+    let local_build = include_str!("../../go/cmd/ow-translate/BUILD").trim();
+    if remote_version == local_version && remote_build == local_build {
+        println!("up to date ({} build {})", local_version, local_build);
+    } else {
+        println!("newer version available: {} (build {})", remote_version, remote_build);
+    }
+    Ok(0)
 }
 
 fn run_curl(args: &[&str]) -> Result<String, String> {
@@ -4897,6 +4998,8 @@ USAGE:\n\
   ow completions <shell>                Print a completion script (bash, zsh, fish)\n\
   ow config path                        Print the config file path\n\
   ow config show                        Print effective config values and sources\n\
+  ow search <word>                      Search package names and descriptions\n\
+  ow update-check                       Check for a newer ow version\n\
   ow doctor [--json] [--lang <language>] Check every language tool, version and install steps\n\
   ow --version                          Show version\n\
   ow --help                             Show this help\n\

@@ -1,0 +1,5 @@
+name = "json"
+version = "1.0.0"
+description = "Pretty-print a JSON file or stdin."
+author = "OpenWork"
+entry = "json.sh"

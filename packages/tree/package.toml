@@ -1,0 +1,5 @@
+name = "tree"
+version = "1.0.0"
+description = "Print the folder tree, skipping hidden folders."
+author = "OpenWork"
+entry = "tree.sh"
