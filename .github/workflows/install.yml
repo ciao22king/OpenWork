@@ -1,0 +1,215 @@
+name: Install
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+
+# The workflow reads the repository. Nothing else is allowed by default.
+permissions:
+  contents: read
+
+# A new run on the same branch stops the older one.
+concurrency:
+  group: install-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  RUST_BACKTRACE: 1
+
+jobs:
+  # ------------------------------------------------------------- Linux ---
+  install-linux:
+    name: Install (Linux)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        shell: bash
+        run: |
+          git clone --depth 1 "https://github.com/${GITHUB_REPOSITORY}.git" .
+          git fetch --depth 1 origin "${GITHUB_REF}"
+          git checkout --force FETCH_HEAD
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go/go.mod
+          cache: false
+      - name: Make sure a C compiler is present
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends build-essential
+      - name: Run setup.sh
+        shell: bash
+        run: |
+          set -eu
+          bash setup.sh
+      - name: Put the installed ow on PATH
+        shell: bash
+        run: echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+      - name: Verify the installed ow
+        shell: bash
+        run: |
+          set -eu
+          ow --version
+          TMP=$(mktemp -d)
+          cd "$TMP"
+          ow new hello.ow
+          ow check hello.ow
+          test "$(ow run hello.ow)" = "Hello from OpenWork!"
+
+  # ------------------------------------------------------------- macOS ---
+  install-macos-x64:
+    name: Install (macOS x64)
+    runs-on: macos-13
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        shell: bash
+        run: |
+          git clone --depth 1 "https://github.com/${GITHUB_REPOSITORY}.git" .
+          git fetch --depth 1 origin "${GITHUB_REF}"
+          git checkout --force FETCH_HEAD
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go/go.mod
+          cache: false
+      - name: Run setup.sh
+        shell: bash
+        run: |
+          set -eu
+          bash setup.sh
+      - name: Put the installed ow on PATH
+        shell: bash
+        run: echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+      - name: Verify the installed ow
+        shell: bash
+        run: |
+          set -eu
+          ow --version
+          TMP=$(mktemp -d)
+          cd "$TMP"
+          ow new hello.ow
+          ow check hello.ow
+          test "$(ow run hello.ow)" = "Hello from OpenWork!"
+
+  install-macos-arm64:
+    name: Install (macOS arm64)
+    runs-on: macos-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        shell: bash
+        run: |
+          git clone --depth 1 "https://github.com/${GITHUB_REPOSITORY}.git" .
+          git fetch --depth 1 origin "${GITHUB_REF}"
+          git checkout --force FETCH_HEAD
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go/go.mod
+          cache: false
+      - name: Run setup.sh
+        shell: bash
+        run: |
+          set -eu
+          bash setup.sh
+      - name: Put the installed ow on PATH
+        shell: bash
+        run: echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+      - name: Verify the installed ow
+        shell: bash
+        run: |
+          set -eu
+          ow --version
+          TMP=$(mktemp -d)
+          cd "$TMP"
+          ow new hello.ow
+          ow check hello.ow
+          test "$(ow run hello.ow)" = "Hello from OpenWork!"
+
+  # ------------------------------------------------------------- Windows ---
+  install-windows-cargo:
+    name: Install (Windows via cargo)
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        shell: bash
+        run: |
+          git clone --depth 1 "https://github.com/${GITHUB_REPOSITORY}.git" .
+          git fetch --depth 1 origin "${GITHUB_REF}"
+          git checkout --force FETCH_HEAD
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go/go.mod
+          cache: false
+      - name: Build the runner
+        shell: bash
+        run: |
+          set -eu
+          cargo build --release -p openwork-runner
+      - name: Verify the built ow
+        shell: bash
+        run: |
+          set -eu
+          OW="$PWD/target/release/ow.exe"
+          test -x "$OW"
+          "$OW" --version
+          TMP=$(mktemp -d)
+          cd "$TMP"
+          "$OW" new hello.ow
+          "$OW" check hello.ow
+          test "$("$OW" run hello.ow)" = "Hello from OpenWork!"
+
+  # ------------------------------------------------------------- Winget ----
+  winget-validate:
+    name: Winget manifest validation
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        shell: bash
+        run: |
+          git clone --depth 1 "https://github.com/${GITHUB_REPOSITORY}.git" .
+          git fetch --depth 1 origin "${GITHUB_REF}"
+          git checkout --force FETCH_HEAD
+      - name: Validate the winget manifests
+        shell: powershell
+        run: |
+          winget validate --manifest packaging/winget
+
+  # ------------------------------------------------------------- Termux ----
+  install-termux:
+    name: Install (Termux)
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Checkout
+        shell: bash
+        run: |
+          git clone --depth 1 "https://github.com/${GITHUB_REPOSITORY}.git" .
+          git fetch --depth 1 origin "${GITHUB_REF}"
+          git checkout --force FETCH_HEAD
+      - name: Run the Termux install script in the official container
+        shell: bash
+        run: |
+          set -eu
+          IMAGE="termux/termux-docker@sha256:9af22a24652650f4a0c1ab5a984e7bcb05a8cf0961ed181d2907a4de6b4d9c55"
+          docker run --rm -v "$PWD:/src" "$IMAGE" bash -lc '
+            set -eu
+            bash /src/scripts/termux-install.sh
+            export PATH="$PREFIX/bin:$PATH"
+            ow --version
+            D=$(mktemp -d)
+            cd "$D"
+            ow new hello.ow
+            ow check hello.ow
+            test "$(ow run hello.ow)" = "Hello from OpenWork!"
+          '
+      - name: Clean up build output
+        if: always()
+        shell: bash
+        run: rm -rf target
