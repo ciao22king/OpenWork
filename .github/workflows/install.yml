@@ -149,8 +149,8 @@ jobs:
       - name: Build the runner
         shell: bash
         run: |
-          set -eu
-          cargo build --release -p openwork-runner
+          set -eu -o pipefail
+          cargo build --release -p openwork-runner 2>&1 | tail -n 120
       - name: Verify the built ow
         shell: bash
         run: |
@@ -200,7 +200,14 @@ jobs:
           IMAGE="termux/termux-docker@sha256:9af22a24652650f4a0c1ab5a984e7bcb05a8cf0961ed181d2907a4de6b4d9c55"
           docker run --rm -v "$PWD:/src" "$IMAGE" bash -lc '
             set -eu
-            bash /src/scripts/termux-install.sh
+            LOG=/tmp/termux-install.log
+            if ! bash /src/scripts/termux-install.sh >"$LOG" 2>&1; then
+              echo "==== INSTALL FAILED: tail of log ===="
+              tail -n 120 "$LOG"
+              exit 1
+            fi
+            echo "==== install log (tail) ===="
+            tail -n 25 "$LOG"
             export PATH="$PREFIX/bin:$PATH"
             ow --version
             D=$(mktemp -d)
