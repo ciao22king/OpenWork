@@ -945,14 +945,26 @@ fn search_packages(word: &str) -> Result<i32, String> {
     match std::process::Command::new("curl").arg("--version").output() {
         Ok(output) if output.status.success() => {}
         Ok(_) => {
-            return Err(
-                "the `curl` command is missing or unusable: install curl and try again".to_owned(),
-            )
+            return Err(user_error(
+                "search",
+                "the `curl` command is missing or unusable",
+                "install curl and try again",
+            ));
         }
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-            return Err("the `curl` command is missing: install curl and try again".to_owned());
+            return Err(user_error(
+                "search",
+                "the `curl` command is missing",
+                "install curl and try again",
+            ));
         }
-        Err(error) => return Err(format!("could not check for curl: {error}")),
+        Err(error) => {
+            return Err(user_error(
+                "search",
+                &format!("could not check for curl: {error}"),
+                "",
+            ))
+        }
     }
     let body = run_curl(&[
         "-fsSL",
@@ -1001,7 +1013,10 @@ fn search_packages(word: &str) -> Result<i32, String> {
         }
     }
     if matches.is_empty() {
-        eprintln!("no packages match `{word}`");
+        eprintln!(
+            "{}",
+            user_error("search", &format!("no packages match `{word}`"), "")
+        );
         return Ok(1);
     }
     for (name, description) in &matches {
@@ -1018,14 +1033,26 @@ fn update_check() -> Result<i32, String> {
     match std::process::Command::new("curl").arg("--version").output() {
         Ok(output) if output.status.success() => {}
         Ok(_) => {
-            return Err(
-                "the `curl` command is missing or unusable: install curl and try again".to_owned(),
-            )
+            return Err(user_error(
+                "update-check",
+                "the `curl` command is missing or unusable",
+                "install curl and try again",
+            ));
         }
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-            return Err("the `curl` command is missing: install curl and try again".to_owned());
+            return Err(user_error(
+                "update-check",
+                "the `curl` command is missing",
+                "install curl and try again",
+            ));
         }
-        Err(error) => return Err(format!("could not check for curl: {error}")),
+        Err(error) => {
+            return Err(user_error(
+                "update-check",
+                &format!("could not check for curl: {error}"),
+                "",
+            ))
+        }
     }
     let remote_version = run_curl(&[
         "-fsSL",
@@ -1050,6 +1077,14 @@ fn update_check() -> Result<i32, String> {
         );
     }
     Ok(0)
+}
+
+fn user_error(command: &str, subject: &str, next: &str) -> String {
+    if next.is_empty() {
+        format!("ow: {}: {}", command, subject)
+    } else {
+        format!("ow: {}: {}. {}", command, subject, next)
+    }
 }
 
 fn run_curl(args: &[&str]) -> Result<String, String> {

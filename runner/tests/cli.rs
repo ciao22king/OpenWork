@@ -624,3 +624,18 @@ fn missing_input_file_is_a_clean_error_not_a_panic() {
         "unexpected panic/signal: {err}"
     );
 }
+
+#[test]
+fn search_no_match_exits_one_with_ow_prefix() {
+    let output = ow(&["search", "zzzzznomatch"]);
+    assert_eq!(output.status.code(), Some(1));
+    assert!(stderr(&output).starts_with("ow: search:"));
+}
+
+#[test]
+fn update_check_prints_status() {
+    let output = ow(&["update-check"]);
+    assert!(output.status.success());
+    let out = stdout(&output);
+    assert!(out.contains("up to date") || out.contains("newer version available"));
+}
