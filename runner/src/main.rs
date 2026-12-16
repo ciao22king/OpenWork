@@ -374,7 +374,7 @@ fn install_package(name: &str) -> Result<i32, String> {
         name
     );
     eprintln!("fetching manifest for `{name}`...");
-    let manifest = match run_curl(&["-fsSL", &manifest_url]) {
+    let manifest = match run_curl("install", &["-fsSL", &manifest_url]) {
         Ok(text) => text,
         Err(_) => {
             eprintln!(
@@ -450,7 +450,7 @@ fn install_package(name: &str) -> Result<i32, String> {
         name, entry
     );
     eprintln!("downloading `{entry}`...");
-    let entry_content = match run_curl(&["-fsSL", &entry_url]) {
+    let entry_content = match run_curl("install", &["-fsSL", &entry_url]) {
         Ok(text) => text,
         Err(error) => {
             return Err(user_error(
@@ -512,7 +512,7 @@ fn install_list() -> Result<i32, String> {
     }
     let url = "https://api.github.com/repos/ciao22king/OpenWork/contents/packages";
     eprintln!("fetching package list...");
-    let body = match run_curl(&["-fsSL", url]) {
+    let body = match run_curl("install", &["-fsSL", url]) {
         Ok(text) => text,
         Err(error) => {
             return Err(user_error(
@@ -685,7 +685,7 @@ fn install_package_upgrade(name: &str) -> Result<i32, String> {
         "https://raw.githubusercontent.com/ciao22king/OpenWork/main/packages/{}/package.toml",
         name
     );
-    let manifest = match run_curl(&["-fsSL", &manifest_url]) {
+    let manifest = match run_curl("install", &["-fsSL", &manifest_url]) {
         Ok(text) => text,
         Err(_) => {
             eprintln!(
@@ -1053,10 +1053,13 @@ fn search_packages(word: &str) -> Result<i32, String> {
             ))
         }
     }
-    let body = run_curl(&[
-        "-fsSL",
-        "https://api.github.com/repos/ciao22king/OpenWork/contents/packages",
-    ])?;
+    let body = run_curl(
+        "search",
+        &[
+            "-fsSL",
+            "https://api.github.com/repos/ciao22king/OpenWork/contents/packages",
+        ],
+    )?;
     // Collect package names.
     let mut names: Vec<String> = Vec::new();
     for part in body.split('{') {
@@ -1083,7 +1086,7 @@ fn search_packages(word: &str) -> Result<i32, String> {
             "https://raw.githubusercontent.com/ciao22king/OpenWork/main/packages/{}/package.toml",
             name
         );
-        if let Ok(text) = run_curl(&["-fsSL", &manifest_url]) {
+        if let Ok(text) = run_curl("search", &["-fsSL", &manifest_url]) {
             let mut description = String::new();
             for line in text.lines() {
                 let line = line.trim();
@@ -1141,16 +1144,22 @@ fn update_check() -> Result<i32, String> {
             ))
         }
     }
-    let remote_version = run_curl(&[
-        "-fsSL",
-        "https://raw.githubusercontent.com/ciao22king/OpenWork/main/go/cmd/ow-translate/VERSION",
-    ])?
+    let remote_version = run_curl(
+        "update-check",
+        &[
+            "-fsSL",
+            "https://raw.githubusercontent.com/ciao22king/OpenWork/main/go/cmd/ow-translate/VERSION",
+        ],
+    )?
     .trim()
     .to_owned();
-    let remote_build = run_curl(&[
-        "-fsSL",
-        "https://raw.githubusercontent.com/ciao22king/OpenWork/main/go/cmd/ow-translate/BUILD",
-    ])?
+    let remote_build = run_curl(
+        "update-check",
+        &[
+            "-fsSL",
+            "https://raw.githubusercontent.com/ciao22king/OpenWork/main/go/cmd/ow-translate/BUILD",
+        ],
+    )?
     .trim()
     .to_owned();
     let local_version = include_str!("../../go/cmd/ow-translate/VERSION").trim();
@@ -1427,14 +1436,20 @@ fn user_error(command: &str, subject: &str, next: &str) -> String {
     }
 }
 
-fn run_curl(args: &[&str]) -> Result<String, String> {
+fn run_curl(command: &str, args: &[&str]) -> Result<String, String> {
     let output = std::process::Command::new("curl")
         .args(args)
         .output()
-        .map_err(|error| format!("curl failed: {error}"))?;
+        .map_err(|error| {
+            user_error(
+                command,
+                &format!("curl failed: {error}"),
+                "check the network and try again",
+            )
+        })?;
     if !output.status.success() {
         return Err(user_error(
-            "run",
+            command,
             &format!(
                 "curl exited with status {}: {}",
                 output.status,
@@ -1443,7 +1458,13 @@ fn run_curl(args: &[&str]) -> Result<String, String> {
             "check the network and try again",
         ));
     }
-    String::from_utf8(output.stdout).map_err(|error| format!("curl output is not UTF-8: {error}"))
+    String::from_utf8(output.stdout).map_err(|error| {
+        user_error(
+            command,
+            &format!("curl output is not UTF-8: {error}"),
+            "check the network and try again",
+        )
+    })
 }
 
 fn dirs_home() -> Option<std::path::PathBuf> {

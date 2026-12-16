@@ -632,6 +632,36 @@ fn search_no_match_exits_one_with_ow_prefix() {
     assert!(stderr(&output).starts_with("ow: search:"));
 }
 
+#[cfg(unix)]
+#[test]
+fn search_reports_curl_failures_with_the_search_prefix() {
+    use std::os::unix::fs::PermissionsExt;
+    let directory = temporary("openwork-cli-search-curl-fail");
+    let fake = directory.join("curl");
+    std::fs::write(
+        &fake,
+        "#!/bin/sh\nif [ \"$1\" = \"--version\" ]; then echo 'curl 8.0.0'; exit 0; fi\necho 'curl: (22) The requested URL returned error: 403' >&2\nexit 22\n",
+    )
+    .unwrap();
+    std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let path = format!(
+        "{}:{}",
+        directory.display(),
+        std::env::var("PATH").unwrap_or_default()
+    );
+    let output = Command::new(env!("CARGO_BIN_EXE_ow"))
+        .args(["search", "zzzzznomatch"])
+        .env("PATH", path)
+        .env("HOME", &directory)
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(1));
+    let err = stderr(&output);
+    assert!(err.starts_with("ow: search:"), "stderr was: {err}");
+    let _ = std::fs::remove_dir_all(&directory);
+}
+
 #[test]
 fn update_check_prints_status() {
     let output = ow(&["update-check"]);
