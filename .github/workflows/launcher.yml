@@ -1,0 +1,136 @@
+name: Launcher
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - "launcher/**"
+      - "setup.sh"
+      - "setup.ps1"
+      - "scripts/termux-install.sh"
+      - ".github/workflows/launcher.yml"
+  pull_request:
+    paths:
+      - "launcher/**"
+      - "setup.sh"
+      - "setup.ps1"
+      - "scripts/termux-install.sh"
+      - ".github/workflows/launcher.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: launcher-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  desktop:
+    name: Desktop (${{ matrix.name }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: linux
+            os: ubuntu-22.04
+            bundles: "deb,appimage"
+          - name: windows
+            os: windows-latest
+            bundles: "nsis"
+          - name: macos
+            os: macos-latest
+            bundles: "dmg"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: launcher/package-lock.json
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: "launcher/src-tauri -> target"
+      - name: Install Linux dependencies
+        if: matrix.os == 'ubuntu-22.04'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential \
+            curl \
+            file \
+            libayatana-appindicator3-dev \
+            libfuse2 \
+            librsvg2-dev \
+            libssl-dev \
+            libwebkit2gtk-4.1-dev \
+            libxdo-dev \
+            patchelf \
+            wget
+      - name: Install the frontend dependencies
+        working-directory: launcher
+        run: npm ci
+      - name: Build the bundles
+        working-directory: launcher
+        run: npx tauri build --bundles "${{ matrix.bundles }}"
+      - name: Upload the bundles
+        uses: actions/upload-artifact@v4
+        with:
+          name: openwork-launcher-${{ matrix.name }}
+          path: |
+            launcher/src-tauri/target/release/bundle/deb/*.deb
+            launcher/src-tauri/target/release/bundle/appimage/*.AppImage
+            launcher/src-tauri/target/release/bundle/nsis/*.exe
+            launcher/src-tauri/target/release/bundle/dmg/*.dmg
+          if-no-files-found: error
+
+  android:
+    name: Android (apk)
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: launcher/package-lock.json
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+      - uses: android-actions/setup-android@v3
+      - name: Install the Android SDK packages
+        run: |
+          yes | sdkmanager --licenses > /dev/null || true
+          sdkmanager --install "platform-tools" "platforms;android-37" "build-tools;37.0.0" "ndk;29.0.13846066"
+      - name: Expose the Android NDK
+        run: echo "NDK_HOME=$ANDROID_HOME/ndk/29.0.13846066" >> "$GITHUB_ENV"
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: "launcher/src-tauri -> target"
+          key: android
+      - name: Install the frontend dependencies
+        working-directory: launcher
+        run: npm ci
+      - name: Build the APK
+        working-directory: launcher
+        run: npx tauri android build --apk --debug --target aarch64 --ci
+      - name: List the APK files
+        run: find launcher/src-tauri/gen/android/app/build/outputs/apk -name "*.apk" -print
+      - name: Upload the APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: openwork-launcher-android
+          path: launcher/src-tauri/gen/android/app/build/outputs/apk/**/*.apk
+          if-no-files-found: error

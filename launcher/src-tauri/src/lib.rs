@@ -1,0 +1,1274 @@
+use std::collections::HashMap;
+use std::env;
+use std::fs;
+use std::io::{BufRead, BufReader};
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+
+use serde::Serialize;
+use tauri::{AppHandle, Emitter, Manager};
+
+const SETUP_SH: &str = include_str!("../../../setup.sh");
+const SETUP_PS1: &str = include_str!("../../../setup.ps1");
+const TERMUX_INSTALL: &str = include_str!("../../../scripts/termux-install.sh");
+
+const TOTAL_LANGUAGES: usize = 19;
+
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct LogEvent {
+    task_id: String,
+    stream: String,
+    line: String,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct CommandResult {
+    code: i32,
+    success: bool,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct RootStatus {
+    android: bool,
+    root: bool,
+    detail: String,
+}
+
+#[derive(Serialize, Clone)]
+#[serde(rename_all = "camelCase")]
+struct LanguageInfo {
+    language: String,
+    tool: String,
+    status: String,
+    install: String,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct RuntimeInfo {
+    found: usize,
+    total: usize,
+    default_language: String,
+    default_installed: bool,
+    languages: Vec<LanguageInfo>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct FrameworkInfo {
+    installed: bool,
+    source_path: Option<String>,
+    version: Option<String>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct SystemStatus {
+    platform: String,
+    android: bool,
+    root: bool,
+    root_detail: String,
+    ow_path: Option<String>,
+    ow_version: Option<String>,
+    cli_installed: bool,
+    runtime: RuntimeInfo,
+    framework: FrameworkInfo,
+    repo_path: Option<String>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct DirEntry {
+    name: String,
+    path: String,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct DirListing {
+    path: String,
+    parent: Option<String>,
+    entries: Vec<DirEntry>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ProjectInfo {
+    path: String,
+    name: String,
+    kind: String,
+    language: Option<String>,
+    entry: Option<String>,
+    output_path: String,
+    files: Vec<String>,
+    message: Option<String>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct PackageInfo {
+    name: String,
+    version: String,
+    description: String,
+    language: String,
+    source_path: Option<String>,
+    installed: bool,
+    installed_path: Option<String>,
+}
+
+fn is_android() -> bool {
+    cfg!(target_os = "android")
+}
+
+fn home_dir(app: &AppHandle) -> Option<PathBuf> {
+    if let Ok(path) = app.path().home_dir() {
+        return Some(path);
+    }
+    env::var_os("HOME")
+        .or_else(|| env::var_os("USERPROFILE"))
+        .map(PathBuf::from)
+}
+
+fn find_in_path(name: &str) -> Option<PathBuf> {
+    let path = env::var_os("PATH")?;
+    for dir in env::split_paths(&path) {
+        let candidate = dir.join(name);
+        if candidate.is_file() {
+            return Some(candidate);
+        }
+        if cfg!(target_os = "windows") {
+            let exe = dir.join(format!("{name}.exe"));
+            if exe.is_file() {
+                return Some(exe);
+            }
+        }
+    }
+    None
+}
+
+fn quote(value: &str) -> String {
+    format!("'{}'", value.replace('\'', "'\\''"))
+}
+
+fn shell_line(program: &str, args: &[String], cwd: Option<&Path>, colors: bool) -> String {
+    let mut line = String::new();
+    if let Some(dir) = cwd {
+        line.push_str(&format!("cd {} && ", quote(&dir.to_string_lossy())));
+    }
+    if colors {
+        line.push_str("CLICOLOR_FORCE=1 ");
+    } else {
+        line.push_str("NO_COLOR=1 ");
+    }
+    line.push_str(&quote(program));
+    for arg in args {
+        line.push(' ');
+        line.push_str(&quote(arg));
+    }
+    line
+}
+
+fn build_command(
+    program: &str,
+    args: &[String],
+    cwd: Option<&Path>,
+    android: bool,
+    root: bool,
+    colors: bool,
+) -> Result<Command, String> {
+    if android {
+        if !root {
+            return Err(
+                "Root access is required on Android to run the OpenWork CLI. Enable root (Magisk) and try again."
+                    .to_string(),
+            );
+        }
+        let mut cmd = Command::new("su");
+        cmd.arg("-c").arg(shell_line(program, args, cwd, colors));
+        Ok(cmd)
+    } else {
+        let mut cmd = Command::new(program);
+        cmd.args(args);
+        if let Some(dir) = cwd {
+            cmd.current_dir(dir);
+        }
+        if colors {
+            cmd.env("CLICOLOR_FORCE", "1");
+            cmd.env_remove("NO_COLOR");
+        } else {
+            cmd.env("NO_COLOR", "1");
+            cmd.env_remove("CLICOLOR_FORCE");
+        }
+        Ok(cmd)
+    }
+}
+
+fn run_capture(program: &str, args: &[String], android: bool, root: bool) -> Option<String> {
+    let mut cmd = if android {
+        if !root {
+            return None;
+        }
+        let mut cmd = Command::new("su");
+        cmd.arg("-c").arg(shell_line(program, args, None, false));
+        cmd
+    } else {
+        let mut cmd = Command::new(program);
+        cmd.args(args);
+        cmd
+    };
+    let output = cmd
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .output()
+        .ok()?;
+    let mut text = String::from_utf8_lossy(&output.stdout).into_owned();
+    text.push_str(&String::from_utf8_lossy(&output.stderr));
+    Some(text)
+}
+
+fn stream_command(
+    app: &AppHandle,
+    task_id: &str,
+    mut cmd: Command,
+) -> Result<CommandResult, String> {
+    cmd.stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .stdin(Stdio::null());
+    let mut child = cmd.spawn().map_err(|error| error.to_string())?;
+    let stdout = child.stdout.take();
+    let stderr = child.stderr.take();
+
+    let app_err = app.clone();
+    let tid_err = task_id.to_string();
+    let stderr_thread = std::thread::spawn(move || {
+        if let Some(out) = stderr {
+            let reader = BufReader::new(out);
+            for line in reader.lines().map_while(Result::ok) {
+                let _ = app_err.emit(
+                    "ow-log",
+                    LogEvent {
+                        task_id: tid_err.clone(),
+                        stream: "stderr".to_string(),
+                        line,
+                    },
+                );
+            }
+        }
+    });
+
+    if let Some(out) = stdout {
+        let reader = BufReader::new(out);
+        for line in reader.lines().map_while(Result::ok) {
+            let _ = app.emit(
+                "ow-log",
+                LogEvent {
+                    task_id: task_id.to_string(),
+                    stream: "stdout".to_string(),
+                    line,
+                },
+            );
+        }
+    }
+    let _ = stderr_thread.join();
+    let status = child.wait().map_err(|error| error.to_string())?;
+    let code = status.code().unwrap_or(1);
+    Ok(CommandResult {
+        code,
+        success: status.success(),
+    })
+}
+
+fn check_root_inner() -> RootStatus {
+    if !is_android() {
+        return RootStatus {
+            android: false,
+            root: true,
+            detail: "Root is not needed on this system.".to_string(),
+        };
+    }
+    match Command::new("su").args(["-c", "id"]).output() {
+        Ok(output) => {
+            let text = format!(
+                "{}{}",
+                String::from_utf8_lossy(&output.stdout),
+                String::from_utf8_lossy(&output.stderr)
+            );
+            if output.status.success() && text.contains("uid=0") {
+                RootStatus {
+                    android: true,
+                    root: true,
+                    detail: "Root access granted.".to_string(),
+                }
+            } else {
+                RootStatus {
+                    android: true,
+                    root: false,
+                    detail: "Root access was not granted. Magisk should allow it.".to_string(),
+                }
+            }
+        }
+        Err(_) => RootStatus {
+            android: true,
+            root: false,
+            detail: "su was not found. Install Magisk and allow root for OpenWork Launcher."
+                .to_string(),
+        },
+    }
+}
+
+fn resolve_ow(configured: &str, android: bool, root: bool) -> Option<String> {
+    let configured = configured.trim();
+    if !configured.is_empty() {
+        let path = Path::new(configured);
+        if path.is_file() {
+            return Some(configured.to_string());
+        }
+        if !android {
+            if let Some(found) = find_in_path(configured) {
+                return Some(found.to_string_lossy().into_owned());
+            }
+        }
+    }
+    let names: &[&str] = if cfg!(target_os = "windows") {
+        &["ow.exe", "ow"]
+    } else {
+        &["ow"]
+    };
+    for name in names {
+        if let Some(found) = find_in_path(name) {
+            return Some(found.to_string_lossy().into_owned());
+        }
+    }
+    let mut candidates: Vec<PathBuf> = Vec::new();
+    if let Some(home) = env::var_os("HOME").map(PathBuf::from) {
+        candidates.push(home.join(".local").join("bin").join("ow"));
+        candidates.push(home.join(".openwork").join("bin").join("ow"));
+        candidates.push(home.join(".cargo").join("bin").join("ow"));
+    }
+    if let Some(local) = env::var_os("LOCALAPPDATA").map(PathBuf::from) {
+        candidates.push(local.join("Programs").join("OpenWork").join("ow.exe"));
+    }
+    if android {
+        candidates.push(PathBuf::from("/data/data/com.termux/files/usr/bin/ow"));
+    }
+    for candidate in candidates {
+        if candidate.is_file() {
+            return Some(candidate.to_string_lossy().into_owned());
+        }
+    }
+    if android && root {
+        if let Some(text) = run_capture(
+            "sh",
+            &["-c".to_string(), "command -v ow".to_string()],
+            true,
+            true,
+        ) {
+            let first = text.lines().next().unwrap_or("").trim().to_string();
+            if !first.is_empty() {
+                return Some(first);
+            }
+        }
+    }
+    None
+}
+
+fn find_repo_root(app: &AppHandle) -> Option<PathBuf> {
+    let mut candidates: Vec<PathBuf> = Vec::new();
+    if let Ok(value) = env::var("OPENWORK_REPO") {
+        if !value.trim().is_empty() {
+            candidates.push(PathBuf::from(value));
+        }
+    }
+    if let Ok(value) = env::var("OPENWORK_HOME") {
+        if !value.trim().is_empty() {
+            candidates.push(PathBuf::from(value));
+        }
+    }
+    if let Ok(cwd) = env::current_dir() {
+        candidates.extend(cwd.ancestors().map(Path::to_path_buf));
+    }
+    if let Ok(exe) = env::current_exe() {
+        candidates.extend(exe.ancestors().map(Path::to_path_buf));
+    }
+    if let Some(home) = home_dir(app) {
+        candidates.push(home.join("OpenWork"));
+        candidates.push(home.join("openwork"));
+        candidates.push(home.join("src").join("OpenWork"));
+    }
+    candidates.into_iter().find(|candidate| {
+        candidate.join("framework").join("Cargo.toml").is_file()
+            && candidate.join("setup.sh").is_file()
+    })
+}
+
+fn parse_version_from_cargo(text: &str) -> Option<String> {
+    for line in text.lines() {
+        let line = line.trim();
+        if let Some(rest) = line.strip_prefix("version") {
+            if let Some((_, value)) = rest.split_once('=') {
+                return Some(value.trim().trim_matches('"').to_string());
+            }
+        }
+    }
+    None
+}
+
+fn parse_toml_fields(text: &str) -> HashMap<String, String> {
+    let mut map = HashMap::new();
+    for line in text.lines() {
+        let line = line.trim();
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        if let Some((key, value)) = line.split_once('=') {
+            map.insert(
+                key.trim().to_string(),
+                value.trim().trim_matches('"').to_string(),
+            );
+        }
+    }
+    map
+}
+
+fn language_from_entry(entry: &str) -> String {
+    let extension = Path::new(entry)
+        .extension()
+        .map(|ext| ext.to_string_lossy().to_lowercase())
+        .unwrap_or_default();
+    match extension.as_str() {
+        "ow" => "OpenWork",
+        "py" => "Python",
+        "js" => "JavaScript",
+        "ts" => "TypeScript",
+        "rb" => "Ruby",
+        "pl" => "Perl",
+        "php" => "PHP",
+        "java" => "Java",
+        "kt" => "Kotlin",
+        "cs" => "C#",
+        "swift" => "Swift",
+        "dart" => "Dart",
+        "go" => "Go",
+        "c" => "C",
+        "cc" | "cpp" | "cxx" => "C++",
+        "rs" => "Rust",
+        "lua" => "Lua",
+        "r" => "R",
+        "exs" => "Elixir",
+        "sh" => "Shell",
+        _ => "Project",
+    }
+    .to_string()
+}
+
+fn catalog_language(entry: &str) -> String {
+    language_from_entry(entry)
+}
+
+#[tauri::command]
+async fn check_root() -> Result<RootStatus, String> {
+    Ok(check_root_inner())
+}
+
+#[tauri::command]
+async fn load_state(app: AppHandle) -> Result<String, String> {
+    let dir = app
+        .path()
+        .app_config_dir()
+        .map_err(|error| error.to_string())?;
+    let path = dir.join("state.json");
+    if !path.is_file() {
+        return Ok(String::new());
+    }
+    fs::read_to_string(&path).map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+async fn save_state(app: AppHandle, state: String) -> Result<(), String> {
+    let dir = app
+        .path()
+        .app_config_dir()
+        .map_err(|error| error.to_string())?;
+    fs::create_dir_all(&dir).map_err(|error| error.to_string())?;
+    let path = dir.join("state.json");
+    fs::write(&path, &state).map_err(|error| error.to_string())?;
+    if !is_android() {
+        if let Ok(value) = serde_json::from_str::<serde_json::Value>(&state) {
+            if let Some(language) = value.get("defaultLanguage").and_then(|item| item.as_str()) {
+                let _ = update_ow_language(app, language);
+            }
+        }
+    }
+    Ok(())
+}
+
+fn update_ow_language(app: AppHandle, language: &str) -> Result<(), String> {
+    let home = home_dir(&app).ok_or_else(|| "home directory not found".to_string())?;
+    let dir = home.join(".openwork");
+    fs::create_dir_all(&dir).map_err(|error| error.to_string())?;
+    let path = dir.join("config.toml");
+    let existing = fs::read_to_string(&path).unwrap_or_default();
+    let mut lines: Vec<String> = Vec::new();
+    let mut replaced = false;
+    for line in existing.lines() {
+        let trimmed = line.trim_start();
+        if trimmed.starts_with("default_language") && trimmed.contains('=') {
+            lines.push(format!("default_language = \"{language}\""));
+            replaced = true;
+        } else {
+            lines.push(line.to_string());
+        }
+    }
+    if !replaced {
+        lines.push(format!("default_language = \"{language}\""));
+    }
+    let mut text = lines.join("\n");
+    text.push('\n');
+    fs::write(&path, text).map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+async fn system_status(
+    app: AppHandle,
+    ow_path: String,
+    default_language: String,
+) -> Result<SystemStatus, String> {
+    let android = is_android();
+    let root_status = check_root_inner();
+    let root = root_status.root;
+    let ow = resolve_ow(&ow_path, android, root);
+    let mut ow_version: Option<String> = None;
+    let mut languages: Vec<LanguageInfo> = Vec::new();
+    let mut found_count = 0usize;
+
+    if let Some(ref ow_bin) = ow {
+        if let Some(text) = run_capture(ow_bin, &["--version".to_string()], android, root) {
+            let line = text.lines().next().unwrap_or("").trim().to_string();
+            if !line.is_empty() {
+                ow_version = Some(line);
+            }
+        }
+        if let Some(text) = run_capture(
+            ow_bin,
+            &["languages".to_string(), "--json".to_string()],
+            android,
+            root,
+        ) {
+            if let Ok(value) = serde_json::from_str::<serde_json::Value>(&text) {
+                if let Some(items) = value.get("languages").and_then(|item| item.as_array()) {
+                    for item in items {
+                        let language = item
+                            .get("language")
+                            .and_then(|v| v.as_str())
+                            .unwrap_or("")
+                            .to_string();
+                        let status = item
+                            .get("status")
+                            .and_then(|v| v.as_str())
+                            .unwrap_or("missing")
+                            .to_string();
+                        if status == "found" {
+                            found_count += 1;
+                        }
+                        languages.push(LanguageInfo {
+                            language,
+                            tool: item
+                                .get("tool")
+                                .and_then(|v| v.as_str())
+                                .unwrap_or("")
+                                .to_string(),
+                            status,
+                            install: item
+                                .get("install")
+                                .and_then(|v| v.as_str())
+                                .unwrap_or("")
+                                .to_string(),
+                        });
+                    }
+                }
+            }
+        }
+    }
+
+    let cli_installed = ow.is_some();
+    let total = if languages.is_empty() {
+        TOTAL_LANGUAGES
+    } else {
+        languages.len()
+    };
+    let default_id = default_language.trim().to_lowercase();
+    let default_display = match default_id.as_str() {
+        "csharp" => "c#".to_string(),
+        "cpp" => "c++".to_string(),
+        other => other.to_string(),
+    };
+    let default_installed = languages
+        .iter()
+        .any(|item| item.language.to_lowercase() == default_display && item.status == "found");
+
+    let repo = find_repo_root(&app);
+    let framework_version = repo
+        .as_ref()
+        .and_then(|dir| fs::read_to_string(dir.join("framework").join("Cargo.toml")).ok())
+        .and_then(|text| parse_version_from_cargo(&text));
+    let bundled_version = ow_version
+        .as_ref()
+        .and_then(|text| text.split_whitespace().nth(1))
+        .map(|version| version.to_string());
+    let framework = FrameworkInfo {
+        installed: repo.is_some() || cli_installed,
+        source_path: repo
+            .as_ref()
+            .map(|dir| dir.join("framework").display().to_string())
+            .or_else(|| {
+                if cli_installed {
+                    Some("bundled with ow".to_string())
+                } else {
+                    None
+                }
+            }),
+        version: framework_version.or(bundled_version),
+    };
+
+    Ok(SystemStatus {
+        platform: env::consts::OS.to_string(),
+        android,
+        root,
+        root_detail: root_status.detail,
+        ow_path: ow,
+        ow_version,
+        cli_installed,
+        runtime: RuntimeInfo {
+            found: found_count,
+            total,
+            default_language,
+            default_installed,
+            languages,
+        },
+        framework,
+        repo_path: repo.map(|dir| dir.display().to_string()),
+    })
+}
+
+#[tauri::command]
+async fn list_dirs(app: AppHandle, path: String) -> Result<DirListing, String> {
+    let android = is_android();
+    let trimmed = path.trim();
+    let shared = Path::new("/storage/emulated/0");
+    let start = if !trimmed.is_empty() {
+        PathBuf::from(trimmed)
+    } else if android && shared.is_dir() {
+        PathBuf::from(shared)
+    } else if let Some(home) = home_dir(&app) {
+        home
+    } else {
+        app.path()
+            .app_data_dir()
+            .map_err(|error| error.to_string())?
+    };
+    if !start.is_dir() {
+        return Err(format!("Not a folder: {}", start.display()));
+    }
+    let mut entries: Vec<DirEntry> = Vec::new();
+    let reader = fs::read_dir(&start)
+        .map_err(|error| format!("Could not read {}: {error}", start.display()))?;
+    for entry in reader.flatten() {
+        let entry_path = entry.path();
+        if !entry_path.is_dir() {
+            continue;
+        }
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if name.starts_with('.') {
+            continue;
+        }
+        entries.push(DirEntry {
+            name,
+            path: entry_path.display().to_string(),
+        });
+    }
+    entries.sort_by_key(|a| a.name.to_lowercase());
+    entries.truncate(300);
+    let parent = start.parent().map(|dir| dir.display().to_string());
+    Ok(DirListing {
+        path: start.display().to_string(),
+        parent,
+        entries,
+    })
+}
+
+const LANGUAGE_ORDER: &[(&str, &[&str])] = &[
+    ("Python", &["py"]),
+    ("JavaScript", &["js", "mjs", "cjs"]),
+    ("TypeScript", &["ts"]),
+    ("Ruby", &["rb"]),
+    ("Perl", &["pl"]),
+    ("PHP", &["php"]),
+    ("Java", &["java"]),
+    ("Kotlin", &["kt", "kts"]),
+    ("C#", &["cs"]),
+    ("Swift", &["swift"]),
+    ("Dart", &["dart"]),
+    ("Go", &["go"]),
+    ("C", &["c"]),
+    ("C++", &["cc", "cpp", "cxx"]),
+    ("Rust", &["rs"]),
+    ("Lua", &["lua"]),
+    ("R", &["r"]),
+    ("Elixir", &["exs"]),
+    ("Shell", &["sh"]),
+];
+
+fn collect_files(root: &Path, current: &Path, depth: usize, out: &mut Vec<String>) {
+    if depth > 6 || out.len() >= 200 {
+        return;
+    }
+    let Ok(reader) = fs::read_dir(current) else {
+        return;
+    };
+    for entry in reader.flatten() {
+        let path = entry.path();
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if name.starts_with('.') && name != "." {
+            continue;
+        }
+        if path.is_dir() {
+            if matches!(
+                name.as_str(),
+                "target" | "build" | "dist" | "vendor" | "node_modules"
+            ) {
+                continue;
+            }
+            let meta = match fs::symlink_metadata(&path) {
+                Ok(meta) => meta,
+                Err(_) => continue,
+            };
+            if meta.file_type().is_symlink() {
+                continue;
+            }
+            collect_files(root, &path, depth + 1, out);
+        } else if path.is_file() {
+            if let Ok(relative) = path.strip_prefix(root) {
+                out.push(relative.to_string_lossy().replace('\\', "/"));
+            }
+        }
+    }
+}
+
+fn fnv_hash(text: &str) -> u32 {
+    let mut hash: u32 = 0x811c9dc5;
+    for byte in text.as_bytes() {
+        hash ^= *byte as u32;
+        hash = hash.wrapping_mul(0x01000193);
+    }
+    hash
+}
+
+fn safe_file_name(name: &str) -> String {
+    let cleaned: String = name
+        .chars()
+        .map(|ch| {
+            if ch.is_ascii_alphanumeric() || ch == '-' || ch == '_' || ch == '.' {
+                ch
+            } else {
+                '-'
+            }
+        })
+        .collect();
+    let cleaned = cleaned.trim_matches('-').to_string();
+    if cleaned.is_empty() {
+        "project".to_string()
+    } else {
+        cleaned
+    }
+}
+
+#[tauri::command]
+async fn inspect_project(app: AppHandle, path: String) -> Result<ProjectInfo, String> {
+    let trimmed = path.trim();
+    if trimmed.is_empty() {
+        return Err("Choose a project folder first.".to_string());
+    }
+    let target = PathBuf::from(trimmed);
+    if !target.exists() {
+        return Err(format!("The folder does not exist: {trimmed}"));
+    }
+    let app_data = app
+        .path()
+        .app_data_dir()
+        .map_err(|error| error.to_string())?;
+
+    if target.is_file() {
+        if target
+            .extension()
+            .map(|ext| ext.eq_ignore_ascii_case("ow"))
+            .unwrap_or(false)
+        {
+            let name = target
+                .file_name()
+                .map(|value| value.to_string_lossy().into_owned())
+                .unwrap_or_else(|| "app.ow".to_string());
+            let output_path = target.display().to_string();
+            return Ok(ProjectInfo {
+                path: target.display().to_string(),
+                name,
+                kind: "app".to_string(),
+                language: Some("OpenWork".to_string()),
+                entry: Some(target.display().to_string()),
+                output_path,
+                files: vec![target
+                    .file_name()
+                    .map(|value| value.to_string_lossy().into_owned())
+                    .unwrap_or_default()],
+                message: None,
+            });
+        }
+        return Err("Select a folder or an .ow file.".to_string());
+    }
+    if !target.is_dir() {
+        return Err(format!("Not a folder: {trimmed}"));
+    }
+
+    let mut files: Vec<String> = Vec::new();
+    collect_files(&target, &target, 0, &mut files);
+    files.sort();
+
+    let mut ow_entries: Vec<String> = files
+        .iter()
+        .filter(|name| !name.contains('/') && name.to_lowercase().ends_with(".ow"))
+        .cloned()
+        .collect();
+    ow_entries.sort();
+    let mut present: Vec<&str> = Vec::new();
+    for &(language, extensions) in LANGUAGE_ORDER {
+        let has = files.iter().any(|name| {
+            let lower = name.to_lowercase();
+            extensions
+                .iter()
+                .any(|ext| lower.ends_with(&format!(".{ext}")))
+        });
+        if has {
+            present.push(language);
+        }
+    }
+    let name = target
+        .file_name()
+        .map(|value| value.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "project".to_string());
+
+    if !ow_entries.is_empty() {
+        let entry_name = ow_entries[0].clone();
+        let entry = target.join(&entry_name);
+        let entry_text = entry.display().to_string();
+        return Ok(ProjectInfo {
+            path: target.display().to_string(),
+            name: name.clone(),
+            kind: "app".to_string(),
+            language: Some("OpenWork".to_string()),
+            entry: Some(entry_text.clone()),
+            output_path: entry_text,
+            files,
+            message: None,
+        });
+    }
+    if present.is_empty() {
+        return Err(
+            "No OpenWork app or supported source files were found in this folder.".to_string(),
+        );
+    }
+    let language = present[0].to_string();
+    let safe = safe_file_name(&name);
+    let hash = fnv_hash(&target.display().to_string());
+    let build_dir = app_data.join("builds").join(format!("{safe}-{hash:08x}"));
+    let _ = fs::create_dir_all(&build_dir);
+    let output_path = build_dir.join(format!("{safe}.ow")).display().to_string();
+    Ok(ProjectInfo {
+        path: target.display().to_string(),
+        name,
+        kind: "project".to_string(),
+        language: Some(language),
+        entry: None,
+        output_path,
+        files,
+        message: None,
+    })
+}
+
+#[tauri::command]
+async fn list_packages(app: AppHandle) -> Result<Vec<PackageInfo>, String> {
+    let home = home_dir(&app);
+    let installed_root = home.map(|dir| dir.join(".openwork").join("packages"));
+    let repo = find_repo_root(&app);
+    let mut packages: Vec<PackageInfo> = Vec::new();
+
+    if let Some(ref repo_dir) = repo {
+        let packages_dir = repo_dir.join("packages");
+        if let Ok(reader) = fs::read_dir(&packages_dir) {
+            for entry in reader.flatten() {
+                let dir = entry.path();
+                if !dir.is_dir() {
+                    continue;
+                }
+                let manifest = dir.join("package.toml");
+                let Ok(text) = fs::read_to_string(&manifest) else {
+                    continue;
+                };
+                let fields = parse_toml_fields(&text);
+                let name = fields
+                    .get("name")
+                    .cloned()
+                    .unwrap_or_else(|| entry.file_name().to_string_lossy().into_owned());
+                let entry_file = fields.get("entry").cloned().unwrap_or_default();
+                let installed_path = installed_root
+                    .as_ref()
+                    .map(|root| root.join(&name))
+                    .filter(|path| path.join("package.toml").is_file());
+                packages.push(PackageInfo {
+                    language: language_from_entry(&entry_file),
+                    version: fields.get("version").cloned().unwrap_or_default(),
+                    description: fields.get("description").cloned().unwrap_or_default(),
+                    source_path: Some(dir.display().to_string()),
+                    installed: installed_path.is_some(),
+                    installed_path: installed_path.map(|path| path.display().to_string()),
+                    name,
+                });
+            }
+        }
+    }
+    if packages.is_empty() {
+        let catalog = [
+            (
+                "hello",
+                "1.0.0",
+                "Print a greeting from an OpenWork package.",
+                "hello.ow",
+            ),
+            (
+                "clock",
+                "1.0.0",
+                "Print the current date and time.",
+                "clock.sh",
+            ),
+            (
+                "json",
+                "1.0.0",
+                "Pretty-print a JSON file or stdin.",
+                "json.sh",
+            ),
+            (
+                "tree",
+                "1.0.0",
+                "Print the folder tree, skipping hidden folders.",
+                "tree.sh",
+            ),
+        ];
+        for (name, version, description, entry_file) in catalog {
+            let installed_path = installed_root
+                .as_ref()
+                .map(|root| root.join(name))
+                .filter(|path| path.join("package.toml").is_file());
+            packages.push(PackageInfo {
+                name: name.to_string(),
+                version: version.to_string(),
+                description: description.to_string(),
+                language: catalog_language(entry_file),
+                source_path: None,
+                installed: installed_path.is_some(),
+                installed_path: installed_path.map(|path| path.display().to_string()),
+            });
+        }
+    }
+    packages.sort_by(|a, b| a.name.cmp(&b.name));
+    Ok(packages)
+}
+
+#[tauri::command]
+async fn run_ow(
+    app: AppHandle,
+    task_id: String,
+    ow_path: String,
+    command: String,
+    args: Vec<String>,
+    cwd: Option<String>,
+    colors: bool,
+) -> Result<CommandResult, String> {
+    let android = is_android();
+    let root = check_root_inner().root;
+    let ow = resolve_ow(&ow_path, android, root).ok_or_else(|| {
+        "ow was not found. Install the CLI from Settings, or set the ow path in Settings."
+            .to_string()
+    })?;
+    let mut full_args: Vec<String> = Vec::new();
+    if !command.is_empty() {
+        full_args.push(command);
+    }
+    full_args.extend(args);
+    let cwd_path = cwd
+        .filter(|value| !value.trim().is_empty())
+        .map(PathBuf::from);
+    let cmd = build_command(&ow, &full_args, cwd_path.as_deref(), android, root, colors)?;
+    stream_command(&app, &task_id, cmd)
+}
+
+fn apt_packages(language: &str) -> Option<Vec<&'static str>> {
+    let packages: Vec<&'static str> = match language {
+        "python" => vec!["python3"],
+        "javascript" => vec!["nodejs"],
+        "typescript" => vec!["nodejs", "npm"],
+        "ruby" => vec!["ruby"],
+        "perl" => vec!["perl"],
+        "php" => vec!["php-cli"],
+        "java" => vec!["default-jdk-headless"],
+        "csharp" => vec!["dotnet-sdk-8.0"],
+        "go" => vec!["golang-go"],
+        "c" => vec!["gcc"],
+        "cpp" => vec!["g++"],
+        "rust" => vec!["rustc", "cargo"],
+        "lua" => vec!["lua5.4"],
+        "r" => vec!["r-base-core"],
+        "elixir" => vec!["elixir"],
+        "shell" => vec!["bash"],
+        _ => Vec::new(),
+    };
+    if packages.is_empty() {
+        None
+    } else {
+        Some(packages)
+    }
+}
+
+fn brew_formula(language: &str) -> Option<&'static str> {
+    match language {
+        "python" => Some("python"),
+        "javascript" => Some("node"),
+        "ruby" => Some("ruby"),
+        "perl" => Some("perl"),
+        "php" => Some("php"),
+        "java" => Some("openjdk"),
+        "kotlin" => Some("kotlin"),
+        "csharp" => Some("dotnet"),
+        "go" => Some("go"),
+        "lua" => Some("lua"),
+        "r" => Some("r"),
+        "elixir" => Some("elixir"),
+        _ => None,
+    }
+}
+
+fn winget_id(language: &str) -> Option<&'static str> {
+    match language {
+        "python" => Some("Python.Python.3.12"),
+        "javascript" => Some("OpenJS.NodeJS.LTS"),
+        "typescript" => Some("OpenJS.NodeJS.LTS"),
+        "ruby" => Some("RubyInstallerTeam.Ruby"),
+        "perl" => Some("StrawberryPerl.StrawberryPerl"),
+        "php" => Some("PHP.PHP"),
+        "java" => Some("EclipseAdoptium.Temurin.21.JDK"),
+        "csharp" => Some("Microsoft.DotNet.SDK.8"),
+        "dart" => Some("Google.DartSDK"),
+        "go" => Some("GoLang.Go"),
+        "rust" => Some("Rustlang.Rustup"),
+        "lua" => Some("Lua.Lua"),
+        "r" => Some("RProject.R"),
+        _ => None,
+    }
+}
+
+fn runtime_spec(language: &str) -> Result<(String, Vec<String>), String> {
+    let language = language.trim().to_lowercase();
+    if cfg!(target_os = "windows") {
+        let id = winget_id(&language).ok_or_else(|| {
+            format!("Automatic install is not available for {language} on Windows.")
+        })?;
+        return Ok((
+            "winget".to_string(),
+            vec![
+                "install".to_string(),
+                "--id".to_string(),
+                id.to_string(),
+                "-e".to_string(),
+                "--accept-source-agreements".to_string(),
+                "--accept-package-agreements".to_string(),
+            ],
+        ));
+    }
+    if cfg!(target_os = "macos") {
+        let formula = brew_formula(&language).ok_or_else(|| {
+            format!("Automatic install is not available for {language} on macOS.")
+        })?;
+        let brew = find_in_path("brew")
+            .map(|path| path.display().to_string())
+            .unwrap_or_else(|| "brew".to_string());
+        return Ok((brew, vec!["install".to_string(), formula.to_string()]));
+    }
+    let packages = apt_packages(&language).ok_or_else(|| {
+        format!("Automatic install is not available for {language} on this system.")
+    })?;
+    let mut args: Vec<String> = vec![
+        "env".to_string(),
+        "DEBIAN_FRONTEND=noninteractive".to_string(),
+        "apt-get".to_string(),
+        "install".to_string(),
+        "-y".to_string(),
+        "--no-install-recommends".to_string(),
+    ];
+    args.extend(packages.iter().map(|item| item.to_string()));
+    if let Some(pkexec) = find_in_path("pkexec") {
+        return Ok((pkexec.display().to_string(), args));
+    }
+    if find_in_path("sudo").is_some() {
+        let mut sudo_args = vec!["-n".to_string()];
+        sudo_args.extend(args);
+        return Ok(("sudo".to_string(), sudo_args));
+    }
+    Err(format!(
+        "No graphical or passwordless elevation tool was found. Install it manually: apt-get install {}",
+        packages.join(" ")
+    ))
+}
+
+#[tauri::command]
+async fn run_install(
+    app: AppHandle,
+    task_id: String,
+    component: String,
+    default_language: String,
+    colors: bool,
+) -> Result<CommandResult, String> {
+    let android = is_android();
+    let root = check_root_inner().root;
+    if android && !root {
+        return Err(
+            "Root access is required on Android to install or run the OpenWork tooling."
+                .to_string(),
+        );
+    }
+    let data_dir = app
+        .path()
+        .app_data_dir()
+        .map_err(|error| error.to_string())?;
+    fs::create_dir_all(&data_dir).map_err(|error| error.to_string())?;
+
+    match component.as_str() {
+        "cli" => {
+            if android {
+                let check = run_capture(
+                    "sh",
+                    &[
+                        "-c".to_string(),
+                        "if [ -x /data/data/com.termux/files/usr/bin/pkg ]; then echo termux; fi"
+                            .to_string(),
+                    ],
+                    true,
+                    root,
+                );
+                if !check.unwrap_or_default().contains("termux") {
+                    return Err(
+                        "Termux is not installed. Install Termux from F-Droid, open it once, then install the CLI again."
+                            .to_string(),
+                    );
+                }
+                let script_path = data_dir.join("termux-install.sh");
+                fs::write(&script_path, TERMUX_INSTALL).map_err(|error| error.to_string())?;
+                let prefix = "/data/data/com.termux/files/usr";
+                let home = "/data/data/com.termux/files/home";
+                let color_env = if colors {
+                    "CLICOLOR_FORCE=1"
+                } else {
+                    "NO_COLOR=1"
+                };
+                let line = format!(
+                    "export PREFIX=\"{prefix}\"; export HOME=\"{home}\"; export PATH=\"{prefix}/bin:$PATH\"; {color_env} sh {}",
+                    quote(&script_path.display().to_string())
+                );
+                let mut cmd = Command::new("su");
+                cmd.arg("-c").arg(line);
+                return stream_command(&app, &task_id, cmd);
+            }
+            if cfg!(target_os = "windows") {
+                let repo = find_repo_root(&app);
+                let (script_path, cwd) = match repo {
+                    Some(dir) => (dir.join("setup.ps1"), dir),
+                    None => {
+                        let path = data_dir.join("setup.ps1");
+                        fs::write(&path, SETUP_PS1).map_err(|error| error.to_string())?;
+                        (path, data_dir.clone())
+                    }
+                };
+                let args = vec![
+                    "-NoProfile".to_string(),
+                    "-ExecutionPolicy".to_string(),
+                    "Bypass".to_string(),
+                    "-File".to_string(),
+                    script_path.display().to_string(),
+                    "-NoPath".to_string(),
+                ];
+                let cmd = build_command("powershell", &args, Some(&cwd), android, root, colors)?;
+                return stream_command(&app, &task_id, cmd);
+            }
+            let repo = find_repo_root(&app);
+            let (script_path, cwd) = match repo {
+                Some(dir) => (dir.join("setup.sh"), dir),
+                None => {
+                    let path = data_dir.join("setup.sh");
+                    fs::write(&path, SETUP_SH).map_err(|error| error.to_string())?;
+                    (path, data_dir.clone())
+                }
+            };
+            let args = vec![script_path.display().to_string()];
+            let cmd = build_command("bash", &args, Some(&cwd), android, root, colors)?;
+            stream_command(&app, &task_id, cmd)
+        }
+        "runtime" => {
+            if android {
+                return Err(
+                    "On Android, install the runtime inside Termux with the CLI installer."
+                        .to_string(),
+                );
+            }
+            let (program, args) = runtime_spec(&default_language)?;
+            let cmd = build_command(&program, &args, None, android, root, colors)?;
+            stream_command(&app, &task_id, cmd)
+        }
+        "framework" => {
+            if android {
+                return Err(
+                    "On Android, install the framework inside Termux with the CLI installer."
+                        .to_string(),
+                );
+            }
+            let repo = find_repo_root(&app).ok_or_else(|| {
+                "The OpenWork source checkout was not found. Install the CLI first: setup.sh downloads the source and builds framework/.".to_string()
+            })?;
+            let args = vec![
+                "build".to_string(),
+                "--release".to_string(),
+                "-p".to_string(),
+                "openwork-framework".to_string(),
+            ];
+            let cmd = build_command("cargo", &args, Some(&repo), android, root, colors)?;
+            stream_command(&app, &task_id, cmd)
+        }
+        other => Err(format!("Unknown component: {other}")),
+    }
+}
+
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
+pub fn run() {
+    tauri::Builder::default()
+        .invoke_handler(tauri::generate_handler![
+            check_root,
+            load_state,
+            save_state,
+            system_status,
+            list_dirs,
+            inspect_project,
+            list_packages,
+            run_ow,
+            run_install
+        ])
+        .run(tauri::generate_context!())
+        .expect("error while running OpenWork Launcher");
+}
