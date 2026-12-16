@@ -6757,12 +6757,12 @@ mod tests {
             .status()
             .unwrap();
         assert_eq!(status_code(&status), 143);
-        let status = std::process::Command::new("sh")
-            .arg("-c")
-            .arg("kill -INT $$")
-            .status()
-            .unwrap();
-        assert_eq!(status_code(&status), 130);
+        // Only SIGTERM is raised for real: a non-interactive shell started in
+        // the background inherits SIGINT as ignored, so a real SIGINT would
+        // exit with 0 instead of the signal status depending on how the
+        // tests are launched. The 128 + signal code is the same for all
+        // signals, so the name table covers SIGINT.
+        assert_eq!(signal_name(2), "SIGINT");
         assert_eq!(signal_name(15), "SIGTERM");
     }
 
