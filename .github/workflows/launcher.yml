@@ -130,12 +130,14 @@ jobs:
           mv "$ANDROID_HOME/cmdline-tools/cmdline-tools" "$ANDROID_HOME/cmdline-tools/latest"
           sdkmanager="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
           yes | "$sdkmanager" --licenses > /dev/null 2>&1 || true
-          "$sdkmanager" --install "platform-tools" "platforms;android-37" "build-tools;37.0.0" "ndk;29.0.13846066" > /tmp/sdkmanager.log 2>&1 || {
+          "$sdkmanager" --install "platform-tools" "platforms;android-37.0" "build-tools;37.0.0" "ndk;29.0.14206865" > /tmp/sdkmanager.log 2>&1 || {
             tail -40 /tmp/sdkmanager.log
             exit 1
           }
-      - name: Expose the Android NDK
-        run: echo "NDK_HOME=$ANDROID_HOME/ndk/29.0.13846066" >> "$GITHUB_ENV"
+      - name: Expose the Android NDK and the API 37 platform
+        run: |
+          echo "NDK_HOME=$ANDROID_HOME/ndk/29.0.14206865" >> "$GITHUB_ENV"
+          ln -sfn "$ANDROID_HOME/platforms/android-37.0" "$ANDROID_HOME/platforms/android-37"
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: aarch64-linux-android
