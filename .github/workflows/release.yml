@@ -36,7 +36,12 @@ jobs:
             binary: ow
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v4
+      - name: Checkout
+        shell: bash
+        run: |
+          git clone --depth 1 "https://github.com/${GITHUB_REPOSITORY}.git" .
+          git fetch --depth 1 origin "${GITHUB_REF}"
+          git checkout --force FETCH_HEAD
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: ${{ matrix.target }}

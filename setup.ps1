@@ -1,7 +1,7 @@
 # Build OpenWork and install the `ow` command for the current user.
 # Local:  powershell -ExecutionPolicy Bypass -File .\setup.ps1 [-NoPath]
 # Remote: irm https://raw.githubusercontent.com/ciao22king/OpenWork/main/setup.ps1 | iex
-# Set OW_PREFIX to change the install folder, OW_REF to pick a branch.
+# Set OW_PREFIX to change the install folder, OW_REF to pick a branch or tag.
 param([switch]$NoPath)
 
 $ErrorActionPreference = "Stop"
@@ -32,7 +32,7 @@ if (-not $Root) {
     $Zip = Join-Path $Cleanup "openwork.zip"
     Write-Host "Downloading OpenWork ($Ref)..."
     try {
-        Invoke-WebRequest -Uri "https://codeload.github.com/ciao22king/OpenWork/zip/refs/heads/$Ref" -OutFile $Zip
+        Invoke-WebRequest -Uri "https://codeload.github.com/ciao22king/OpenWork/zip/$Ref" -OutFile $Zip
         Expand-Archive -Path $Zip -DestinationPath $Cleanup -Force
     }
     catch {

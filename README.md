@@ -111,7 +111,7 @@ irm https://raw.githubusercontent.com/ciao22king/OpenWork/main/setup.ps1 | iex
 
 By default `ow` goes in `~/.local/bin` on Linux and macOS, and in
 `%LOCALAPPDATA%\Programs\OpenWork` on Windows. Set `OW_PREFIX` to change the
-folder, and `OW_REF` to pick a branch when the script downloads the source.
+folder, and `OW_REF` to pick a branch or tag when the script downloads the source.
 
 ## Termux (Android)
 

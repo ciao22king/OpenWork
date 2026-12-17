@@ -2,7 +2,7 @@
 # Build OpenWork and install the `ow` command for the current user.
 # Local:  ./setup.sh
 # Remote: curl -fsSL https://raw.githubusercontent.com/ciao22king/OpenWork/main/setup.sh | sh
-# Set OW_PREFIX to change the install folder, OW_REF to pick a branch.
+# Set OW_PREFIX to change the install folder, OW_REF to pick a branch or tag.
 set -eu
 
 fail() {
@@ -45,7 +45,7 @@ if [ -z "$ROOT" ]; then
   TEMP=$(mktemp -d "${TMPDIR:-/tmp}/openwork-setup.XXXXXX")
   REF=${OW_REF:-main}
   echo "Downloading OpenWork ($REF)..."
-  curl -fsSL "https://codeload.github.com/ciao22king/OpenWork/tar.gz/refs/heads/$REF" | tar -xz -C "$TEMP" ||
+  curl -fsSL "https://codeload.github.com/ciao22king/OpenWork/tar.gz/$REF" | tar -xz -C "$TEMP" ||
     fail "could not download the source. Check the network and OW_REF."
   ROOT=$(find "$TEMP" -mindepth 1 -maxdepth 1 -type d | head -n 1)
   [ -n "$ROOT" ] || fail "the download did not contain the source."
