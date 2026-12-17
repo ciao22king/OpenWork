@@ -179,7 +179,7 @@ jobs:
           pattern: openwork-launcher-*
           merge-multiple: true
       - name: List the release assets
-        run: ls -l release-assets
+        run: find release-assets -type f -print
       - name: Publish the release assets
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -196,4 +196,6 @@ jobs:
             gh release view "$tag" >/dev/null 2>&1 && break
             sleep 3
           done
-          gh release upload "$tag" release-assets/* --clobber
+          mapfile -d '' files < <(find release-assets -type f -print0)
+          [ "${#files[@]}" -gt 0 ] || { echo "no release assets"; exit 1; }
+          gh release upload "$tag" "${files[@]}" --clobber
