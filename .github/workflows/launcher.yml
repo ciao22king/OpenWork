@@ -256,7 +256,7 @@ jobs:
             fi
             "$aapt" dump badging "$apk" > /tmp/badging.txt
             grep -q "^package: name='dev.openwork.launcher' versionCode='1' versionName='0.0.1'" /tmp/badging.txt
-            grep -q "sdkVersion:'24'" /tmp/badging.txt
+            grep -q "minSdkVersion:'24'" /tmp/badging.txt
             grep -q "targetSdkVersion:'37'" /tmp/badging.txt
             if grep -q "application-debuggable" /tmp/badging.txt; then
               echo "APK is debuggable"
