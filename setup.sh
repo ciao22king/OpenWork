@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
-# Build OpenWork and install the `ow` command for the current user.
+# Install the `ow` command for the current user.
 # Local:  ./setup.sh
 # Remote: curl -fsSL https://raw.githubusercontent.com/ciao22king/OpenWork/main/setup.sh | sh
-# Set OW_PREFIX to change the install folder, OW_REF to pick a branch or tag.
+# Set OW_PREFIX to change the install folder, OW_REF to pick a branch or tag,
+# and OW_RELEASE_URL to override the release download base URL.
 set -eu
 
 fail() {
@@ -18,6 +19,8 @@ need() {
 
 TEMP=""
 SAMPLE=""
+BINTEMP=""
+BINSAMPLE=""
 cleanup() {
   if [ -n "$TEMP" ]; then
     rm -rf "$TEMP"
@@ -25,8 +28,92 @@ cleanup() {
   if [ -n "$SAMPLE" ]; then
     rm -rf "$SAMPLE"
   fi
+  if [ -n "$BINTEMP" ]; then
+    rm -rf "$BINTEMP"
+  fi
+  if [ -n "$BINSAMPLE" ]; then
+    rm -rf "$BINSAMPLE"
+  fi
 }
 trap cleanup EXIT HUP INT TERM
+
+PREFIX=${OW_PREFIX:-$HOME/.local}
+BINDIR=$PREFIX/bin
+
+detect_asset() {
+  arch=$(uname -m)
+  case "${PREFIX:-}" in
+    *com.termux*)
+      case "$arch" in
+        aarch64) echo "ow-android-aarch64" ;;
+        *) echo "" ;;
+      esac
+      return 0
+      ;;
+  esac
+  case "$(uname -s)" in
+    Linux)
+      case "$arch" in
+        x86_64|amd64) echo "ow-linux-x64" ;;
+        *) echo "" ;;
+      esac
+      ;;
+    Darwin)
+      case "$arch" in
+        arm64|aarch64) echo "ow-macos-arm64" ;;
+        x86_64) echo "ow-macos-x64" ;;
+        *) echo "" ;;
+      esac
+      ;;
+    *) echo "" ;;
+  esac
+}
+
+print_path_hint() {
+  case ":${PATH:-}:" in
+    *":$BINDIR:"*) ;;
+    *)
+      echo "Add this folder to PATH, then open a new terminal:"
+      echo "  export PATH=\"$BINDIR:\$PATH\""
+      ;;
+  esac
+}
+
+install_binary() {
+  asset=$(detect_asset)
+  if [ -z "$asset" ] || ! command -v curl >/dev/null 2>&1; then
+    return 1
+  fi
+  url="${OW_RELEASE_URL:-https://github.com/ciao22king/OpenWork/releases/latest/download}/$asset"
+  BINTEMP=$(mktemp -d "${TMPDIR:-/tmp}/openwork-setup.XXXXXX")
+  BINSAMPLE=$(mktemp -d "${TMPDIR:-/tmp}/openwork-sample.XXXXXX")
+  echo "Downloading $asset..."
+  if ! curl -fsSL --retry 3 -o "$BINTEMP/ow" "$url"; then
+    echo "Prebuilt download is not available; building from source."
+    return 1
+  fi
+  chmod +x "$BINTEMP/ow"
+  if ! "$BINTEMP/ow" --version; then
+    echo "Prebuilt binary does not run; building from source."
+    return 1
+  fi
+  printf 'print "OpenWork is ready."\n' > "$BINSAMPLE/hello.ow"
+  if ! "$BINTEMP/ow" check "$BINSAMPLE/hello.ow" >/dev/null || ! "$BINTEMP/ow" run "$BINSAMPLE/hello.ow" >/dev/null; then
+    echo "Prebuilt binary failed the smoke test; building from source."
+    return 1
+  fi
+  mkdir -p "$BINDIR" || fail "could not create $BINDIR."
+  cp "$BINTEMP/ow" "$BINDIR/ow" || fail "could not copy the binary to $BINDIR."
+  chmod +x "$BINDIR/ow"
+  echo
+  echo "Installed $BINDIR/ow"
+  print_path_hint
+  return 0
+}
+
+if install_binary; then
+  exit 0
+fi
 
 # Find the source: next to this file, in the current folder, or download it.
 ROOT=""
@@ -98,18 +185,10 @@ SAMPLE=$(mktemp -d "${TMPDIR:-/tmp}/openwork-sample.XXXXXX")
 "$BINARY" verify "$SAMPLE/sample.ow" >/dev/null || fail "ow verify failed."
 echo "The compiled sample matches its certificate."
 
-PREFIX=${OW_PREFIX:-$HOME/.local}
-BINDIR=$PREFIX/bin
 mkdir -p "$BINDIR" || fail "could not create $BINDIR."
 cp "$BINARY" "$BINDIR/ow" || fail "could not copy the binary to $BINDIR."
 chmod +x "$BINDIR/ow"
 
 echo
 echo "Installed $BINDIR/ow"
-case ":${PATH:-}:" in
-  *":$BINDIR:"*) ;;
-  *)
-    echo "Add this folder to PATH, then open a new terminal:"
-    echo "  export PATH=\"$BINDIR:\$PATH\""
-    ;;
-esac
+print_path_hint

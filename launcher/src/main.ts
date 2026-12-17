@@ -293,20 +293,17 @@ function sidebarHtml(): string {
 }
 
 function rootWarningHtml(): string {
-  if (!status || !status.android || status.root) return "";
-  const detail =
-    status.rootDetail ||
-    t(
-      "OpenWork Launcher needs root access (Magisk, su) on Android to run the ow CLI.",
-      "OpenWork Launcher richiede accesso root (Magisk, su) su Android per eseguire la CLI ow.",
-    );
+  if (!status || !status.android || status.cliInstalled) return "";
   return `<div class="notice">
     <div class="notice-art">${illustrationRoot()}</div>
     <div class="notice-text">
-      <strong>${t("Root access required","Accesso root necessario")}</strong>
-      <p>${escapeHtml(detail)}</p>
+      <strong>${t("OpenWork CLI missing", "CLI OpenWork assente")}</strong>
+      <p>${escapeHtml(t(
+        "The launcher is ready. Open Settings to download the Android CLI.",
+        "La app è pronta. Apri Impostazioni per scaricare la CLI Android.",
+      ))}</p>
     </div>
-    <button class="btn secondary" data-action="refresh-status">${icon("refresh")} ${t("Check again","Controlla di nuovo")}</button>
+    <button class="btn secondary" data-nav="settings">${icon("sliders")} ${t("Open Settings", "Apri Impostazioni")}</button>
   </div>`;
 }
 
@@ -663,8 +660,8 @@ function settingsViewHtml(): string {
   const cliSubtitle = cliOk
     ? `<div class="kv"><span>${t("Version","Versione")}</span><code>${escapeHtml(status?.owVersion ?? "ow")}</code></div>
        <div class="kv"><span>${t("Path","Percorso")}</span><code>${escapeHtml(status?.owPath ?? "")}</code></div>`
-    : `<div class="kv"><span>${t("Status","Stato")}</span><span>${t("ow was not found on PATH.","ow non trovato in PATH.")}</span></div>
-       <div class="kv"><span>${t("Installer","Installatore")}</span><span>setup.sh / setup.ps1</span></div>`;
+    : `<div class="kv"><span>${t("Status","Stato")}</span><span>${t("ow was not found.","ow non trovato.")}</span></div>
+       <div class="kv"><span>${t("Installer","Installatore")}</span><span>${t("Direct download from GitHub","Download diretto da GitHub")}</span></div>`;
 
   const runtimeSubtitle = status
     ? `<div class="kv"><span>${t("Language tools","Strumenti lingua")}</span><code>${status.runtime.found} / ${status.runtime.total}</code></div>
@@ -688,7 +685,7 @@ function settingsViewHtml(): string {
   const frameworkSubtitle = frameworkOk
     ? `<div class="kv"><span>${t("Version","Versione")}</span><code>${escapeHtml(status?.framework.version ?? "0.0.1")}</code></div>
        <div class="kv"><span>${t("Source","Sorgente")}</span><code>${escapeHtml(status?.framework.sourcePath ?? "framework/")}</code></div>`
-    : `<div class="kv"><span>${t("Status","Stato")}</span><span>${t("The framework is not built yet.","Il framework non è compilato per ora.")}</span></div>`;
+    : `<div class="kv"><span>${t("Status","Stato")}</span><span>${t("The framework is bundled with the ow CLI.","Il framework è incluso nella CLI ow.")}</span></div>`;
 
   const installStatus = installBusy
     ? { text: t("Working","In corso"), cls: "working" }
@@ -796,7 +793,7 @@ function settingsViewHtml(): string {
             ok: frameworkOk,
             okLabel: t("Ready","Pronto"),
             missingLabel: t("Missing","Assente"),
-            buttonLabel: t("Build framework","Compila framework"),
+            buttonLabel: t("Install framework","Installa framework"),
           })}
         </div>
         ${resultHtml(installResult)}
@@ -1185,7 +1182,7 @@ async function runInstall(component: string): Promise<void> {
     const titles: Record<string, [string, string]> = {
       cli: ["CLI installed", "CLI installata"],
       runtime: ["Runtime installed", "Runtime installato"],
-      framework: ["Framework built", "Framework compilato"],
+      framework: ["Framework ready", "Framework pronto"],
     };
     const chosen = titles[component] ?? ["Done", "Fatto"];
     installResult = {
@@ -1470,7 +1467,7 @@ async function init(): Promise<void> {
       document.getElementById("dropzone")?.classList.remove("dragging");
       if (paths[0]) void acceptPath(paths[0]);
     },
-  });
+  }).catch(() => {});
 }
 
 void init();

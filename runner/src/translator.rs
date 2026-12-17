@@ -101,6 +101,22 @@ pub(super) fn create_wrapper(root: &Path) -> Result<String, String> {
     }
 }
 
+/// Look for the translator next to this executable. On Android the Launcher
+/// packages `ow` and the translator as native libraries so the system lets
+/// them run from the read-only native library folder.
+#[cfg(target_os = "android")]
+fn bundled_translator() -> Option<std::path::PathBuf> {
+    let exe = std::env::current_exe().ok()?;
+    let folder = exe.parent()?;
+    for name in ["libow_translate.so", "ow-translate"] {
+        let candidate = folder.join(name);
+        if candidate.is_file() {
+            return Some(candidate);
+        }
+    }
+    None
+}
+
 /// Run the embedded Go translator on Android, where `go build -buildmode=c-archive`
 /// is not supported.
 #[cfg(target_os = "android")]
@@ -110,25 +126,30 @@ fn run_translator(root: &Path, flag: Option<&str>) -> Result<String, String> {
 
     const BINARY: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/ow-translate"));
 
-    let folder = std::env::temp_dir().join("openwork-translator");
-    std::fs::create_dir_all(&folder)
-        .map_err(|error| format!("cannot create translator folder: {error}"))?;
-    let program = folder.join(format!("ow-translate-{}", BINARY.len()));
-    if !program.exists() {
-        let temporary = folder.join(format!("ow-translate-{}.tmp", BINARY.len()));
-        let mut file = std::fs::File::create(&temporary)
-            .map_err(|error| format!("cannot write translator: {error}"))?;
-        file.write_all(BINARY)
-            .map_err(|error| format!("cannot write translator: {error}"))?;
-        drop(file);
-        {
-            use std::os::unix::fs::PermissionsExt;
-            std::fs::set_permissions(&temporary, std::fs::Permissions::from_mode(0o755))
-                .map_err(|error| format!("cannot make translator executable: {error}"))?;
+    let program = if let Some(bundled) = bundled_translator() {
+        bundled
+    } else {
+        let folder = std::env::temp_dir().join("openwork-translator");
+        std::fs::create_dir_all(&folder)
+            .map_err(|error| format!("cannot create translator folder: {error}"))?;
+        let program = folder.join(format!("ow-translate-{}", BINARY.len()));
+        if !program.exists() {
+            let temporary = folder.join(format!("ow-translate-{}.tmp", BINARY.len()));
+            let mut file = std::fs::File::create(&temporary)
+                .map_err(|error| format!("cannot write translator: {error}"))?;
+            file.write_all(BINARY)
+                .map_err(|error| format!("cannot write translator: {error}"))?;
+            drop(file);
+            {
+                use std::os::unix::fs::PermissionsExt;
+                std::fs::set_permissions(&temporary, std::fs::Permissions::from_mode(0o755))
+                    .map_err(|error| format!("cannot make translator executable: {error}"))?;
+            }
+            std::fs::rename(&temporary, &program)
+                .map_err(|error| format!("cannot place translator: {error}"))?;
         }
-        std::fs::rename(&temporary, &program)
-            .map_err(|error| format!("cannot place translator: {error}"))?;
-    }
+        program
+    };
 
     let mut command = Command::new(&program);
     if let Some(flag) = flag {

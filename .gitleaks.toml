@@ -1,0 +1,10 @@
+[extend]
+useDefault = true
+
+# The Android release signing key and its passwords are committed on purpose
+# so every CI run can sign updates with the same key. See launcher/README.md.
+[allowlist]
+description = "Android release signing files stored in the repository on purpose."
+paths = [
+  '''^launcher/src-tauri/gen/android/signing/''',
+]

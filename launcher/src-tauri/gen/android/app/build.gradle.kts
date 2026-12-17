@@ -14,6 +14,13 @@ val tauriProperties = Properties().apply {
     }
 }
 
+val signingPropertiesFile = file("signing/release.properties")
+val signingProperties = Properties().apply {
+    if (signingPropertiesFile.exists()) {
+        signingPropertiesFile.inputStream().use { load(it) }
+    }
+}
+
 android {
     compileSdk = 37
     namespace = "dev.openwork.launcher"
@@ -25,13 +32,28 @@ android {
         versionCode = 1
         versionName = "0.0.1"
     }
+    signingConfigs {
+        create("release") {
+            if (!signingPropertiesFile.exists()) {
+                throw GradleException(
+                    "Missing release signing configuration: ${signingPropertiesFile.path}"
+                )
+            }
+            val store = signingProperties.getProperty("storeFile")
+            storeFile = file("signing/$store")
+            storeType = signingProperties.getProperty("storeType", "PKCS12")
+            storePassword = signingProperties.getProperty("storePassword")
+            keyAlias = signingProperties.getProperty("keyAlias")
+            keyPassword = signingProperties.getProperty("keyPassword")
+        }
+    }
     buildTypes {
         getByName("debug") {
             manifestPlaceholders["usesCleartextTraffic"] = "true"
             isDebuggable = true
             isJniDebuggable = true
-            isMinifyEnabled = false
             packaging {
+                jniLibs.useLegacyPackaging = true
                 jniLibs.keepDebugSymbols.add("*/arm64-v8a/*.so")
                 jniLibs.keepDebugSymbols.add("*/armeabi-v7a/*.so")
                 jniLibs.keepDebugSymbols.add("*/x86/*.so")
@@ -39,8 +61,20 @@ android {
             }
         }
         getByName("release") {
+            manifestPlaceholders["usesCleartextTraffic"] = "false"
+            signingConfig = signingConfigs.getByName("release")
+            isDebuggable = false
+            isJniDebuggable = false
             optimization {
-               enable = true
+                // Keep R8 off until a release APK is verified on a device.
+                enable = false
+            }
+            packaging {
+                // Extract the native libraries so libow.so and libow_translate.so
+                // are real executable files in the native library folder.
+                jniLibs.useLegacyPackaging = true
+                jniLibs.keepDebugSymbols.add("**/libow.so")
+                jniLibs.keepDebugSymbols.add("**/libow_translate.so")
             }
             proguardFiles(
                 *fileTree(".") {

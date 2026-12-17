@@ -1,4 +1,4 @@
-# Build OpenWork and install the `ow` command for the current user.
+# Install the `ow` command for the current user.
 # Local:  powershell -ExecutionPolicy Bypass -File .\setup.ps1 [-NoPath]
 # Remote: irm https://raw.githubusercontent.com/ciao22king/OpenWork/main/setup.ps1 | iex
 # Set OW_PREFIX to change the install folder, OW_REF to pick a branch or tag.
@@ -15,6 +15,67 @@ function Fail($Message) {
     }
     throw "Error: $Message"
 }
+
+function Set-OpenWorkPath([string]$InstallDir) {
+    if ($NoPath) {
+        Write-Host "Add $InstallDir to PATH to run ow from any folder."
+        return
+    }
+    $UserPath = [Environment]::GetEnvironmentVariable("Path", "User")
+    if (($UserPath -split ";") -notcontains $InstallDir) {
+        if ([string]::IsNullOrEmpty($UserPath)) {
+            $NewPath = $InstallDir
+        }
+        else {
+            $NewPath = "$UserPath;$InstallDir"
+        }
+        [Environment]::SetEnvironmentVariable("Path", $NewPath, "User")
+        Write-Host "Added $InstallDir to the user PATH. Open a new terminal to use ow."
+    }
+    else {
+        Write-Host "$InstallDir is already in the user PATH."
+    }
+}
+
+# Try the prebuilt binary from the latest GitHub release first.
+$Downloaded = ""
+$DownloadedTemp = Join-Path ([System.IO.Path]::GetTempPath()) ("ow-" + [guid]::NewGuid().ToString("N") + ".exe")
+try {
+    $Url = "https://github.com/ciao22king/OpenWork/releases/latest/download/ow-windows-x64.exe"
+    Write-Host "Downloading ow-windows-x64.exe..."
+    Invoke-WebRequest -Uri $Url -OutFile $DownloadedTemp -UseBasicParsing
+    & $DownloadedTemp --version
+    if ($LASTEXITCODE -eq 0) {
+        $Downloaded = $DownloadedTemp
+    }
+}
+catch {
+    $Downloaded = ""
+}
+if (-not $Downloaded) {
+    Remove-Item $DownloadedTemp -Force -ErrorAction SilentlyContinue
+}
+if ($Downloaded) {
+    if ($env:OW_PREFIX) {
+        $InstallDir = Join-Path $env:OW_PREFIX "bin"
+    }
+    else {
+        $InstallDir = Join-Path $env:LOCALAPPDATA "Programs\OpenWork"
+    }
+    New-Item -ItemType Directory -Force -Path $InstallDir | Out-Null
+    $InstallExe = Join-Path $InstallDir "ow.exe"
+    Copy-Item $Downloaded $InstallExe -Force
+    Remove-Item $Downloaded -Force -ErrorAction SilentlyContinue
+    & $InstallExe --version
+    if ($LASTEXITCODE -ne 0) {
+        Fail "the installed ow.exe does not run."
+    }
+    Write-Host ""
+    Write-Host "Installed $InstallExe"
+    Set-OpenWorkPath $InstallDir
+}
+else {
+Write-Host "Prebuilt download is not available; building from source."
 
 # Find the source: next to this file, in the current folder, or download it.
 $Root = ""
@@ -129,27 +190,10 @@ $env:Path = "$env:Path;$InstallDir"
 
 Write-Host ""
 Write-Host "Installed $(Join-Path $InstallDir 'ow.exe')"
-if ($NoPath) {
-    Write-Host "Add $InstallDir to PATH to run ow from any folder."
-}
-else {
-    $UserPath = [Environment]::GetEnvironmentVariable("Path", "User")
-    if (($UserPath -split ";") -notcontains $InstallDir) {
-        if ([string]::IsNullOrEmpty($UserPath)) {
-            $NewPath = $InstallDir
-        }
-        else {
-            $NewPath = "$UserPath;$InstallDir"
-        }
-        [Environment]::SetEnvironmentVariable("Path", $NewPath, "User")
-        Write-Host "Added $InstallDir to the user PATH. Open a new terminal to use ow."
-    }
-    else {
-        Write-Host "$InstallDir is already in the user PATH."
-    }
-}
+Set-OpenWorkPath $InstallDir
 
 Set-Location $StartDir
 if ($Cleanup) {
     Remove-Item -Recurse -Force $Cleanup -ErrorAction SilentlyContinue
+}
 }

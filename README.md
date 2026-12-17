@@ -95,9 +95,11 @@ macOS `OW_REQUIRE_TOOLS` turns a skipped language test into a failure.
 
 ## Install
 
-`setup.sh` (Linux, macOS) and `setup.ps1` (Windows) check Rust, Go, and a C
-compiler, build the release runner, run a smoke test, and install `ow` for the
-current user.
+`setup.sh` (Linux, macOS) and `setup.ps1` (Windows) download the prebuilt
+`ow` binary for the current system from the latest GitHub Release, run a
+smoke test and install `ow` for the current user. When the download is not
+available they check Rust, Go and a C compiler, build the release runner,
+run the same smoke test and install `ow`.
 
 ```sh
 ./setup.sh
@@ -113,10 +115,13 @@ By default `ow` goes in `~/.local/bin` on Linux and macOS, and in
 `%LOCALAPPDATA%\Programs\OpenWork` on Windows. Set `OW_PREFIX` to change the
 folder, and `OW_REF` to pick a branch or tag when the script downloads the source.
 
-## Termux (Android)
+## Android (Termux and Launcher APK)
 
-OpenWork builds from source on Android through Termux. See
-[docs/termux.md](docs/termux.md) for install steps and limits.
+OpenWork runs on Android with the prebuilt `ow-android-aarch64` binary. In
+Termux `scripts/termux-install.sh` downloads it, marks it executable and
+installs it in `$PREFIX/bin`. The signed Launcher release APKs bundle the
+same CLI and need no root or Termux. See [docs/termux.md](docs/termux.md)
+for Termux steps and limits.
 
 ## Use the runner
 
@@ -329,17 +334,19 @@ If the wrapper is moved alone or the project folder is deleted, `ow run` prints
 a clear message and asks you to compile again. Wrappers with absolute project
 paths keep working while the folder still exists.
 
-## Portable bundles (GitHub Actions)
+## Release assets (GitHub Actions)
 
-The release workflow (`.github/workflows/release.yml`) builds `ow` and
-`ow-translate` for Linux, Windows, and macOS, compiles `sample/` into
-`sample.ow`, and packages each platform as a zip/tarball containing the
-binary, the `.ow` file, the sources, and a double-click launcher
-(`run-sample.bat`, `run-sample.command`, or `run-sample.sh`). Extract the
-archive and run the launcher to open the app without installing the CLI.
-When a tag `v*` is pushed, the workflow publishes the `OpenWork v0.0.1`
-GitHub Release with the CLI archives and the Launcher packages built by
-`.github/workflows/launcher.yml`.
+When a tag `v*` is pushed, `.github/workflows/release.yml` publishes the CLI
+binaries as direct files with stable names, with no zip and no compile step
+for the user: `ow-linux-x64`, `ow-windows-x64.exe`, `ow-macos-x64`,
+`ow-macos-arm64` and `ow-android-aarch64`. `.github/workflows/launcher.yml`
+publishes the Launcher packages built from `launcher/`: the signed release
+APKs `openwork-launcher-<version>-universal-release.apk` and
+`openwork-launcher-<version>-aarch64-release.apk`, plus the desktop `.deb`,
+AppImage, `.exe` and `.dmg` packages. The Launcher downloads the direct CLI
+binary for its system and architecture from the latest release and marks it
+executable. The Android signing key and update rules are described in
+[launcher/README.md](launcher/README.md).
 
 On Windows you can also register `.ow` files with the bundled runner by
 running `register-ow-windows.bat` as Administrator; after that, double-clicking

@@ -10,17 +10,34 @@ fn main() {
 
     if target_os == "android" {
         // Go on Android cannot build a c-archive. Build a standalone
-        // executable and embed it in the runner instead.
+        // executable and embed it in the runner instead. The CLI sources are
+        // pure Go when CGO is disabled, so the NDK C compiler is not needed.
+        let arch = env::var("CARGO_CFG_TARGET_ARCH").unwrap_or_default();
+        let goarch = match arch.as_str() {
+            "aarch64" => "arm64",
+            "arm" => "arm",
+            "x86_64" => "amd64",
+            "x86" => "386",
+            "" => "",
+            other => panic!("unsupported Android architecture for the translator: {other}"),
+        };
         let binary = PathBuf::from(&out_dir).join("ow-translate");
-        let status = Command::new("go")
-            .arg("build")
+        let mut cmd = Command::new("go");
+        cmd.arg("build")
             .arg("-trimpath")
+            .arg("-ldflags")
+            .arg("-s -w")
             .arg("-o")
             .arg(&binary)
             .arg("./cmd/ow-translate")
             .current_dir(&go_dir)
-            .status()
-            .expect("failed to start `go build` for the translator");
+            .env("GOOS", "android")
+            .env("GOARCH", goarch)
+            .env("CGO_ENABLED", "0");
+        if arch == "arm" {
+            cmd.env("GOARM", "7");
+        }
+        let status = cmd.status().expect("failed to start `go build` for the translator");
         if !status.success() {
             panic!("`go build` failed for the translator");
         }

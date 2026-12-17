@@ -25,19 +25,73 @@ npm run dev
 ```sh
 cd launcher
 npx tauri build
-npx tauri android build --apk --debug --target aarch64
+npx tauri android build --apk --split-per-abi
+npx tauri android build --apk
 ```
 
-The CI workflow `.github/workflows/launcher.yml` builds the `.deb`,
-AppImage, NSIS installer, `.dmg` and Android `.apk`, and uploads them as
-workflow artifacts. When a tag `v*` is pushed (for example `v0.0.1`), it
-adds those five files to the `OpenWork v0.0.1` GitHub Release next to the
-CLI binaries from `.github/workflows/release.yml`. Pushes to `main` upload
+The Android workflow builds the `ow` CLI and its translator for all four
+ABIs, bundles them in the APK as `libow.so` and `libow_translate.so`, builds
+signed release APKs in an APK per ABI and a universal APK, and checks the
+signature, `minSdk`, `targetSdk`, version and debuggable flag with
+`apksigner` and `aapt2`.
+
+When a tag `v*` is pushed (for example `v0.0.1`), the Launcher workflow adds
+these files to the `OpenWork v0.0.1` GitHub Release:
+
+- `openwork-launcher-<version>-universal-release.apk`
+- `openwork-launcher-<version>-aarch64-release.apk`
+- the desktop packages: `.deb`, `.AppImage`, `.exe`, `.dmg`
+
+The CLI binaries from `.github/workflows/release.yml` use stable unzipped
+names: `ow-linux-x64`, `ow-windows-x64.exe`, `ow-macos-x64`,
+`ow-macos-arm64` and `ow-android-aarch64`. Pushes to `main` upload workflow
 artifacts only.
+
+## Release signing key
+
+The release APK is signed with the project key stored in:
+
+- `src-tauri/gen/android/signing/openwork-release.p12` (PKCS12, RSA 4096,
+  SHA-256, alias `openwork`, valid for 10000 days)
+- `src-tauri/gen/android/signing/release.properties` (keystore path, store
+  type and passwords)
+
+`app/build.gradle.kts` reads `signing/release.properties` and assigns the
+`release` signing config to the `release` build type, with
+`isDebuggable = false`. The release build type leaves R8 off until a release
+APK is verified on a device. The key and its passwords are committed on
+purpose so every CI run signs with the same key without repository secrets.
+`.gitleaks.toml` allowlists only this signing folder. Treat repository write
+access as access to the key.
+
+Future updates must use this same key. Android refuses an update signed with
+another key (`INSTALL_FAILED_UPDATE_INCOMPATIBLE`). Keep the keystore file
+and the passwords, raise `versionCode` (and `versionName` when needed) in
+`app/build.gradle.kts`, push a new tag and keep the same asset names. The
+signing key can also be moved to GitHub Actions secrets later: decode the
+secret into the same `signing/` files in the workflow before the build, and
+remove the files from the repository.
 
 ## Android notes
 
-On Android the app needs root (Magisk or another `su` provider) to run `ow`
-and the installer in the terminal. The app shows a clear notice when root is
-not available. The CLI is installed inside Termux, so Termux must be
-installed from F-Droid.
+The Android release APK runs without root and without Termux. The bundled
+`ow` and translator run from the app's read-only native library folder, and
+the launcher creates a writable workspace with a sample `hello` project in
+the app storage. On first start the picker opens this workspace, so a clean
+install can check and run a `.ow` app at once.
+
+The Settings screen downloads the prebuilt CLI for the current system and
+architecture directly from the latest GitHub Release (`ow-linux-x64`,
+`ow-windows-x64.exe`, `ow-macos-x64`, `ow-macos-arm64`, `ow-android-aarch64`)
+and marks it executable, with no zip and no compile step. On Android the
+Launcher downloads `ow-android-aarch64` to its app storage and falls back to
+the bundled CLI when the sandbox does not allow executing downloaded files.
+The framework is bundled with `ow`, so installing the framework only checks
+or downloads the CLI. Language runtimes on Android are installed inside
+Termux (`pkg install <tool>`); `.ow` apps need no extra runtime.
+
+## Termux
+
+`scripts/termux-install.sh` downloads `ow-android-aarch64` from the latest
+release into `$PREFIX/bin/ow`, marks it executable and checks its version.
+No Rust, Go or C toolchain is needed on the phone.

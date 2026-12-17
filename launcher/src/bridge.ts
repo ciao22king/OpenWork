@@ -22,9 +22,13 @@ let logHandlers: LogHandler[] = [];
 
 export async function initBridge(): Promise<void> {
   if (!isTauri) return;
-  await listen<LogEvent>("ow-log", (event) => {
-    for (const handler of logHandlers) handler(event.payload);
-  });
+  try {
+    await listen<LogEvent>("ow-log", (event) => {
+      for (const handler of logHandlers) handler(event.payload);
+    });
+  } catch {
+    // The event channel is optional: the screens still work without it.
+  }
 }
 
 export function onLog(handler: LogHandler): () => void {

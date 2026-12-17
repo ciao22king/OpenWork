@@ -8,10 +8,6 @@ use std::process::{Command, Stdio};
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager};
 
-const SETUP_SH: &str = include_str!("../../../setup.sh");
-const SETUP_PS1: &str = include_str!("../../../setup.ps1");
-const TERMUX_INSTALL: &str = include_str!("../../../scripts/termux-install.sh");
-
 const TOTAL_LANGUAGES: usize = 19;
 
 #[derive(Clone, Serialize)]
@@ -124,12 +120,222 @@ fn is_android() -> bool {
 }
 
 fn home_dir(app: &AppHandle) -> Option<PathBuf> {
+    if is_android() {
+        if let Ok(base) = app.path().app_data_dir() {
+            let home = base.join("home");
+            let _ = fs::create_dir_all(&home);
+            return Some(home);
+        }
+    }
     if let Ok(path) = app.path().home_dir() {
         return Some(path);
     }
     env::var_os("HOME")
         .or_else(|| env::var_os("USERPROFILE"))
         .map(PathBuf::from)
+}
+
+fn android_native_lib_dir() -> Option<PathBuf> {
+    let maps = fs::read_to_string("/proc/self/maps").ok()?;
+    for line in maps.lines() {
+        if !line.contains("libopenwork_launcher_lib.so") {
+            continue;
+        }
+        let path = line.split_whitespace().last()?;
+        if let Some(dir) = Path::new(path).parent() {
+            return Some(dir.to_path_buf());
+        }
+    }
+    None
+}
+
+fn android_runnable(path: &Path) -> bool {
+    Command::new(path)
+        .arg("--version")
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .map(|status| status.success())
+        .unwrap_or(false)
+}
+
+fn android_workspace_dir(app: &AppHandle) -> Result<PathBuf, String> {
+    let home = home_dir(app).ok_or_else(|| "App storage is not available.".to_string())?;
+    let projects = home.join("projects");
+    let welcome = projects.join("hello");
+    fs::create_dir_all(&welcome)
+        .map_err(|error| format!("Could not create {}: {error}", welcome.display()))?;
+    let sample = welcome.join("hello.ow");
+    if !sample.exists() {
+        let _ = fs::write(&sample, "print \"OpenWork is ready.\"\n");
+    }
+    Ok(projects)
+}
+
+fn emit_line(app: &AppHandle, task_id: &str, stream: &str, line: String) {
+    let _ = app.emit(
+        "ow-log",
+        LogEvent {
+            task_id: task_id.to_string(),
+            stream: stream.to_string(),
+            line,
+        },
+    );
+}
+
+fn cli_asset_name() -> Result<&'static str, String> {
+    let arch = env::consts::ARCH;
+    if cfg!(target_os = "android") {
+        return match arch {
+            "aarch64" => Ok("ow-android-aarch64"),
+            other => Err(format!(
+                "No prebuilt OpenWork CLI is available for Android {other}."
+            )),
+        };
+    }
+    if cfg!(target_os = "windows") {
+        return match arch {
+            "x86_64" => Ok("ow-windows-x64.exe"),
+            other => Err(format!(
+                "No prebuilt OpenWork CLI is available for Windows {other}."
+            )),
+        };
+    }
+    if cfg!(target_os = "macos") {
+        return match arch {
+            "x86_64" => Ok("ow-macos-x64"),
+            "aarch64" => Ok("ow-macos-arm64"),
+            other => Err(format!(
+                "No prebuilt OpenWork CLI is available for macOS {other}."
+            )),
+        };
+    }
+    if cfg!(target_os = "linux") {
+        return match arch {
+            "x86_64" => Ok("ow-linux-x64"),
+            other => Err(format!(
+                "No prebuilt OpenWork CLI is available for Linux {other}."
+            )),
+        };
+    }
+    Err(format!(
+        "No prebuilt OpenWork CLI is available for {}.",
+        env::consts::OS
+    ))
+}
+
+fn cli_install_path(app: &AppHandle) -> Result<PathBuf, String> {
+    if cfg!(target_os = "android") {
+        let data = app
+            .path()
+            .app_data_dir()
+            .map_err(|error| error.to_string())?;
+        return Ok(data.join("bin").join("ow"));
+    }
+    if cfg!(target_os = "windows") {
+        let base = env::var_os("LOCALAPPDATA")
+            .map(PathBuf::from)
+            .ok_or_else(|| "LOCALAPPDATA is not set.".to_string())?;
+        return Ok(base.join("Programs").join("OpenWork").join("ow.exe"));
+    }
+    let home = home_dir(app).ok_or_else(|| "home directory not found.".to_string())?;
+    Ok(home.join(".local").join("bin").join("ow"))
+}
+
+fn download_to(app: &AppHandle, task_id: &str, url: &str, dest: &Path) -> Result<(), String> {
+    if let Some(parent) = dest.parent() {
+        fs::create_dir_all(parent)
+            .map_err(|error| format!("Could not create {}: {error}", parent.display()))?;
+    }
+    emit_line(app, task_id, "stdout", format!("Downloading {url}"));
+    let response = ureq::get(url)
+        .call()
+        .map_err(|error| format!("Download failed for {url}: {error}"))?;
+    if response.status() != 200 {
+        return Err(format!(
+            "Download failed for {url}: HTTP {}",
+            response.status()
+        ));
+    }
+    let temporary = dest.with_extension("download");
+    let mut file = fs::File::create(&temporary)
+        .map_err(|error| format!("Could not write {}: {error}", temporary.display()))?;
+    let mut reader = response.into_reader();
+    std::io::copy(&mut reader, &mut file)
+        .map_err(|error| format!("Could not save {}: {error}", temporary.display()))?;
+    drop(file);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&temporary, fs::Permissions::from_mode(0o755)).map_err(|error| {
+            format!("Could not make {} executable: {error}", temporary.display())
+        })?;
+    }
+    fs::rename(&temporary, dest)
+        .map_err(|error| format!("Could not place {}: {error}", dest.display()))?;
+    emit_line(app, task_id, "stdout", format!("Saved {}", dest.display()));
+    Ok(())
+}
+
+fn install_cli(app: &AppHandle, task_id: &str) -> Result<(), String> {
+    let asset = cli_asset_name()?;
+    let dest = cli_install_path(app)?;
+    let url = format!("https://github.com/ciao22king/OpenWork/releases/latest/download/{asset}");
+    download_to(app, task_id, &url, &dest)?;
+    match Command::new(&dest)
+        .arg("--version")
+        .stdin(Stdio::null())
+        .output()
+    {
+        Ok(output) if output.status.success() => {
+            let version = String::from_utf8_lossy(&output.stdout).trim().to_string();
+            if !version.is_empty() {
+                emit_line(app, task_id, "stdout", version);
+            }
+        }
+        _ if is_android() => {
+            emit_line(
+                app,
+                task_id,
+                "stderr",
+                "Android does not allow this downloaded binary to start from app storage; the launcher uses its bundled CLI.".to_string(),
+            );
+        }
+        Ok(output) => {
+            return Err(format!(
+                "The downloaded CLI did not run (exit code {}).",
+                output.status.code().unwrap_or(1)
+            ));
+        }
+        Err(error) => return Err(format!("The downloaded CLI did not run: {error}")),
+    }
+    Ok(())
+}
+
+fn termux_packages(language: &str) -> Option<Vec<&'static str>> {
+    let packages: Vec<&'static str> = match language {
+        "python" => vec!["python"],
+        "javascript" | "typescript" => vec!["nodejs"],
+        "ruby" => vec!["ruby"],
+        "perl" => vec!["perl"],
+        "php" => vec!["php"],
+        "java" => vec!["openjdk-17"],
+        "kotlin" => vec!["kotlin"],
+        "go" => vec!["golang"],
+        "c" | "cpp" => vec!["clang"],
+        "rust" => vec!["rust"],
+        "lua" => vec!["lua54"],
+        "r" => vec!["r-base"],
+        "elixir" => vec!["elixir"],
+        "shell" => vec!["bash"],
+        _ => Vec::new(),
+    };
+    if packages.is_empty() {
+        None
+    } else {
+        Some(packages)
+    }
 }
 
 fn find_in_path(name: &str) -> Option<PathBuf> {
@@ -175,42 +381,42 @@ fn build_command(
     program: &str,
     args: &[String],
     cwd: Option<&Path>,
-    android: bool,
-    root: bool,
+    _android: bool,
+    _root: bool,
     colors: bool,
 ) -> Result<Command, String> {
-    if android {
-        if !root {
-            return Err(
-                "Root access is required on Android to run the OpenWork CLI. Enable root (Magisk) and try again."
-                    .to_string(),
-            );
-        }
-        let mut cmd = Command::new("su");
-        cmd.arg("-c").arg(shell_line(program, args, cwd, colors));
-        Ok(cmd)
-    } else {
-        let mut cmd = Command::new(program);
-        cmd.args(args);
-        if let Some(dir) = cwd {
-            cmd.current_dir(dir);
-        }
-        if colors {
-            cmd.env("CLICOLOR_FORCE", "1");
-            cmd.env_remove("NO_COLOR");
-        } else {
-            cmd.env("NO_COLOR", "1");
-            cmd.env_remove("CLICOLOR_FORCE");
-        }
-        Ok(cmd)
+    let mut cmd = Command::new(program);
+    cmd.args(args);
+    if let Some(dir) = cwd {
+        cmd.current_dir(dir);
     }
+    if colors {
+        cmd.env("CLICOLOR_FORCE", "1");
+        cmd.env_remove("NO_COLOR");
+    } else {
+        cmd.env("NO_COLOR", "1");
+        cmd.env_remove("CLICOLOR_FORCE");
+    }
+    Ok(cmd)
 }
 
 fn run_capture(program: &str, args: &[String], android: bool, root: bool) -> Option<String> {
-    let mut cmd = if android {
+    if android {
+        if let Ok(output) = Command::new(program)
+            .args(args)
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .output()
+        {
+            let mut text = String::from_utf8_lossy(&output.stdout).into_owned();
+            text.push_str(&String::from_utf8_lossy(&output.stderr));
+            return Some(text);
+        }
         if !root {
             return None;
         }
+    }
+    let mut cmd = if android {
         let mut cmd = Command::new("su");
         cmd.arg("-c").arg(shell_line(program, args, None, false));
         cmd
@@ -319,7 +525,7 @@ fn check_root_inner() -> RootStatus {
     }
 }
 
-fn resolve_ow(configured: &str, android: bool, root: bool) -> Option<String> {
+fn resolve_ow(app: &AppHandle, configured: &str, android: bool, root: bool) -> Option<String> {
     let configured = configured.trim();
     if !configured.is_empty() {
         let path = Path::new(configured);
@@ -330,6 +536,24 @@ fn resolve_ow(configured: &str, android: bool, root: bool) -> Option<String> {
             if let Some(found) = find_in_path(configured) {
                 return Some(found.to_string_lossy().into_owned());
             }
+        }
+    }
+    if android {
+        if let Ok(data) = app.path().app_data_dir() {
+            let downloaded = data.join("bin").join("ow");
+            if downloaded.is_file() && android_runnable(&downloaded) {
+                return Some(downloaded.display().to_string());
+            }
+        }
+        if let Some(dir) = android_native_lib_dir() {
+            let bundled = dir.join("libow.so");
+            if bundled.is_file() {
+                return Some(bundled.display().to_string());
+            }
+        }
+        let termux = PathBuf::from("/data/data/com.termux/files/usr/bin/ow");
+        if termux.is_file() {
+            return Some(termux.display().to_string());
         }
     }
     let names: &[&str] = if cfg!(target_os = "windows") {
@@ -343,16 +567,13 @@ fn resolve_ow(configured: &str, android: bool, root: bool) -> Option<String> {
         }
     }
     let mut candidates: Vec<PathBuf> = Vec::new();
-    if let Some(home) = env::var_os("HOME").map(PathBuf::from) {
+    if let Some(home) = home_dir(app) {
         candidates.push(home.join(".local").join("bin").join("ow"));
         candidates.push(home.join(".openwork").join("bin").join("ow"));
         candidates.push(home.join(".cargo").join("bin").join("ow"));
     }
     if let Some(local) = env::var_os("LOCALAPPDATA").map(PathBuf::from) {
         candidates.push(local.join("Programs").join("OpenWork").join("ow.exe"));
-    }
-    if android {
-        candidates.push(PathBuf::from("/data/data/com.termux/files/usr/bin/ow"));
     }
     for candidate in candidates {
         if candidate.is_file() {
@@ -537,9 +758,17 @@ async fn system_status(
     default_language: String,
 ) -> Result<SystemStatus, String> {
     let android = is_android();
-    let root_status = check_root_inner();
+    let root_status = if android {
+        RootStatus {
+            android: true,
+            root: false,
+            detail: "Root is optional on Android; the launcher uses its bundled CLI.".to_string(),
+        }
+    } else {
+        check_root_inner()
+    };
     let root = root_status.root;
-    let ow = resolve_ow(&ow_path, android, root);
+    let ow = resolve_ow(&app, &ow_path, android, root);
     let mut ow_version: Option<String> = None;
     let mut languages: Vec<LanguageInfo> = Vec::new();
     let mut found_count = 0usize;
@@ -660,7 +889,9 @@ async fn list_dirs(app: AppHandle, path: String) -> Result<DirListing, String> {
     let shared = Path::new("/storage/emulated/0");
     let start = if !trimmed.is_empty() {
         PathBuf::from(trimmed)
-    } else if android && shared.is_dir() {
+    } else if android {
+        android_workspace_dir(&app)?
+    } else if shared.is_dir() {
         PathBuf::from(shared)
     } else if let Some(home) = home_dir(&app) {
         home
@@ -995,8 +1226,8 @@ async fn run_ow(
     colors: bool,
 ) -> Result<CommandResult, String> {
     let android = is_android();
-    let root = check_root_inner().root;
-    let ow = resolve_ow(&ow_path, android, root).ok_or_else(|| {
+    let root = if android { false } else { check_root_inner().root };
+    let ow = resolve_ow(&app, &ow_path, android, root).ok_or_else(|| {
         "ow was not found. Install the CLI from Settings, or set the ow path in Settings."
             .to_string()
     })?;
@@ -1139,21 +1370,20 @@ async fn run_install(
 ) -> Result<CommandResult, String> {
     let android = is_android();
     let root = check_root_inner().root;
-    if android && !root {
-        return Err(
-            "Root access is required on Android to install or run the OpenWork tooling."
-                .to_string(),
-        );
-    }
-    let data_dir = app
-        .path()
-        .app_data_dir()
-        .map_err(|error| error.to_string())?;
-    fs::create_dir_all(&data_dir).map_err(|error| error.to_string())?;
 
     match component.as_str() {
         "cli" => {
+            install_cli(&app, &task_id)?;
+            Ok(CommandResult {
+                code: 0,
+                success: true,
+            })
+        }
+        "runtime" => {
             if android {
+                let packages = termux_packages(&default_language.trim().to_lowercase()).ok_or_else(|| {
+                    format!("Automatic install is not available for {default_language} on Android.")
+                })?;
                 let check = run_capture(
                     "sh",
                     &[
@@ -1164,92 +1394,41 @@ async fn run_install(
                     true,
                     root,
                 );
-                if !check.unwrap_or_default().contains("termux") {
-                    return Err(
-                        "Termux is not installed. Install Termux from F-Droid, open it once, then install the CLI again."
-                            .to_string(),
+                if root && check.unwrap_or_default().contains("termux") {
+                    let prefix = "/data/data/com.termux/files/usr";
+                    let home = "/data/data/com.termux/files/home";
+                    let line = format!(
+                        "export PREFIX=\"{prefix}\"; export HOME=\"{home}\"; export PATH=\"{prefix}/bin:$PATH\"; pkg install -y {}",
+                        packages.join(" ")
                     );
+                    let mut cmd = Command::new("su");
+                    cmd.arg("-c").arg(line);
+                    return stream_command(&app, &task_id, cmd);
                 }
-                let script_path = data_dir.join("termux-install.sh");
-                fs::write(&script_path, TERMUX_INSTALL).map_err(|error| error.to_string())?;
-                let prefix = "/data/data/com.termux/files/usr";
-                let home = "/data/data/com.termux/files/home";
-                let color_env = if colors {
-                    "CLICOLOR_FORCE=1"
-                } else {
-                    "NO_COLOR=1"
-                };
-                let line = format!(
-                    "export PREFIX=\"{prefix}\"; export HOME=\"{home}\"; export PATH=\"{prefix}/bin:$PATH\"; {color_env} sh {}",
-                    quote(&script_path.display().to_string())
-                );
-                let mut cmd = Command::new("su");
-                cmd.arg("-c").arg(line);
-                return stream_command(&app, &task_id, cmd);
-            }
-            if cfg!(target_os = "windows") {
-                let repo = find_repo_root(&app);
-                let (script_path, cwd) = match repo {
-                    Some(dir) => (dir.join("setup.ps1"), dir),
-                    None => {
-                        let path = data_dir.join("setup.ps1");
-                        fs::write(&path, SETUP_PS1).map_err(|error| error.to_string())?;
-                        (path, data_dir.clone())
-                    }
-                };
-                let args = vec![
-                    "-NoProfile".to_string(),
-                    "-ExecutionPolicy".to_string(),
-                    "Bypass".to_string(),
-                    "-File".to_string(),
-                    script_path.display().to_string(),
-                    "-NoPath".to_string(),
-                ];
-                let cmd = build_command("powershell", &args, Some(&cwd), android, root, colors)?;
-                return stream_command(&app, &task_id, cmd);
-            }
-            let repo = find_repo_root(&app);
-            let (script_path, cwd) = match repo {
-                Some(dir) => (dir.join("setup.sh"), dir),
-                None => {
-                    let path = data_dir.join("setup.sh");
-                    fs::write(&path, SETUP_SH).map_err(|error| error.to_string())?;
-                    (path, data_dir.clone())
-                }
-            };
-            let args = vec![script_path.display().to_string()];
-            let cmd = build_command("bash", &args, Some(&cwd), android, root, colors)?;
-            stream_command(&app, &task_id, cmd)
-        }
-        "runtime" => {
-            if android {
-                return Err(
-                    "On Android, install the runtime inside Termux with the CLI installer."
-                        .to_string(),
-                );
+                return Err(format!(
+                    "On Android, install these tools inside Termux: pkg install {}. OpenWork .ow apps run with the built-in CLI without extra tools.",
+                    packages.join(" ")
+                ));
             }
             let (program, args) = runtime_spec(&default_language)?;
             let cmd = build_command(&program, &args, None, android, root, colors)?;
             stream_command(&app, &task_id, cmd)
         }
         "framework" => {
-            if android {
-                return Err(
-                    "On Android, install the framework inside Termux with the CLI installer."
-                        .to_string(),
-                );
+            if resolve_ow(&app, "", android, root).is_none() {
+                install_cli(&app, &task_id)?;
             }
-            let repo = find_repo_root(&app).ok_or_else(|| {
-                "The OpenWork source checkout was not found. Install the CLI first: setup.sh downloads the source and builds framework/.".to_string()
-            })?;
-            let args = vec![
-                "build".to_string(),
-                "--release".to_string(),
-                "-p".to_string(),
-                "openwork-framework".to_string(),
-            ];
-            let cmd = build_command("cargo", &args, Some(&repo), android, root, colors)?;
-            stream_command(&app, &task_id, cmd)
+            emit_line(
+                &app,
+                &task_id,
+                "stdout",
+                "The OpenWork framework is bundled with the ow binary. No compile step is needed."
+                    .to_string(),
+            );
+            Ok(CommandResult {
+                code: 0,
+                success: true,
+            })
         }
         other => Err(format!("Unknown component: {other}")),
     }
@@ -1258,6 +1437,21 @@ async fn run_install(
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
+        .setup(|app| {
+            if is_android() {
+                if let Ok(base) = app.path().app_data_dir() {
+                    let home = base.join("home");
+                    let _ = fs::create_dir_all(&home);
+                    std::env::set_var("HOME", &home);
+                }
+                if let Ok(cache) = app.path().app_cache_dir() {
+                    let temp = cache.join("tmp");
+                    let _ = fs::create_dir_all(&temp);
+                    std::env::set_var("TMPDIR", &temp);
+                }
+            }
+            Ok(())
+        })
         .invoke_handler(tauri::generate_handler![
             check_root,
             load_state,

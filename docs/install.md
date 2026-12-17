@@ -1,5 +1,22 @@
 # Install OpenWork
 
+## Prebuilt binaries (GitHub Releases)
+
+Each release carries direct binaries for the CLI:
+
+- `ow-linux-x64`
+- `ow-windows-x64.exe`
+- `ow-macos-x64`
+- `ow-macos-arm64`
+- `ow-android-aarch64`
+
+Download the file for your system, make it executable on Linux and macOS
+(`chmod +x ow-linux-x64`), and run it. On Windows rename it to `ow.exe` or
+keep the name and add its folder to PATH. The release also carries the
+OpenWork Launcher for desktop (`.deb`, AppImage, `.exe`, `.dmg`) and the
+signed Android APKs (`openwork-launcher-<version>-universal-release.apk` and
+`openwork-launcher-<version>-aarch64-release.apk`).
+
 ## winget (Windows)
 
 ```sh

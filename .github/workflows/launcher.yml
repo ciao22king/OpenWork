@@ -99,9 +99,9 @@ jobs:
           if-no-files-found: error
 
   android:
-    name: Android (apk)
+    name: Android (release apk)
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 150
     steps:
       - name: Checkout
         shell: bash
@@ -114,11 +114,16 @@ jobs:
           node-version: "22"
           cache: npm
           cache-dependency-path: launcher/package-lock.json
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go/go.mod
+          cache: false
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: "21"
       - name: Install the Android SDK packages
+        shell: bash
         run: |
           ANDROID_HOME="$HOME/android-sdk"
           export ANDROID_HOME
@@ -137,29 +142,124 @@ jobs:
             exit 1
           }
       - name: Expose the Android NDK and the API 37 platform
+        shell: bash
         run: |
           echo "NDK_HOME=$ANDROID_HOME/ndk/29.0.14206865" >> "$GITHUB_ENV"
           ln -sfn "$ANDROID_HOME/platforms/android-37.0" "$ANDROID_HOME/platforms/android-37"
       - uses: dtolnay/rust-toolchain@stable
         with:
-          targets: aarch64-linux-android
+          targets: aarch64-linux-android,armv7-linux-androideabi,i686-linux-android,x86_64-linux-android
       - uses: Swatinem/rust-cache@v2
         with:
-          workspaces: "launcher/src-tauri -> target"
+          workspaces: |
+            launcher/src-tauri -> target
+            . -> target
           key: android
       - name: Install the frontend dependencies
         working-directory: launcher
         run: npm ci
-      - name: Build the APK
+      - name: Build the Android CLI binaries
+        shell: bash
+        run: |
+          set -eu
+          TOOLCHAIN="$ANDROID_HOME/ndk/29.0.14206865/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          JNI_DIR="launcher/src-tauri/gen/android/app/src/main/jniLibs"
+          rm -rf "$JNI_DIR"
+          export CARGO_PROFILE_RELEASE_STRIP=symbols
+          build_abi() {
+            abi="$1"
+            rust_target="$2"
+            clang_prefix="$3"
+            env_suffix="$4"
+            goarch="$5"
+            goarm="$6"
+            cc="$TOOLCHAIN/${clang_prefix}24-clang"
+            ar="$TOOLCHAIN/llvm-ar"
+            env_suffix_upper=$(printf '%s' "$env_suffix" | tr '[:lower:]' '[:upper:]')
+            export "CC_${env_suffix}=$cc"
+            export "CC_${env_suffix_upper}=$cc"
+            export "AR_${env_suffix}=$ar"
+            export "AR_${env_suffix_upper}=$ar"
+            export "CARGO_TARGET_${env_suffix_upper}_LINKER=$cc"
+            export GOOS=android
+            export GOARCH="$goarch"
+            export CGO_ENABLED=0
+            unset GOARM
+            if [ -n "$goarm" ]; then export GOARM="$goarm"; fi
+            cargo build --release -p openwork-runner --target "$rust_target"
+            mkdir -p "$JNI_DIR/$abi"
+            cp "target/$rust_target/release/ow" "$JNI_DIR/$abi/libow.so"
+            (cd go && go build -trimpath -ldflags "-s -w" -o "../$JNI_DIR/$abi/libow_translate.so" ./cmd/ow-translate)
+          }
+          build_abi arm64-v8a aarch64-linux-android aarch64-linux-android aarch64_linux_android arm64 ""
+          build_abi armeabi-v7a armv7-linux-androideabi armv7a-linux-androideabi armv7_linux_androideabi arm 7
+          build_abi x86_64 x86_64-linux-android x86_64-linux-android x86_64_linux_android amd64 ""
+          build_abi x86 i686-linux-android i686-linux-android i686_linux_android 386 ""
+      - name: Build the signed release APKs
         working-directory: launcher
-        run: npx tauri android build --apk --debug --target aarch64 --ci
-      - name: List the APK files
-        run: find launcher/src-tauri/gen/android/app/build/outputs/apk -name "*.apk" -print
-      - name: Upload the APK
+        shell: bash
+        run: |
+          set -eu
+          npx tauri android build --apk --split-per-abi --ci
+          npx tauri android build --apk --ci
+      - name: Name and verify the release APKs
+        shell: bash
+        run: |
+          set -eu
+          version="0.0.1"
+          if [ "${GITHUB_REF_TYPE:-}" = "tag" ]; then
+            version="${GITHUB_REF_NAME#v}"
+          fi
+          apk_root="launcher/src-tauri/gen/android/app/build/outputs/apk"
+          universal=$(find "$apk_root/universal/release" -name 'app-universal-release.apk' -print -quit 2>/dev/null || true)
+          arm64=$(find "$apk_root/arm64/release" -name 'app-arm64-release.apk' -print -quit 2>/dev/null || true)
+          if [ -z "$universal" ] || [ -z "$arm64" ]; then
+            echo "Signed release APKs were not found:"
+            find "$apk_root" -name '*.apk' -print || true
+            exit 1
+          fi
+          mkdir -p release-apk
+          cp "$universal" "release-apk/openwork-launcher-${version}-universal-release.apk"
+          cp "$arm64" "release-apk/openwork-launcher-${version}-aarch64-release.apk"
+          apksigner="$ANDROID_HOME/build-tools/37.0.0/apksigner"
+          aapt="$ANDROID_HOME/build-tools/37.0.0/aapt2"
+          for apk in release-apk/*.apk; do
+            echo "Checking $apk"
+            "$apksigner" verify --verbose --print-certs "$apk" > /tmp/signature.txt
+            cat /tmp/signature.txt
+            grep -q "CN=OpenWork Launcher" /tmp/signature.txt
+            if grep -q "Android Debug" /tmp/signature.txt; then
+              echo "APK is signed with the Android debug key"
+              exit 1
+            fi
+            "$aapt" dump badging "$apk" > /tmp/badging.txt
+            grep -q "^package: name='dev.openwork.launcher' versionCode='1' versionName='0.0.1'" /tmp/badging.txt
+            grep -q "sdkVersion:'24'" /tmp/badging.txt
+            grep -q "targetSdkVersion:'37'" /tmp/badging.txt
+            if grep -q "application-debuggable" /tmp/badging.txt; then
+              echo "APK is debuggable"
+              exit 1
+            fi
+            unzip -l "$apk" > /tmp/contents.txt
+            for abi in arm64-v8a armeabi-v7a x86_64 x86; do
+              if ! grep -q "lib/$abi/libopenwork_launcher_lib.so" /tmp/contents.txt; then
+                case "$apk" in
+                  *universal*) echo "Missing $abi in $apk"; exit 1 ;;
+                esac
+              fi
+            done
+            grep -q "lib/arm64-v8a/libow.so" /tmp/contents.txt
+            grep -q "lib/arm64-v8a/libow_translate.so" /tmp/contents.txt
+          done
+          unzip -l "release-apk/openwork-launcher-${version}-universal-release.apk" > /tmp/universal-contents.txt
+          for abi in arm64-v8a armeabi-v7a x86_64 x86; do
+            grep -q "lib/$abi/libopenwork_launcher_lib.so" /tmp/universal-contents.txt
+          done
+      - name: Upload the release APKs
         uses: actions/upload-artifact@v4
         with:
           name: openwork-launcher-android
-          path: launcher/src-tauri/gen/android/app/build/outputs/apk/**/*.apk
+          path: release-apk/*.apk
           if-no-files-found: error
 
   release:

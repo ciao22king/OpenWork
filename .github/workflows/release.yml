@@ -16,25 +16,22 @@ jobs:
         include:
           - os: windows-latest
             target: x86_64-pc-windows-gnu
-            out_os: windows
-            out_arch: x64
+            asset: ow-windows-x64.exe
             binary: ow.exe
           - os: ubuntu-latest
             target: x86_64-unknown-linux-gnu
-            out_os: linux
-            out_arch: x64
+            asset: ow-linux-x64
             binary: ow
           - os: macos-latest
             target: x86_64-apple-darwin
-            out_os: macos
-            out_arch: x64
+            asset: ow-macos-x64
             binary: ow
           - os: macos-latest
             target: aarch64-apple-darwin
-            out_os: macos
-            out_arch: arm64
+            asset: ow-macos-arm64
             binary: ow
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
     steps:
       - name: Checkout
         shell: bash
@@ -45,9 +42,13 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: ${{ matrix.target }}
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: cli-release
       - uses: actions/setup-go@v5
         with:
           go-version: "1.22"
+          cache: false
       - name: Install MinGW (Windows)
         if: matrix.os == 'windows-latest'
         uses: msys2/setup-msys2@v2
@@ -69,32 +70,83 @@ jobs:
             export GOARCH=arm64
           fi
           cargo build --release -p openwork-runner --target ${{ matrix.target }}
-      - name: Package
+      - name: Stage the binary
         shell: bash
         run: |
-          VERSION="${GITHUB_REF_NAME#v}"
-          STAGE="stage"
-          mkdir -p "$STAGE"
-          cp "target/${{ matrix.target }}/release/${{ matrix.binary }}" "$STAGE/"
-          cp LICENSE "$STAGE/"
-          ZIP="openwork-${VERSION}-${{ matrix.out_os }}-${{ matrix.out_arch }}.zip"
-          if [[ "${{ matrix.os }}" == "windows-latest" ]]; then
-            powershell -Command "Compress-Archive -Path '$STAGE/*' -DestinationPath '$ZIP'"
-          else
-            (cd "$STAGE" && zip -r "../$ZIP" .)
-          fi
+          mkdir -p dist
+          cp "target/${{ matrix.target }}/release/${{ matrix.binary }}" "dist/${{ matrix.asset }}"
       - uses: actions/upload-artifact@v4
         with:
-          name: openwork-${{ matrix.out_os }}-${{ matrix.out_arch }}
-          path: openwork-*.zip
+          name: openwork-cli-${{ matrix.asset }}
+          path: dist/${{ matrix.asset }}
+          if-no-files-found: error
+
+  android:
+    name: Android CLI (aarch64)
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - name: Checkout
+        shell: bash
+        run: |
+          git clone --depth 1 "https://github.com/${GITHUB_REPOSITORY}.git" .
+          git fetch --depth 1 origin "${GITHUB_REF}"
+          git checkout --force FETCH_HEAD
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: cli-android
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go/go.mod
+          cache: false
+      - name: Install the Android NDK
+        shell: bash
+        run: |
+          ANDROID_HOME="$HOME/android-sdk"
+          mkdir -p "$ANDROID_HOME/cmdline-tools"
+          curl -fsSL -o /tmp/cmdline-tools.zip "https://dl.google.com/android/repository/commandlinetools-linux-12266719_latest.zip"
+          unzip -q /tmp/cmdline-tools.zip -d "$ANDROID_HOME/cmdline-tools"
+          mv "$ANDROID_HOME/cmdline-tools/cmdline-tools" "$ANDROID_HOME/cmdline-tools/latest"
+          sdkmanager="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          yes | "$sdkmanager" --licenses > /dev/null 2>&1 || true
+          "$sdkmanager" --install "ndk;29.0.14206865" > /tmp/sdkmanager.log 2>&1 || {
+            tail -40 /tmp/sdkmanager.log
+            exit 1
+          }
+      - name: Build the Android CLI
+        shell: bash
+        run: |
+          set -eu
+          TOOLCHAIN="$HOME/android-sdk/ndk/29.0.14206865/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          cc="$TOOLCHAIN/aarch64-linux-android24-clang"
+          export CC_aarch64_linux_android="$cc"
+          export CC_AARCH64_LINUX_ANDROID="$cc"
+          export AR_aarch64_linux_android="$TOOLCHAIN/llvm-ar"
+          export AR_AARCH64_LINUX_ANDROID="$TOOLCHAIN/llvm-ar"
+          export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$cc"
+          export CARGO_PROFILE_RELEASE_STRIP=symbols
+          cargo build --release -p openwork-runner --target aarch64-linux-android
+          mkdir -p dist
+          cp target/aarch64-linux-android/release/ow dist/ow-android-aarch64
+      - uses: actions/upload-artifact@v4
+        with:
+          name: openwork-cli-android
+          path: dist/ow-android-aarch64
+          if-no-files-found: error
 
   release:
-    needs: build
+    needs:
+      - build
+      - android
     runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@v4
         with:
           path: artifacts
+          pattern: openwork-cli-*
           merge-multiple: true
       - name: Publish the release assets
         env:
@@ -112,4 +164,15 @@ jobs:
             gh release view "$tag" >/dev/null 2>&1 && break
             sleep 3
           done
-          gh release upload "$tag" artifacts/*.zip --clobber
+          mapfile -t old_assets < <(gh release view "$tag" --json assets -q '.assets[].name')
+          for name in "${old_assets[@]}"; do
+            case "$name" in
+              openwork-*-*.zip|app-universal-debug.apk)
+                gh release delete-asset "$tag" "$name" --yes || true
+                ;;
+            esac
+          done
+          mapfile -d '' files < <(find artifacts -type f -print0)
+          [ "${#files[@]}" -gt 0 ] || { echo "no release assets"; exit 1; }
+          find artifacts -type f -print
+          gh release upload "$tag" "${files[@]}" --clobber
