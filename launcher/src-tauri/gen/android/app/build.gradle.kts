@@ -14,7 +14,7 @@ val tauriProperties = Properties().apply {
     }
 }
 
-val signingPropertiesFile = file("signing/release.properties")
+val signingPropertiesFile = rootProject.file("signing/release.properties")
 val signingProperties = Properties().apply {
     if (signingPropertiesFile.exists()) {
         signingPropertiesFile.inputStream().use { load(it) }
@@ -40,7 +40,7 @@ android {
                 )
             }
             val store = signingProperties.getProperty("storeFile")
-            storeFile = file("signing/$store")
+            storeFile = rootProject.file("signing/$store")
             storeType = signingProperties.getProperty("storeType", "PKCS12")
             storePassword = signingProperties.getProperty("storePassword")
             keyAlias = signingProperties.getProperty("keyAlias")
