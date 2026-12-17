@@ -287,7 +287,7 @@ function sidebarHtml(): string {
     </nav>
     <div class="sidebar-foot">
       ${sidebarStatusHtml()}
-      <div class="sidebar-credit">OpenWork Launcher <span>·</span> 0.11.0</div>
+      <div class="sidebar-credit">OpenWork Launcher <span>·</span> 0.0.1</div>
     </div>
   </aside>`;
 }

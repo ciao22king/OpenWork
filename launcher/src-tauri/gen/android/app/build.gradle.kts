@@ -22,8 +22,8 @@ android {
         applicationId = "dev.openwork.launcher"
         minSdk = 24
         targetSdk = 37
-        versionCode = tauriProperties.getProperty("tauri.android.versionCode", "1").toInt()
-        versionName = tauriProperties.getProperty("tauri.android.versionName", "1.0")
+        versionCode = 1
+        versionName = "0.0.1"
     }
     buildTypes {
         getByName("debug") {
