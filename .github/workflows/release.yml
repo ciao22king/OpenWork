@@ -15,7 +15,7 @@ jobs:
       matrix:
         include:
           - os: windows-latest
-            target: x86_64-pc-windows-msvc
+            target: x86_64-pc-windows-gnu
             out_os: windows
             out_arch: x64
             binary: ow.exe
@@ -48,11 +48,23 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version: "1.22"
+      - name: Install MinGW (Windows)
+        if: matrix.os == 'windows-latest'
+        uses: msys2/setup-msys2@v2
+        with:
+          msystem: MINGW64
+          install: mingw-w64-x86_64-gcc
+      - name: Add MinGW to PATH (Windows)
+        if: matrix.os == 'windows-latest'
+        shell: bash
+        run: echo "C:/msys64/mingw64/bin" >> "$GITHUB_PATH"
       - name: Build
         shell: bash
         run: |
           if [[ "${{ matrix.target }}" == "x86_64-apple-darwin" ]]; then
             export GOARCH=amd64
+            export CGO_ENABLED=1
+            export CC="clang -arch x86_64"
           elif [[ "${{ matrix.target }}" == "aarch64-apple-darwin" ]]; then
             export GOARCH=arm64
           fi
