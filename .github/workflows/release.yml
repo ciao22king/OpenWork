@@ -126,6 +126,8 @@ jobs:
           export CC_AARCH64_LINUX_ANDROID="$cc"
           export AR_aarch64_linux_android="$TOOLCHAIN/llvm-ar"
           export AR_AARCH64_LINUX_ANDROID="$TOOLCHAIN/llvm-ar"
+          export CC="$cc"
+          export CGO_ENABLED=1
           export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$cc"
           export CARGO_PROFILE_RELEASE_STRIP=symbols
           cargo build --release -p openwork-runner --target aarch64-linux-android

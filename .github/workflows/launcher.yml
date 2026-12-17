@@ -144,7 +144,27 @@ jobs:
       - name: Expose the Android NDK and the API 37 platform
         shell: bash
         run: |
-          echo "NDK_HOME=$ANDROID_HOME/ndk/29.0.14206865" >> "$GITHUB_ENV"
+          ndk="$ANDROID_HOME/ndk/29.0.14206865"
+          bin="$ndk/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          {
+            echo "NDK_HOME=$ndk"
+            echo "ANDROID_NDK_HOME=$ndk"
+            echo "ANDROID_NDK_ROOT=$ndk"
+          } >> "$GITHUB_ENV"
+          for spec in "aarch64_linux_android:aarch64-linux-android24-clang:" \
+                      "armv7_linux_androideabi:armv7a-linux-androideabi24-clang:7" \
+                      "x86_64_linux_android:x86_64-linux-android24-clang:" \
+                      "i686_linux_android:i686-linux-android24-clang:"; do
+            IFS=: read -r suffix clang _ <<< "$spec"
+            upper=$(printf '%s' "$suffix" | tr '[:lower:]' '[:upper:]')
+            {
+              echo "CC_${suffix}=$bin/$clang"
+              echo "CC_${upper}=$bin/$clang"
+              echo "AR_${suffix}=$bin/llvm-ar"
+              echo "AR_${upper}=$bin/llvm-ar"
+              echo "CARGO_TARGET_${upper}_LINKER=$bin/$clang"
+            } >> "$GITHUB_ENV"
+          done
           ln -sfn "$ANDROID_HOME/platforms/android-37.0" "$ANDROID_HOME/platforms/android-37"
       - uses: dtolnay/rust-toolchain@stable
         with:
@@ -180,10 +200,12 @@ jobs:
             export "CC_${env_suffix_upper}=$cc"
             export "AR_${env_suffix}=$ar"
             export "AR_${env_suffix_upper}=$ar"
+            export CC="$cc"
+            export AR="$ar"
             export "CARGO_TARGET_${env_suffix_upper}_LINKER=$cc"
             export GOOS=android
             export GOARCH="$goarch"
-            export CGO_ENABLED=0
+            export CGO_ENABLED=1
             unset GOARM
             if [ -n "$goarm" ]; then export GOARM="$goarm"; fi
             cargo build --release -p openwork-runner --target "$rust_target"
@@ -248,8 +270,18 @@ jobs:
                 esac
               fi
             done
-            grep -q "lib/arm64-v8a/libow.so" /tmp/contents.txt
-            grep -q "lib/arm64-v8a/libow_translate.so" /tmp/contents.txt
+            case "$apk" in
+              *universal*)
+                for abi in arm64-v8a armeabi-v7a x86_64 x86; do
+                  grep -q "lib/$abi/libow.so" /tmp/contents.txt
+                  grep -q "lib/$abi/libow_translate.so" /tmp/contents.txt
+                done
+                ;;
+              *)
+                grep -q "lib/arm64-v8a/libow.so" /tmp/contents.txt
+                grep -q "lib/arm64-v8a/libow_translate.so" /tmp/contents.txt
+                ;;
+            esac
           done
           unzip -l "release-apk/openwork-launcher-${version}-universal-release.apk" > /tmp/universal-contents.txt
           for abi in arm64-v8a armeabi-v7a x86_64 x86; do
