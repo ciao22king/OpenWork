@@ -30,9 +30,10 @@ npx tauri android build --apk --debug --target aarch64
 
 The CI workflow `.github/workflows/launcher.yml` builds the `.deb`,
 AppImage, NSIS installer, `.dmg` and Android `.apk`, and uploads them as
-workflow artifacts. When a tag `launcher-v*` is pushed, it also publishes
-a GitHub Release (for example `launcher-v0.0.1`) with those five files
-attached. Pushes to `main` upload artifacts only.
+workflow artifacts. When a tag `v*` is pushed (for example `v0.0.1`), it
+adds those five files to the `OpenWork v0.0.1` GitHub Release next to the
+CLI binaries from `.github/workflows/release.yml`. Pushes to `main` upload
+artifacts only.
 
 ## Android notes
 

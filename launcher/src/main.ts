@@ -686,7 +686,7 @@ function settingsViewHtml(): string {
       : "";
 
   const frameworkSubtitle = frameworkOk
-    ? `<div class="kv"><span>${t("Version","Versione")}</span><code>${escapeHtml(status?.framework.version ?? "0.11.0")}</code></div>
+    ? `<div class="kv"><span>${t("Version","Versione")}</span><code>${escapeHtml(status?.framework.version ?? "0.0.1")}</code></div>
        <div class="kv"><span>${t("Source","Sorgente")}</span><code>${escapeHtml(status?.framework.sourcePath ?? "framework/")}</code></div>`
     : `<div class="kv"><span>${t("Status","Stato")}</span><span>${t("The framework is not built yet.","Il framework non è compilato per ora.")}</span></div>`;
 

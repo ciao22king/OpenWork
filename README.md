@@ -337,6 +337,9 @@ The release workflow (`.github/workflows/release.yml`) builds `ow` and
 binary, the `.ow` file, the sources, and a double-click launcher
 (`run-sample.bat`, `run-sample.command`, or `run-sample.sh`). Extract the
 archive and run the launcher to open the app without installing the CLI.
+When a tag `v*` is pushed, the workflow publishes the `OpenWork v0.0.1`
+GitHub Release with the CLI archives and the Launcher packages built by
+`.github/workflows/launcher.yml`.
 
 On Windows you can also register `.ow` files with the bundled runner by
 running `register-ow-windows.bat` as Administrator; after that, double-clicking

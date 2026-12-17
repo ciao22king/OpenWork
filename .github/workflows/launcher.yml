@@ -5,7 +5,7 @@ on:
     branches:
       - main
     tags:
-      - "launcher-v*"
+      - "v*"
     paths:
       - "launcher/**"
       - "setup.sh"
@@ -164,7 +164,7 @@ jobs:
 
   release:
     name: Publish the release
-    if: startsWith(github.ref, 'refs/tags/launcher-v')
+    if: startsWith(github.ref, 'refs/tags/v')
     needs:
       - desktop
       - android
@@ -180,13 +180,19 @@ jobs:
           merge-multiple: true
       - name: List the release assets
         run: ls -l release-assets
-      - name: Create the GitHub Release
+      - name: Publish the release assets
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           tag="${GITHUB_REF_NAME}"
-          title="OpenWork Launcher ${tag#launcher-}"
-          gh release create "$tag" release-assets/* \
-            --title "$title" \
-            --generate-notes \
-            --verify-tag
+          if ! gh release view "$tag" >/dev/null 2>&1; then
+            gh release create "$tag" \
+              --title "OpenWork $tag" \
+              --generate-notes \
+              --verify-tag || true
+          fi
+          for _ in 1 2 3 4 5 6 7 8 9 10; do
+            gh release view "$tag" >/dev/null 2>&1 && break
+            sleep 3
+          done
+          gh release upload "$tag" release-assets/* --clobber

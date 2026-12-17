@@ -237,8 +237,10 @@ fn version_prints_the_program_name() {
     let output = ow(&["--version"]);
 
     assert!(output.status.success());
-    assert!(stdout(&output).starts_with("ow "));
-    assert!(stdout(&output).contains("(build "));
+    assert_eq!(
+        stdout(&output).trim(),
+        format!("ow {} (build 1)", env!("CARGO_PKG_VERSION"))
+    );
 }
 
 #[test]

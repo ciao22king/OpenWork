@@ -145,7 +145,7 @@ function mockSystemStatus(defaultLanguage: string): Promise<SystemStatus> {
     root: true,
     rootDetail: "Root is not needed on this system.",
     owPath: "/home/demo/.local/bin/ow",
-    owVersion: "ow 0.11.0 (build 1)",
+    owVersion: "ow 0.0.1 (build 1)",
     cliInstalled: true,
     runtime: {
       found,
@@ -157,7 +157,7 @@ function mockSystemStatus(defaultLanguage: string): Promise<SystemStatus> {
     framework: {
       installed: true,
       sourcePath: "/home/demo/OpenWork/framework",
-      version: "0.11.0",
+      version: "0.0.1",
     },
     repoPath: "/home/demo/OpenWork",
   });
@@ -313,8 +313,8 @@ async function mockRunInstall(args: RunInstallArgs): Promise<CommandResult> {
   if (args.component === "cli") {
     await mockStreamLines(args.taskId, [
       [200, "stdout", "Building the release runner..."],
-      [400, "stdout", "Compiling openwork-framework v0.11.0"],
-      [400, "stdout", "Compiling openwork-runner v0.11.0"],
+      [400, "stdout", "Compiling openwork-framework v0.0.1"],
+      [400, "stdout", "Compiling openwork-runner v0.0.1"],
       [300, "stdout", "Installed /home/demo/.local/bin/ow"],
     ]);
     return { code: 0, success: true };
@@ -328,7 +328,7 @@ async function mockRunInstall(args: RunInstallArgs): Promise<CommandResult> {
     return { code: 0, success: true };
   }
   await mockStreamLines(args.taskId, [
-    [200, "stdout", "Compiling openwork-framework v0.11.0"],
+    [200, "stdout", "Compiling openwork-framework v0.0.1"],
     [400, "stdout", "Finished release profile"],
   ]);
   return { code: 0, success: true };
