@@ -1,4 +1,4 @@
-export type View = "compile" | "packages" | "recents" | "settings";
+export type View = "compile" | "packages" | "recents" | "terminal" | "settings";
 export type Theme = "light" | "dark";
 export type UiLang = "en" | "it";
 
@@ -32,6 +32,8 @@ export interface SystemStatus {
   platform: string;
   android: boolean;
   root: boolean;
+  rootState: string;
+  rootSuPath: string | null;
   rootDetail: string;
   owPath: string | null;
   owVersion: string | null;
@@ -54,6 +56,8 @@ export interface SystemStatus {
 export interface RootStatus {
   android: boolean;
   root: boolean;
+  state: string;
+  suPath: string | null;
   detail: string;
 }
 
@@ -107,6 +111,14 @@ export interface RunOwArgs {
   args: string[];
   cwd: string | null;
   colors: boolean;
+  useRoot?: boolean;
+}
+
+export interface RunShellArgs {
+  taskId: string;
+  command: string;
+  cwd: string | null;
+  useRoot: boolean;
 }
 
 export interface RunInstallArgs {

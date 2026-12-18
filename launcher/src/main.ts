@@ -22,7 +22,7 @@ import type {
   View,
 } from "./types";
 
-type LogSink = "compile" | "package" | "settings";
+type LogSink = "compile" | "package" | "terminal" | "settings";
 type CompileMode = "compile" | "run" | "check";
 
 const DEFAULT_STATE: LauncherState = {
@@ -58,6 +58,11 @@ let packageResult: ResultBanner | null = null;
 let installLog: LogLine[] = [];
 let installBusy: string | null = null;
 let installResult: ResultBanner | null = null;
+
+let terminalLog: LogLine[] = [];
+let terminalCommand = "";
+let terminalBusy = false;
+let terminalRoot = false;
 
 let picker: {
   open: boolean;
@@ -159,7 +164,54 @@ function renderText(text: string): string {
 function logArray(sink: LogSink): LogLine[] {
   if (sink === "compile") return compileLog;
   if (sink === "package") return packageLog;
+  if (sink === "terminal") return terminalLog;
   return installLog;
+}
+
+function rootStateMeta(current: SystemStatus | null): {
+  label: string;
+  dot: "ok" | "warn" | "missing";
+  pill: string;
+  detail: string;
+} {
+  const stateName = current?.rootState ?? (current?.root ? "granted" : "not-installed");
+  switch (stateName) {
+    case "not-needed":
+      return {
+        label: t("Not needed", "Non necessario"),
+        dot: "ok",
+        pill: "ok",
+        detail: current?.rootDetail ?? t("Root is not needed on this system.", "Il root non serve su questo sistema."),
+      };
+    case "granted":
+      return {
+        label: t("Root granted", "Root concesso"),
+        dot: "ok",
+        pill: "ok",
+        detail: current?.rootDetail ?? t("Root access granted.", "Accesso root concesso."),
+      };
+    case "available":
+      return {
+        label: t("Root available", "Root disponibile"),
+        dot: "warn",
+        pill: "warn",
+        detail: current?.rootDetail ?? t("Root is available. Request access.", "Root disponibile. Chiedi l'accesso."),
+      };
+    case "denied":
+      return {
+        label: t("Root denied", "Root negato"),
+        dot: "missing",
+        pill: "missing",
+        detail: current?.rootDetail ?? t("Root access was denied.", "Accesso root negato."),
+      };
+    default:
+      return {
+        label: t("Root not available", "Root non disponibile"),
+        dot: "missing",
+        pill: "missing",
+        detail: current?.rootDetail ?? t("Root is not installed.", "Root non installato."),
+      };
+  }
 }
 
 function pushLog(sink: LogSink, kind: LogLine["kind"], text: string): void {
@@ -251,6 +303,10 @@ function sidebarStatusHtml(): string {
       <span class="system-label">${label}</span>
       <span class="system-value" title="${escapeAttr(value)}">${escapeHtml(value)}</span>
     </div>`;
+  const rootMeta = rootStateMeta(status);
+  const rootRow = status.android
+    ? row("Root", rootMeta.dot, `${rootMeta.label}${status.rootSuPath ? ` · ${status.rootSuPath}` : ""}`)
+    : "";
   return `<div class="system-card">
     <div class="system-head">
       <span>${t("System","Sistema")}</span>
@@ -259,6 +315,7 @@ function sidebarStatusHtml(): string {
     ${row("CLI", cliOk ? "ok" : "missing", cliValue)}
     ${row("Runtime", runtimeClass, runtimeValue)}
     ${row("Framework", frameworkOk ? "ok" : "missing", frameworkValue)}
+    ${rootRow}
   </div>`;
 }
 
@@ -283,6 +340,7 @@ function sidebarHtml(): string {
       ${navItem("compile", "bolt", t("Compile","Compila"))}
       ${navItem("packages", "box", t("Packages","Pacchetti"), packagesLoaded ? String(packages.length) : "")}
       ${navItem("recents", "history", t("Recents","Recenti"), recentBadge)}
+      ${navItem("terminal", "terminal", t("Terminal","Terminale"))}
       ${navItem("settings", "sliders", t("Settings","Impostazioni"))}
     </nav>
     <div class="sidebar-foot">
@@ -695,6 +753,33 @@ function settingsViewHtml(): string {
         : { text: t("Failed","Non riuscita"), cls: "bad" }
       : { text: t("Idle","In attesa"), cls: "idle" };
 
+  const rootMeta = rootStateMeta(status);
+  const rootCard = status?.android
+    ? `<section class="card settings-card wide root-card">
+        <header class="card-head">
+          <div class="card-icon">${icon("shield")}</div>
+          <div><h2>${t("Root access","Accesso root")}</h2><p>${t("With Magisk root the launcher runs shell commands, compilers and Termux tools as on Linux. Without root everything else keeps working.","Con il root di Magisk la app esegue comandi shell, compilatori e strumenti Termux come su Linux. Senza root tutto il resto continua a funzionare.")}</p></div>
+        </header>
+        <div class="root-status-row">
+          <span class="pill ${rootMeta.pill}"><span class="dot"></span>${rootMeta.label}</span>
+          ${status?.rootSuPath ? `<code class="root-su">${escapeHtml(status.rootSuPath)}</code>` : ""}
+          <button class="btn ${status?.root ? "secondary" : "primary"}" data-action="request-root">
+            ${icon("shield")} ${status?.root ? t("Check root again","Controlla di nuovo") : t("Request root access","Chiedi accesso root")}
+          </button>
+          <button class="btn ghost" data-nav="terminal">${icon("terminal")} ${t("Open terminal","Apri terminale")}</button>
+        </div>
+        <p class="root-detail">${escapeHtml(rootMeta.detail)}</p>
+        <div class="root-steps">
+          <strong>${t("How to grant root in Magisk","Come concedere il root in Magisk")}</strong>
+          <ol>
+            <li>${t("Open Magisk and check that the device is rooted.","Apri Magisk e controlla che il dispositivo sia con root.")}</li>
+            <li>${t("Tap Request root access here. Magisk shows its Superuser popup.","Tocca Chiedi accesso root qui. Magisk mostra il popup Superuser.")}</li>
+            <li>${t("Tap Allow and keep the grant. OpenWork Launcher now runs commands as root.","Tocca Consenti e ricorda la scelta. La app ora esegue i comandi come root.")}</li>
+          </ol>
+        </div>
+      </section>`
+    : "";
+
   return `<section class="view">
     <header class="view-head">
       <span class="eyebrow">${t("SETTINGS","IMPOSTAZIONI")}</span>
@@ -703,6 +788,7 @@ function settingsViewHtml(): string {
     </header>
     ${rootWarningHtml()}
     <div class="settings-grid">
+      ${rootCard}
       <section class="card settings-card">
         <header class="card-head">
           <div class="card-icon">${icon("sun")}</div>
@@ -800,6 +886,48 @@ function settingsViewHtml(): string {
         ${logPanel("settings", installLog, t("Installer output","Output installazione"), installStatus.text, installStatus.cls)}
       </section>
     </div>
+  </section>`;
+}
+
+// ---------------------------------------------------------------- terminal ---
+
+function terminalViewHtml(): string {
+  const isAndroid = Boolean(status?.android);
+  const rootMeta = rootStateMeta(status);
+  const outputStatus = terminalBusy
+    ? { text: t("Running","In corso"), cls: "working" }
+    : terminalLog.length > 0
+      ? { text: t("Ready","Pronto"), cls: "ok" }
+      : { text: t("Idle","In attesa"), cls: "idle" };
+  const rootStatus = isAndroid
+    ? `<span class="pill ${rootMeta.pill}"><span class="dot"></span>${rootMeta.label}</span>
+       <label class="terminal-root">
+         <input type="checkbox" id="terminal-root" ${terminalRoot ? "checked" : ""} ${status?.root ? "" : ""}>
+         <span>${t("Run as root (Magisk)","Esegui come root (Magisk)")}</span>
+       </label>
+       <span class="field-hint">${t("The Magisk popup appears the first time you run a root command.","Il popup di Magisk appare la prima volta che esegui un comando root.")}</span>`
+    : `<span class="pill ok"><span class="dot"></span>${t("System shell","Shell di sistema")}</span>`;
+  const placeholder = isAndroid
+    ? "id; ls /data/data/com.termux/files/usr/bin | head"
+    : "uname -a";
+  return `<section class="view">
+    <header class="view-head">
+      <span class="eyebrow">${t("TERMINAL","TERMINALE")}</span>
+      <h1>${t("Command console","Console comandi")}</h1>
+      <p>${t("Run shell commands like on Linux. On Android, grant root in Magisk to run commands as root with the Termux tools on PATH.","Esegui comandi shell come su Linux. Su Android, concedi il root in Magisk per eseguire comandi come root con gli strumenti Termux nel PATH.")}</p>
+    </header>
+    ${rootWarningHtml()}
+    <div class="card terminal-card">
+      <div class="terminal-status">${rootStatus}</div>
+      <form class="terminal-form" id="terminal-form" autocomplete="off">
+        <span class="terminal-prompt">${terminalRoot && isAndroid ? "#" : "$"}</span>
+        <input id="terminal-input" class="input mono" type="text" value="${escapeAttr(terminalCommand)}" placeholder="${escapeAttr(placeholder)}" spellcheck="false" aria-label="${escapeAttr(t("Shell command","Comando shell"))}">
+        <button class="btn primary" type="submit" ${terminalBusy ? "disabled" : ""}>
+          ${terminalBusy ? `<span class="spinner"></span> ${t("Running...","In corso...")}` : `${icon("bolt")} ${t("Run","Esegui")}`}
+        </button>
+      </form>
+    </div>
+    ${logPanel("terminal", terminalLog, t("Terminal output","Output terminale"), outputStatus.text, outputStatus.cls)}
   </section>`;
 }
 
@@ -1023,6 +1151,7 @@ async function runCompile(mode: CompileMode): Promise<void> {
       args,
       cwd,
       colors: state.coloredLogs,
+      useRoot: Boolean(status?.android && status.root),
     });
     if (!result.success) {
       steps[index].state = "failed";
@@ -1123,6 +1252,7 @@ async function installPackage(name: string): Promise<void> {
       args: [name],
       cwd: null,
       colors: state.coloredLogs,
+      useRoot: Boolean(status?.android && status.root),
     });
     if (!result.success) {
       throw new Error(
@@ -1209,11 +1339,68 @@ async function runInstall(component: string): Promise<void> {
   }
 }
 
+async function requestRootAccess(): Promise<void> {
+  try {
+    const result = await api.requestRoot();
+    if (status) {
+      status.root = result.root;
+      status.rootState = result.state;
+      status.rootSuPath = result.suPath;
+      status.rootDetail = result.detail;
+    }
+    if (result.root && result.android) terminalRoot = true;
+    showToast(result.detail, result.root ? "ok" : "err");
+  } catch (error) {
+    showToast(errorText(error), "err");
+  }
+  await refreshStatus(false);
+  renderApp();
+}
+
+async function runTerminal(): Promise<void> {
+  if (terminalBusy) return;
+  const command = terminalCommand.trim();
+  if (!command) return;
+  const taskId = `shell-${Date.now()}`;
+  const useRoot = terminalRoot && Boolean(status?.android);
+  terminalBusy = true;
+  terminalLog = terminalLog.length > 0 ? terminalLog : [];
+  lastStderr = [];
+  currentTaskId = taskId;
+  logSink = "terminal";
+  terminalCommand = "";
+  pushLog("terminal", "cmd", `${useRoot ? "#" : "$"} ${command}`);
+  renderApp();
+  try {
+    const result = await api.runShell({
+      taskId,
+      command,
+      cwd: null,
+      useRoot,
+    });
+    if (!result.success) {
+      throw new Error(
+        lastStderr.length
+          ? lastStderr.slice(-3).join("\n")
+          : `${t("Command exited with code","Comando uscito con codice")} ${result.code}`,
+      );
+    }
+  } catch (error) {
+    pushLog("terminal", "err", errorText(error));
+  } finally {
+    terminalBusy = false;
+    await refreshStatus(false);
+    renderApp();
+  }
+}
+
 function clearLog(sink: LogSink): void {
   if (sink === "compile") compileLog = [];
   else if (sink === "package") {
     packageLog = [];
     packageResult = null;
+  } else if (sink === "terminal") {
+    terminalLog = [];
   } else {
     installLog = [];
     installResult = null;
@@ -1238,12 +1425,13 @@ function navigate(next: View): void {
   sidebarOpen = false;
   renderApp();
   if (next === "packages") void refreshPackages();
-  if (next === "settings") void refreshStatus();
+  if (next === "settings" || next === "terminal") void refreshStatus();
 }
 
 function viewHtml(): string {
   if (view === "packages") return packagesViewHtml();
   if (view === "recents") return recentsViewHtml();
+  if (view === "terminal") return terminalViewHtml();
   if (view === "settings") return settingsViewHtml();
   return compileViewHtml();
 }
@@ -1320,6 +1508,9 @@ function handleClick(event: MouseEvent): void {
     case "refresh-status":
       void refreshStatus();
       break;
+    case "request-root":
+      void requestRootAccess();
+      break;
     case "install": {
       const component = target.dataset.component;
       if (component) void runInstall(component);
@@ -1360,6 +1551,11 @@ function handleClick(event: MouseEvent): void {
 
 function handleChange(event: Event): void {
   const el = event.target as HTMLInputElement | HTMLSelectElement | null;
+  if (el?.id === "terminal-root") {
+    terminalRoot = (el as HTMLInputElement).checked;
+    renderApp();
+    return;
+  }
   const setting = el?.dataset?.setting;
   if (!el || !setting) return;
   if (setting === "language") {
@@ -1388,6 +1584,7 @@ function handleChange(event: Event): void {
 function handleInput(event: Event): void {
   const el = event.target as HTMLInputElement | null;
   if (el?.id === "picker-input") picker.input = el.value;
+  if (el?.id === "terminal-input") terminalCommand = el.value;
   if (el?.id === "package-filter") {
     packageFilter = el.value;
     renderApp();
@@ -1404,6 +1601,10 @@ function handleSubmit(event: Event): void {
   if (form?.classList.contains("path-row")) {
     event.preventDefault();
     void loadPicker(picker.input);
+  }
+  if (form?.id === "terminal-form") {
+    event.preventDefault();
+    void runTerminal();
   }
 }
 

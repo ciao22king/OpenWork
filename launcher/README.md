@@ -90,6 +90,27 @@ The framework is bundled with `ow`, so installing the framework only checks
 or downloads the CLI. Language runtimes on Android are installed inside
 Termux (`pkg install <tool>`); `.ow` apps need no extra runtime.
 
+## Android root (Magisk)
+
+The Launcher detects `su` from Magisk or another root manager and shows the
+state in Settings and in the sidebar: Root available, Root granted, Root
+denied or Root not available. The **Request root access** button runs
+`su -c id`, so Magisk shows its Superuser popup. After Allow, the Launcher
+runs `ow` and the Terminal commands through `su`, with the Termux tool folder
+in `PATH`. Without root everything still works with the bundled CLI, and a
+root-only command shows a clear message instead of crashing. The Terminal page
+has a **Run as root (Magisk)** switch. See [docs/android-root.md](../docs/android-root.md)
+for the user steps.
+
+## Desktop icons
+
+Installing a GUI package with `ow install` (for example `ow install rust-gui`)
+creates a desktop icon and an application menu entry on Linux, Windows and
+macOS, with the OpenWork palette. The icon runs `ow launch <name>`, and
+`ow uninstall <name>` removes it. The Launcher Packages page uses the same
+`ow install` flow, so the log shows where the icon was created. See
+[docs/gui.md](../docs/gui.md) for the paths on each system.
+
 ## Termux
 
 `scripts/termux-install.sh` downloads `ow-android-aarch64` from the latest

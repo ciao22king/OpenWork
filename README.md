@@ -132,8 +132,10 @@ folder, and `OW_REF` to pick a branch or tag when the script downloads the sourc
 OpenWork runs on Android with the prebuilt `ow-android-aarch64` binary. In
 Termux `scripts/termux-install.sh` downloads it, marks it executable and
 installs it in `$PREFIX/bin`. The signed Launcher release APKs bundle the
-same CLI and need no root or Termux. See [docs/termux.md](docs/termux.md)
-for Termux steps and limits.
+same CLI and need no root or Termux. When the phone is rooted with Magisk, the
+Launcher can request root and run shell commands, compilers and Termux tools
+with a built-in Terminal page. See [docs/termux.md](docs/termux.md) for Termux
+steps and limits, and [docs/android-root.md](docs/android-root.md) for root.
 
 ## Use the runner
 
@@ -159,7 +161,7 @@ ow languages
 ow languages --json
 ```
 
-`ow new --lang <language>` creates a small runnable project for one of the nineteen supported languages: python, javascript, typescript, ruby, perl, php, java, kotlin, csharp, swift, dart, go, c, cpp, rust, lua, r, elixir, shell. See [docs/examples.md](docs/examples.md) for copy-paste examples. See [docs/gui.md](docs/gui.md) for GUI apps: Python (tkinter), JavaScript (local web page) and Rust (native `minifb` window). `ow new demo --lang rust --kind gui` creates a Rust window app, and `ow install rust-gui` installs the **OpenWork Atelier** Rust GUI showcase package from [`packages/`](packages/README.md).
+`ow new --lang <language>` creates a small runnable project for one of the nineteen supported languages: python, javascript, typescript, ruby, perl, php, java, kotlin, csharp, swift, dart, go, c, cpp, rust, lua, r, elixir, shell. See [docs/examples.md](docs/examples.md) for copy-paste examples. See [docs/gui.md](docs/gui.md) for GUI apps: Python (tkinter), JavaScript (local web page) and Rust (native `minifb` window). `ow new demo --lang rust --kind gui` creates a Rust window app, and `ow install rust-gui` installs the **OpenWork Atelier** Rust GUI showcase package from [`packages/`](packages/README.md). Installing a GUI package also creates a clickable desktop icon on Linux, Windows and macOS; `ow launch rust-gui` starts it again and `ow uninstall rust-gui` removes the icon.
 
 `ow new` refuses to overwrite an existing file. Application arguments are
 available to the program by zero-based index: `arg(0)` returns the first value.

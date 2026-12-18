@@ -27,7 +27,10 @@ ow install rust-gui
 ```
 
 `ow install rust-gui` downloads the package files into
-`~/.openwork/packages/rust-gui`, builds it with Cargo and opens the window.
+`~/.openwork/packages/rust-gui`, builds it with Cargo, opens the window and
+creates a desktop icon (OpenWork Atelier) on Linux, Windows and macOS. Later,
+click that icon or run `ow launch rust-gui` to start the app, and run
+`ow uninstall rust-gui` to remove the package and its icon.
 
 To start it again later without downloading:
 

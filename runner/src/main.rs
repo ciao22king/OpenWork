@@ -217,6 +217,7 @@ fn execute(args: &[String]) -> Result<i32, String> {
                         | "install"
                         | "installed"
                         | "uninstall"
+                        | "launch"
                         | "completions"
                         | "config"
                         | "register"
@@ -277,6 +278,7 @@ fn execute(args: &[String]) -> Result<i32, String> {
             install_package_upgrade(name)
         }
         [command, name] if command == "install" => install_package(name),
+        [command, name] if command == "launch" => launch_package(name),
         [command] if command == "installed" => installed_packages(false),
         [command, flag] if command == "installed" && flag == "--json" => installed_packages(true),
         [command, name] if command == "uninstall" => uninstall_package(name),
@@ -400,6 +402,8 @@ fn install_package(name: &str) -> Result<i32, String> {
     let mut entry = String::new();
     let mut homepage = String::new();
     let mut files_field = String::new();
+    let mut kind = String::new();
+    let mut display_name = String::new();
     for line in manifest.lines() {
         let line = line.trim();
         if line.is_empty() || line.starts_with('#') {
@@ -416,6 +420,8 @@ fn install_package(name: &str) -> Result<i32, String> {
                 "entry" => entry = value,
                 "homepage" => homepage = value,
                 "files" => files_field = value,
+                "kind" => kind = value,
+                "display_name" => display_name = value,
                 _ => {}
             }
         }
@@ -525,7 +531,24 @@ fn install_package(name: &str) -> Result<i32, String> {
         note(format_args!("  {}", homepage));
     }
 
-    // Run the entry point with the runner.
+    if kind == "gui" {
+        let outcome = create_desktop_icon(&target_dir, name, &display_name, &description, &version);
+        report_desktop_icon(&outcome);
+    }
+    run_package_entry("install", &target_dir, &entry)
+}
+
+fn report_desktop_icon(outcome: &DesktopIconOutcome) {
+    for line in &outcome.lines {
+        note(format_args!("{line}"));
+    }
+    if !outcome.message.is_empty() {
+        note(format_args!("  {}", outcome.message));
+    }
+}
+
+fn run_package_entry(command: &str, target_dir: &Path, entry: &str) -> Result<i32, String> {
+    let entry_path = target_dir.join(entry);
     note(format_args!("running `{}`...", entry));
     if entry.ends_with(".ow") {
         // Read and run as an .ow app.
@@ -535,22 +558,22 @@ fn install_package(name: &str) -> Result<i32, String> {
     }
     if entry.ends_with(".rs") && target_dir.join("Cargo.toml").is_file() {
         note(format_args!("building and running `{entry}` with Cargo..."));
-        let mut command = std::process::Command::new("cargo");
-        command.arg("run").arg("--quiet").arg("--");
-        command.current_dir(&target_dir);
-        command.stdin(std::process::Stdio::inherit());
-        command.stdout(std::process::Stdio::inherit());
-        command.stderr(std::process::Stdio::inherit());
-        let status = command.status().map_err(|error| {
+        let mut cargo = std::process::Command::new("cargo");
+        cargo.arg("run").arg("--quiet").arg("--");
+        cargo.current_dir(target_dir);
+        cargo.stdin(std::process::Stdio::inherit());
+        cargo.stdout(std::process::Stdio::inherit());
+        cargo.stderr(std::process::Stdio::inherit());
+        let status = cargo.status().map_err(|error| {
             if error.kind() == std::io::ErrorKind::NotFound {
                 user_error(
-                    "install",
+                    command,
                     "the `rustc`/`cargo` commands are missing",
                     "install Rust with rustup: https://rustup.rs/",
                 )
             } else {
                 user_error(
-                    "install",
+                    command,
                     &format!("could not run Cargo: {error}"),
                     "check the Rust installation and try again",
                 )
@@ -561,10 +584,678 @@ fn install_package(name: &str) -> Result<i32, String> {
     // Otherwise treat as a script and run with bash/python based on extension.
     let status = std::process::Command::new("bash")
         .arg(&entry_path)
-        .current_dir(&target_dir)
+        .current_dir(target_dir)
         .status()
         .map_err(|error| format!("could not run {}: {error}", entry_path.display()))?;
     Ok(status.code().unwrap_or(1))
+}
+
+fn manifest_field(manifest: &str, wanted: &str) -> String {
+    for line in manifest.lines() {
+        let line = line.trim();
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        if let Some((key, value)) = line.split_once('=') {
+            if key.trim() == wanted {
+                return value.trim().trim_matches('"').to_owned();
+            }
+        }
+    }
+    String::new()
+}
+
+fn launch_package(name: &str) -> Result<i32, String> {
+    if name.is_empty()
+        || !name
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+    {
+        return Err(user_error(
+            "launch",
+            &format!("invalid package name `{name}`"),
+            "use only letters, digits, `-` and `_`",
+        ));
+    }
+    let target_dir = match dirs_home() {
+        Some(home) => home.join(".openwork").join("packages").join(name),
+        None => return Err("could not find the home directory".to_owned()),
+    };
+    let manifest_path = target_dir.join("package.toml");
+    if !manifest_path.is_file() {
+        note(format_args!(
+            "{}",
+            user_error(
+                "launch",
+                &format!("package `{name}` is not installed"),
+                "install it with `ow install <name>`"
+            )
+        ));
+        return Ok(1);
+    }
+    let manifest = std::fs::read_to_string(&manifest_path)
+        .map_err(|error| format!("could not read {}: {error}", manifest_path.display()))?;
+    let entry = manifest_field(&manifest, "entry");
+    if entry.is_empty() {
+        return Err(user_error(
+            "launch",
+            &format!("package `{name}` has no entry point in its manifest"),
+            "check the manifest",
+        ));
+    }
+    let kind = manifest_field(&manifest, "kind");
+    if kind == "gui" {
+        let display_name = manifest_field(&manifest, "display_name");
+        let description = manifest_field(&manifest, "description");
+        let version = manifest_field(&manifest, "version");
+        let outcome = create_desktop_icon(&target_dir, name, &display_name, &description, &version);
+        report_desktop_icon(&outcome);
+    }
+    run_package_entry("launch", &target_dir, &entry)
+}
+
+struct DesktopIconOutcome {
+    lines: Vec<String>,
+    message: String,
+}
+
+impl DesktopIconOutcome {
+    fn unavailable(message: impl Into<String>) -> Self {
+        Self {
+            lines: Vec::new(),
+            message: message.into(),
+        }
+    }
+}
+
+const APP_ICON_PNG: &[u8] = include_bytes!("../assets/openwork-app.png");
+#[allow(dead_code)]
+const APP_ICON_ICO: &[u8] = include_bytes!("../assets/openwork-app.ico");
+#[allow(dead_code)]
+const APP_ICON_ICNS: &[u8] = include_bytes!("../assets/openwork-app.icns");
+
+const APP_ICON_SVG: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256">
+  <rect x="10" y="10" width="236" height="236" rx="56" fill="#B4553A"/>
+  <circle cx="128" cy="128" r="69" fill="none" stroke="#FBF7F2" stroke-width="25"/>
+  <circle cx="179" cy="77" r="20" fill="#D3913C"/>
+  <circle cx="179" cy="77" r="7.5" fill="#FBF7F2"/>
+  <circle cx="77" cy="182" r="13" fill="#5B7A52"/>
+</svg>
+"##;
+
+fn desktop_slug(name: &str) -> String {
+    let cleaned: String = name
+        .chars()
+        .map(|ch| {
+            if ch.is_ascii_alphanumeric() || ch == '-' || ch == '_' {
+                ch
+            } else {
+                '-'
+            }
+        })
+        .collect();
+    if cleaned.is_empty() {
+        "app".to_owned()
+    } else {
+        cleaned
+    }
+}
+
+fn desktop_app_display(display_name: &str, name: &str) -> String {
+    let trimmed = display_name.trim();
+    if !trimmed.is_empty() {
+        return trimmed.to_owned();
+    }
+    let words: Vec<String> = name
+        .split(['-', '_'])
+        .filter(|part| !part.is_empty())
+        .map(|part| {
+            let mut chars = part.chars();
+            match chars.next() {
+                Some(first) => first.to_uppercase().collect::<String>() + chars.as_str(),
+                None => String::new(),
+            }
+        })
+        .collect();
+    format!("OpenWork {}", words.join(" "))
+}
+
+fn desktop_exec_quote(value: &str) -> String {
+    let mut out = String::from("\"");
+    for ch in value.chars() {
+        if matches!(ch, '"' | '`' | '$' | '\\') {
+            out.push('\\');
+        }
+        out.push(ch);
+    }
+    out.push('"');
+    out
+}
+
+fn desktop_file_content(
+    display_name: &str,
+    comment: &str,
+    exec_line: &str,
+    package_dir: &Path,
+    icon_path: &Path,
+) -> String {
+    let comment = if comment.trim().is_empty() {
+        "OpenWork application"
+    } else {
+        comment.trim()
+    };
+    format!(
+        "[Desktop Entry]\nType=Application\nVersion=1.0\nName={display_name}\nComment={comment}\nExec={exec_line}\nPath={}\nIcon={}\nTerminal=false\nCategories=Graphics;Development;\nStartupNotify=true\n",
+        package_dir.display(),
+        icon_path.display()
+    )
+}
+
+#[allow(dead_code)]
+fn sh_quote(value: &str) -> String {
+    format!("'{}'", value.replace('\'', "'\\''"))
+}
+
+#[allow(dead_code)]
+fn xml_escape(value: &str) -> String {
+    value
+        .replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('"', "&quot;")
+}
+
+#[allow(dead_code)]
+fn mac_bundle_id(name: &str) -> String {
+    let slug: String = name
+        .chars()
+        .map(|ch| {
+            if ch.is_ascii_alphanumeric() {
+                ch.to_ascii_lowercase()
+            } else {
+                '-'
+            }
+        })
+        .collect();
+    format!("dev.openwork.package.{slug}")
+}
+
+#[allow(dead_code)]
+fn mac_info_plist(display_name: &str, version: &str, bundle_id: &str) -> String {
+    let version = if version.trim().is_empty() {
+        "1.0"
+    } else {
+        version.trim()
+    };
+    format!(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n<plist version=\"1.0\">\n<dict>\n  <key>CFBundleName</key>\n  <string>{}</string>\n  <key>CFBundleDisplayName</key>\n  <string>{}</string>\n  <key>CFBundleIdentifier</key>\n  <string>{}</string>\n  <key>CFBundleExecutable</key>\n  <string>launcher</string>\n  <key>CFBundleIconFile</key>\n  <string>icon</string>\n  <key>CFBundlePackageType</key>\n  <string>APPL</string>\n  <key>CFBundleShortVersionString</key>\n  <string>{}</string>\n  <key>LSMinimumSystemVersion</key>\n  <string>10.15</string>\n</dict>\n</plist>\n",
+        xml_escape(display_name),
+        xml_escape(display_name),
+        xml_escape(bundle_id),
+        xml_escape(version)
+    )
+}
+
+#[allow(dead_code)]
+fn mac_launcher_script(ow_path: &Path, package_name: &str) -> String {
+    format!(
+        "#!/bin/sh\nexec {} launch {} \"$@\"\n",
+        sh_quote(&ow_path.to_string_lossy()),
+        sh_quote(package_name)
+    )
+}
+
+#[cfg(unix)]
+fn make_executable(path: &Path) {
+    use std::os::unix::fs::PermissionsExt;
+    let _ = std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755));
+}
+
+#[cfg(target_os = "linux")]
+fn linux_desktop_dir(home: &Path) -> PathBuf {
+    if let Ok(text) = std::fs::read_to_string(home.join(".config").join("user-dirs.dirs")) {
+        for line in text.lines() {
+            let line = line.trim();
+            if let Some(rest) = line.strip_prefix("XDG_DESKTOP_DIR=") {
+                let value = rest.trim().trim_matches('"');
+                if let Some(relative) = value.strip_prefix("$HOME/") {
+                    return home.join(relative);
+                }
+                if value == "$HOME" {
+                    return home.to_path_buf();
+                }
+                if !value.is_empty() && !value.starts_with('$') {
+                    return PathBuf::from(value);
+                }
+            }
+        }
+    }
+    home.join("Desktop")
+}
+
+#[cfg(target_os = "linux")]
+fn install_linux_icon(
+    home: &Path,
+    desktop_dir: &Path,
+    exe: &Path,
+    package_dir: &Path,
+    name: &str,
+    display_name: &str,
+    comment: &str,
+) -> Result<DesktopIconOutcome, String> {
+    let slug = desktop_slug(name);
+    let apps_dir = home.join(".local").join("share").join("applications");
+    let icon_dir = home
+        .join(".local")
+        .join("share")
+        .join("icons")
+        .join("hicolor")
+        .join("scalable")
+        .join("apps");
+    let png_dir = home
+        .join(".local")
+        .join("share")
+        .join("icons")
+        .join("hicolor")
+        .join("256x256")
+        .join("apps");
+    std::fs::create_dir_all(&apps_dir)
+        .map_err(|error| format!("could not create {}: {error}", apps_dir.display()))?;
+    std::fs::create_dir_all(&icon_dir)
+        .map_err(|error| format!("could not create {}: {error}", icon_dir.display()))?;
+    std::fs::create_dir_all(&png_dir)
+        .map_err(|error| format!("could not create {}: {error}", png_dir.display()))?;
+    let svg_path = icon_dir.join(format!("openwork-{slug}.svg"));
+    let png_path = png_dir.join(format!("openwork-{slug}.png"));
+    std::fs::write(&svg_path, APP_ICON_SVG)
+        .map_err(|error| format!("could not write {}: {error}", svg_path.display()))?;
+    std::fs::write(&png_path, APP_ICON_PNG)
+        .map_err(|error| format!("could not write {}: {error}", png_path.display()))?;
+    let display = desktop_app_display(display_name, name);
+    let exec_line = format!(
+        "{} launch {}",
+        desktop_exec_quote(&exe.to_string_lossy()),
+        desktop_slug(name)
+    );
+    let content = desktop_file_content(&display, comment, &exec_line, package_dir, &svg_path);
+    let menu_path = apps_dir.join(format!("openwork-{slug}.desktop"));
+    std::fs::write(&menu_path, &content)
+        .map_err(|error| format!("could not write {}: {error}", menu_path.display()))?;
+    make_executable(&menu_path);
+    let mut lines = vec![format!("desktop icon: {}", menu_path.display())];
+    let mut message = String::new();
+    let desktop_path = desktop_dir.join(format!("openwork-{slug}.desktop"));
+    let desktop_result =
+        std::fs::create_dir_all(desktop_dir).and_then(|_| std::fs::write(&desktop_path, &content));
+    match desktop_result {
+        Ok(()) => {
+            make_executable(&desktop_path);
+            lines.push(format!("desktop icon: {}", desktop_path.display()));
+            let _ = std::process::Command::new("gio")
+                .arg("set")
+                .arg(&desktop_path)
+                .args(["metadata::trusted", "true"])
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null())
+                .status();
+        }
+        Err(error) => {
+            message = format!(
+                "The app menu entry is ready, but the Desktop copy failed ({}: {error}). Copy {} to your Desktop folder and allow launching.",
+                desktop_path.display(),
+                menu_path.display()
+            );
+        }
+    }
+    let _ = std::process::Command::new("update-desktop-database")
+        .arg(&apps_dir)
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status();
+    Ok(DesktopIconOutcome { lines, message })
+}
+
+#[cfg(target_os = "windows")]
+const WINDOWS_SHORTCUT_SCRIPT: &str = r#"$ErrorActionPreference = 'Stop'
+$shell = New-Object -ComObject WScript.Shell
+foreach ($dir in @([Environment]::GetFolderPath('Desktop'), [Environment]::GetFolderPath('Programs'))) {
+  if ([string]::IsNullOrWhiteSpace($dir)) { continue }
+  New-Item -ItemType Directory -Force -Path $dir | Out-Null
+  $path = Join-Path $dir ($env:OW_SHORTCUT_NAME + '.lnk')
+  $shortcut = $shell.CreateShortcut($path)
+  $shortcut.TargetPath = $env:OW_SHORTCUT_TARGET
+  $shortcut.Arguments = $env:OW_SHORTCUT_ARGS
+  $shortcut.WorkingDirectory = $env:OW_SHORTCUT_DIR
+  $shortcut.IconLocation = $env:OW_SHORTCUT_ICON
+  $shortcut.Description = $env:OW_SHORTCUT_DESC
+  $shortcut.Save()
+  Write-Output $path
+}"#;
+
+#[cfg(target_os = "windows")]
+const WINDOWS_REMOVE_SCRIPT: &str = r#"$ErrorActionPreference = 'SilentlyContinue'
+foreach ($dir in @([Environment]::GetFolderPath('Desktop'), [Environment]::GetFolderPath('Programs'))) {
+  if ([string]::IsNullOrWhiteSpace($dir)) { continue }
+  $path = Join-Path $dir ($env:OW_SHORTCUT_NAME + '.lnk')
+  if (Test-Path $path) {
+    Remove-Item -Force $path
+    Write-Output $path
+  }
+}"#;
+
+#[cfg(target_os = "windows")]
+fn create_desktop_icon(
+    package_dir: &Path,
+    name: &str,
+    display_name: &str,
+    comment: &str,
+    _version: &str,
+) -> DesktopIconOutcome {
+    let exe = match std::env::current_exe() {
+        Ok(path) => path,
+        Err(error) => {
+            return DesktopIconOutcome::unavailable(format!(
+                "Could not find ow.exe for the shortcut: {error}. Create a shortcut to ow.exe with `launch {name}` by hand."
+            ))
+        }
+    };
+    let base = std::env::var_os("LOCALAPPDATA")
+        .map(PathBuf::from)
+        .or_else(dirs_home)
+        .unwrap_or_else(std::env::temp_dir);
+    let icon_dir = base.join("OpenWork").join("icons");
+    if let Err(error) = std::fs::create_dir_all(&icon_dir) {
+        return DesktopIconOutcome::unavailable(format!(
+            "Could not create {}: {error}. Create a shortcut to ow.exe with `launch {name}` by hand.",
+            icon_dir.display()
+        ));
+    }
+    let icon_path = icon_dir.join(format!("openwork-{}.ico", desktop_slug(name)));
+    if let Err(error) = std::fs::write(&icon_path, APP_ICON_ICO) {
+        return DesktopIconOutcome::unavailable(format!(
+            "Could not write {}: {error}. Create a shortcut to ow.exe with `launch {name}` by hand.",
+            icon_path.display()
+        ));
+    }
+    let display = desktop_app_display(display_name, name);
+    let output = std::process::Command::new("powershell")
+        .args([
+            "-NoProfile",
+            "-NonInteractive",
+            "-ExecutionPolicy",
+            "Bypass",
+            "-Command",
+            WINDOWS_SHORTCUT_SCRIPT,
+        ])
+        .env("OW_SHORTCUT_NAME", &display)
+        .env("OW_SHORTCUT_TARGET", &exe)
+        .env("OW_SHORTCUT_ARGS", format!("launch {name}"))
+        .env("OW_SHORTCUT_DIR", package_dir)
+        .env("OW_SHORTCUT_ICON", &icon_path)
+        .env("OW_SHORTCUT_DESC", comment)
+        .output();
+    match output {
+        Ok(output) if output.status.success() => {
+            let lines: Vec<String> = String::from_utf8_lossy(&output.stdout)
+                .lines()
+                .map(|line| line.trim().to_owned())
+                .filter(|line| !line.is_empty())
+                .map(|line| format!("desktop shortcut: {line}"))
+                .collect();
+            if lines.is_empty() {
+                DesktopIconOutcome::unavailable(format!(
+                    "Windows did not create the shortcut. Create a shortcut to {} with arguments `launch {name}` on the Desktop.",
+                    exe.display()
+                ))
+            } else {
+                DesktopIconOutcome {
+                    lines,
+                    message: "You can pin the new OpenWork shortcut from the Start Menu.".to_owned(),
+                }
+            }
+        }
+        Ok(output) => DesktopIconOutcome::unavailable(format!(
+            "Windows could not create the shortcut ({}). Create a shortcut to {} with arguments `launch {name}` on the Desktop.",
+            String::from_utf8_lossy(&output.stderr).trim(),
+            exe.display()
+        )),
+        Err(error) => DesktopIconOutcome::unavailable(format!(
+            "PowerShell is not available ({error}). Create a shortcut to {} with arguments `launch {name}` on the Desktop.",
+            exe.display()
+        )),
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn create_desktop_icon(
+    package_dir: &Path,
+    name: &str,
+    display_name: &str,
+    comment: &str,
+    version: &str,
+) -> DesktopIconOutcome {
+    let _ = (package_dir, comment);
+    let home = match dirs_home() {
+        Some(home) => home,
+        None => {
+            return DesktopIconOutcome::unavailable(format!(
+                "Could not find the home folder. Choose `ow launch {name}` from a terminal."
+            ))
+        }
+    };
+    let exe = match std::env::current_exe() {
+        Ok(path) => path,
+        Err(error) => {
+            return DesktopIconOutcome::unavailable(format!(
+                "Could not find the ow binary: {error}. Choose `ow launch {name}` from a terminal."
+            ))
+        }
+    };
+    let desktop_dir = home.join("Desktop");
+    if let Err(error) = std::fs::create_dir_all(&desktop_dir) {
+        return DesktopIconOutcome::unavailable(format!(
+            "Could not create {}: {error}. Choose `ow launch {name}` from a terminal.",
+            desktop_dir.display()
+        ));
+    }
+    let display = desktop_app_display(display_name, name);
+    let bundle = desktop_dir.join(format!("{display}.app"));
+    let _ = std::fs::remove_dir_all(&bundle);
+    let contents = bundle.join("Contents");
+    let macos_dir = contents.join("MacOS");
+    let resources = contents.join("Resources");
+    if let Err(error) =
+        std::fs::create_dir_all(&macos_dir).and_then(|_| std::fs::create_dir_all(&resources))
+    {
+        return DesktopIconOutcome::unavailable(format!(
+            "Could not create the app bundle at {}: {error}. Choose `ow launch {name}` from a terminal.",
+            bundle.display()
+        ));
+    }
+    let plist = mac_info_plist(&display, version, &mac_bundle_id(name));
+    let launcher = mac_launcher_script(&exe, name);
+    let write_result = std::fs::write(contents.join("Info.plist"), plist)
+        .and_then(|_| std::fs::write(macos_dir.join("launcher"), launcher))
+        .and_then(|_| std::fs::write(resources.join("icon.icns"), APP_ICON_ICNS));
+    if let Err(error) = write_result {
+        return DesktopIconOutcome::unavailable(format!(
+            "Could not write the app bundle at {}: {error}. Choose `ow launch {name}` from a terminal.",
+            bundle.display()
+        ));
+    }
+    make_executable(&macos_dir.join("launcher"));
+    DesktopIconOutcome {
+        lines: vec![format!("desktop icon: {}", bundle.display())],
+        message: "The first start can ask for confirmation in Finder: right-click the icon and choose Open."
+            .to_owned(),
+    }
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "windows", target_os = "macos")))]
+fn create_desktop_icon(
+    _package_dir: &Path,
+    name: &str,
+    _display_name: &str,
+    _comment: &str,
+    _version: &str,
+) -> DesktopIconOutcome {
+    DesktopIconOutcome::unavailable(format!(
+        "Automatic desktop icons are not available on this system. Run `ow launch {name}` from a terminal."
+    ))
+}
+
+#[cfg(target_os = "linux")]
+fn create_desktop_icon(
+    package_dir: &Path,
+    name: &str,
+    display_name: &str,
+    comment: &str,
+    _version: &str,
+) -> DesktopIconOutcome {
+    let home = match dirs_home() {
+        Some(home) => home,
+        None => {
+            return DesktopIconOutcome::unavailable(format!(
+                "Could not find the home folder. The app menu entry was not created; run `ow launch {name}` from a terminal."
+            ))
+        }
+    };
+    let exe = match std::env::current_exe() {
+        Ok(path) => path,
+        Err(error) => {
+            return DesktopIconOutcome::unavailable(format!(
+                "Could not find the ow binary: {error}. The app menu entry was not created; run `ow launch {name}` from a terminal."
+            ))
+        }
+    };
+    let desktop_dir = linux_desktop_dir(&home);
+    match install_linux_icon(
+        &home,
+        &desktop_dir,
+        &exe,
+        package_dir,
+        name,
+        display_name,
+        comment,
+    ) {
+        Ok(outcome) => outcome,
+        Err(error) => DesktopIconOutcome::unavailable(format!(
+            "Could not create the desktop icon: {error}. Run `ow launch {name}` from a terminal."
+        )),
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn remove_linux_icon(home: &Path, name: &str) -> Vec<String> {
+    let slug = desktop_slug(name);
+    let apps_dir = home.join(".local").join("share").join("applications");
+    let desktop_dir = linux_desktop_dir(home);
+    let icon_dir = home
+        .join(".local")
+        .join("share")
+        .join("icons")
+        .join("hicolor")
+        .join("scalable")
+        .join("apps");
+    let png_dir = home
+        .join(".local")
+        .join("share")
+        .join("icons")
+        .join("hicolor")
+        .join("256x256")
+        .join("apps");
+    let mut lines = Vec::new();
+    for path in [
+        apps_dir.join(format!("openwork-{slug}.desktop")),
+        desktop_dir.join(format!("openwork-{slug}.desktop")),
+        icon_dir.join(format!("openwork-{slug}.svg")),
+        png_dir.join(format!("openwork-{slug}.png")),
+    ] {
+        if std::fs::remove_file(&path).is_ok() {
+            lines.push(format!("removed desktop icon: {}", path.display()));
+        }
+    }
+    let _ = std::process::Command::new("update-desktop-database")
+        .arg(&apps_dir)
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status();
+    lines
+}
+
+#[cfg(target_os = "linux")]
+fn remove_desktop_icon(name: &str, _display_name: &str) -> DesktopIconOutcome {
+    let Some(home) = dirs_home() else {
+        return DesktopIconOutcome::unavailable("");
+    };
+    DesktopIconOutcome {
+        lines: remove_linux_icon(&home, name),
+        message: String::new(),
+    }
+}
+
+#[cfg(target_os = "windows")]
+fn remove_desktop_icon(name: &str, display_name: &str) -> DesktopIconOutcome {
+    let display = desktop_app_display(display_name, name);
+    let icon_path = std::env::var_os("LOCALAPPDATA")
+        .map(PathBuf::from)
+        .or_else(dirs_home)
+        .map(|base| base.join("OpenWork").join("icons"))
+        .map(|dir| dir.join(format!("openwork-{}.ico", desktop_slug(name))));
+    let mut lines = Vec::new();
+    if let Ok(output) = std::process::Command::new("powershell")
+        .args([
+            "-NoProfile",
+            "-NonInteractive",
+            "-ExecutionPolicy",
+            "Bypass",
+            "-Command",
+            WINDOWS_REMOVE_SCRIPT,
+        ])
+        .env("OW_SHORTCUT_NAME", &display)
+        .output()
+    {
+        for line in String::from_utf8_lossy(&output.stdout).lines() {
+            let line = line.trim();
+            if !line.is_empty() {
+                lines.push(format!("removed desktop shortcut: {line}"));
+            }
+        }
+    }
+    if let Some(path) = icon_path {
+        if std::fs::remove_file(&path).is_ok() {
+            lines.push(format!("removed desktop icon: {}", path.display()));
+        }
+    }
+    DesktopIconOutcome {
+        lines,
+        message: String::new(),
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn remove_desktop_icon(name: &str, display_name: &str) -> DesktopIconOutcome {
+    let Some(home) = dirs_home() else {
+        return DesktopIconOutcome::unavailable("");
+    };
+    let display = desktop_app_display(display_name, name);
+    let bundle = home.join("Desktop").join(format!("{display}.app"));
+    if std::fs::remove_dir_all(&bundle).is_ok() {
+        DesktopIconOutcome {
+            lines: vec![format!("removed desktop icon: {}", bundle.display())],
+            message: String::new(),
+        }
+    } else {
+        DesktopIconOutcome {
+            lines: Vec::new(),
+            message: String::new(),
+        }
+    }
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "windows", target_os = "macos")))]
+fn remove_desktop_icon(_name: &str, _display_name: &str) -> DesktopIconOutcome {
+    DesktopIconOutcome::unavailable("")
 }
 
 fn safe_package_path(relative: &str) -> bool {
@@ -726,8 +1417,15 @@ fn uninstall_package(name: &str) -> Result<i32, String> {
         ));
         return Ok(1);
     }
+    let manifest = std::fs::read_to_string(dir.join("package.toml")).unwrap_or_default();
+    let kind = manifest_field(&manifest, "kind");
+    let display_name = manifest_field(&manifest, "display_name");
     std::fs::remove_dir_all(&dir)
         .map_err(|error| format!("could not remove {}: {error}", dir.display()))?;
+    if kind == "gui" {
+        let outcome = remove_desktop_icon(name, &display_name);
+        report_desktop_icon(&outcome);
+    }
     note(format_args!("uninstalled `{name}`"));
     Ok(0)
 }
@@ -966,7 +1664,7 @@ fn completions_command(shell: &str) -> Result<i32, String> {
 const BASH_COMPLETION: &str = r#"# bash completion for ow
 _ow() {
   local cur="${COMP_WORDS[COMP_CWORD]}"
-  local commands="run check verify info new compile fmt clean install installed uninstall completions languages doctor"
+  local commands="run check verify info new compile fmt clean install installed uninstall launch completions languages doctor"
   if [[ $COMP_CWORD -eq 1 ]]; then
     COMPREPLY=( $(compgen -W "$commands --version --help" -- "$cur") )
     return 0
@@ -998,6 +1696,7 @@ _ow() {
     'install:Install package'
     'installed:List installed packages'
     'uninstall:Remove package'
+    'launch:Run an installed package'
     'completions:Print completion script'
     'languages:List languages'
     'doctor:Check tools'
@@ -1009,7 +1708,7 @@ compdef _ow ow
 
 const FISH_COMPLETION: &str = r#"# fish completion for ow
 complete -c ow -f
-complete -c ow -n '__fish_use_subcommand' -a 'run check verify info new compile fmt clean install installed uninstall completions languages doctor'
+complete -c ow -n '__fish_use_subcommand' -a 'run check verify info new compile fmt clean install installed uninstall launch completions languages doctor'
 complete -c ow -n '__fish_seen_subcommand_from info verify check fmt' -l json
 complete -c ow -n '__fish_seen_subcommand_from doctor' -l json -l lang -l allow-missing
 complete -c ow -n '__fish_seen_subcommand_from languages' -l json -l wide
@@ -6028,11 +6727,21 @@ fn print_command_help(command: &str) {
             "ow install <name>\n\
              ow install --list\n\
              \n\
-             Install a package from the OpenWork packages repository.\n\
+             Install a package from the OpenWork packages repository. GUI packages also get\n\
+             a desktop icon (Linux, Windows and macOS).\n\
              \n\
              Example:\n\
              ow install hello\n\
+             ow install rust-gui\n\
              ow install --list\n"
+        }
+        "launch" => {
+            "ow launch <name>\n\
+             \n\
+             Run an installed package. GUI packages refresh their desktop icon first.\n\
+             \n\
+             Example:\n\
+             ow launch rust-gui\n"
         }
         "config" => {
             "ow config path\n\
@@ -6083,6 +6792,7 @@ USAGE:\n\
   ow install --upgrade <name>           Reinstall if the repo version is newer\n\
   ow installed [--json]                 List installed packages\n\
   ow uninstall <name>                   Remove an installed package\n\
+  ow launch <name>                      Run an installed package and refresh its desktop icon\n\
   ow completions <shell>                Print a completion script (bash, zsh, fish)\n\
   ow config path                        Print the config file path\n\
   ow config show                        Print effective config values and sources\n\
@@ -6133,11 +6843,124 @@ mod tests {
     }
     use super::{
         acquire_build_lock_with_timeout, build_needed, checked_exit_code, create_project,
+        desktop_app_display, desktop_exec_quote, desktop_file_content, desktop_slug,
         doctor_command, doctor_entries, doctor_json, doctor_status, execute, format_file,
-        format_source, is_main_method_line, java_main_class, parse_let, parse_run_options,
-        print_command_help, project_name, prune_stale_cache, quote_wrapper, report,
-        validate_extension, write_atomic, write_build_stamp, DoctorEntry, RunOptions, LANGUAGES,
+        format_source, is_main_method_line, java_main_class, mac_bundle_id, mac_info_plist,
+        mac_launcher_script, manifest_field, parse_let, parse_run_options, print_command_help,
+        project_name, prune_stale_cache, quote_wrapper, report, validate_extension, write_atomic,
+        write_build_stamp, DoctorEntry, RunOptions, LANGUAGES,
     };
+
+    #[test]
+    fn desktop_names_and_slugs_are_safe() {
+        assert_eq!(desktop_slug("rust-gui"), "rust-gui");
+        assert_eq!(desktop_slug("bad name/yes"), "bad-name-yes");
+        assert_eq!(
+            desktop_app_display("OpenWork Atelier", "rust-gui"),
+            "OpenWork Atelier"
+        );
+        assert_eq!(desktop_app_display("", "rust-gui"), "OpenWork Rust Gui");
+        assert_eq!(mac_bundle_id("rust-gui"), "dev.openwork.package.rust-gui");
+    }
+
+    #[test]
+    fn desktop_entry_quotes_paths_and_has_palette_icon() {
+        assert_eq!(desktop_exec_quote("/opt/my apps/ow"), "\"/opt/my apps/ow\"");
+        assert_eq!(
+            desktop_exec_quote("/a/$b/`c`/\\d/\"e\""),
+            "\"/a/\\$b/\\`c\\`/\\\\d/\\\"e\\\"\""
+        );
+        let content = desktop_file_content(
+            "OpenWork Atelier",
+            "A paint window",
+            "\"/opt/ow\" launch rust-gui",
+            Path::new("/home/demo/.openwork/packages/rust-gui"),
+            Path::new("/home/demo/.local/share/icons/openwork-rust-gui.svg"),
+        );
+        assert!(content.contains("Name=OpenWork Atelier\n"));
+        assert!(content.contains("Exec=\"/opt/ow\" launch rust-gui\n"));
+        assert!(content.contains("Path=/home/demo/.openwork/packages/rust-gui\n"));
+        assert!(content.contains("Terminal=false\n"));
+        assert!(content.contains("Icon=/home/demo/.local/share/icons/openwork-rust-gui.svg\n"));
+    }
+
+    #[test]
+    fn mac_bundle_escapes_plist_and_quotes_launcher() {
+        let plist = mac_info_plist("A & B <C>", "1.2.3", "dev.openwork.package.test");
+        assert!(plist.contains("<string>A &amp; B &lt;C&gt;</string>"));
+        assert!(plist.contains("<string>1.2.3</string>"));
+        let script = mac_launcher_script(Path::new("/opt/my ow/ow"), "rust-gui");
+        assert!(script.starts_with("#!/bin/sh\n"));
+        assert!(script.contains("exec '/opt/my ow/ow' launch 'rust-gui' \"$@\"\n"));
+    }
+
+    #[test]
+    fn manifest_reads_kind_and_display_name() {
+        let manifest = "name = \"rust-gui\"\nversion = \"1.0.0\"\nkind = \"gui\"\ndisplay_name = \"OpenWork Atelier\"\n";
+        assert_eq!(manifest_field(manifest, "kind"), "gui");
+        assert_eq!(manifest_field(manifest, "display_name"), "OpenWork Atelier");
+        assert_eq!(manifest_field(manifest, "missing"), "");
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn linux_desktop_icon_is_created_and_removed() {
+        use super::{install_linux_icon, remove_linux_icon};
+        let root =
+            std::env::temp_dir().join(format!("openwork-desktop-icon-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let home = root.join("home");
+        let desktop = home.join("Desktop");
+        let pkg = home.join(".openwork/packages/rust-gui");
+        std::fs::create_dir_all(&pkg).unwrap();
+        let exe = root.join("bin/ow");
+        std::fs::create_dir_all(exe.parent().unwrap()).unwrap();
+        std::fs::write(&exe, "#!/bin/sh\n").unwrap();
+        let outcome = install_linux_icon(
+            &home,
+            &desktop,
+            &exe,
+            &pkg,
+            "rust-gui",
+            "OpenWork Atelier",
+            "OpenWork Atelier paint window",
+        )
+        .unwrap();
+        let menu = home.join(".local/share/applications/openwork-rust-gui.desktop");
+        let desktop_file = desktop.join("openwork-rust-gui.desktop");
+        let svg = home.join(".local/share/icons/hicolor/scalable/apps/openwork-rust-gui.svg");
+        let png = home.join(".local/share/icons/hicolor/256x256/apps/openwork-rust-gui.png");
+        assert!(menu.is_file());
+        assert!(desktop_file.is_file());
+        assert!(svg.is_file());
+        assert!(png.is_file());
+        assert!(outcome
+            .lines
+            .iter()
+            .any(|line| line.contains("openwork-rust-gui.desktop")));
+        let content = std::fs::read_to_string(&desktop_file).unwrap();
+        assert!(content.contains("Name=OpenWork Atelier"));
+        assert!(content.contains("launch rust-gui"));
+        let svg_text = std::fs::read_to_string(&svg).unwrap();
+        assert!(svg_text.contains("#B4553A"));
+        assert!(svg_text.contains("#D3913C"));
+        assert!(svg_text.contains("#5B7A52"));
+        assert!(std::fs::read(&png).unwrap().starts_with(b"\x89PNG"));
+        let removed = remove_linux_icon(&home, "rust-gui");
+        assert!(!removed.is_empty());
+        assert!(!menu.exists());
+        assert!(!desktop_file.exists());
+        assert!(!svg.exists());
+        assert!(!png.exists());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn launch_rejects_an_invalid_name() {
+        let error = execute(&["launch".to_owned(), "bad/name".to_owned()]).unwrap_err();
+        assert!(error.contains("invalid package name"));
+        assert_eq!(execute(&["launch".to_owned(), "--help".to_owned()]), Ok(0));
+    }
     #[cfg(unix)]
     use super::{collect_sources, signal_name, status_code};
     use std::path::Path;

@@ -4,6 +4,7 @@ use std::fs;
 use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager};
@@ -25,11 +26,15 @@ struct CommandResult {
     success: bool,
 }
 
-#[derive(Serialize)]
+static ROOT_GRANTED: AtomicBool = AtomicBool::new(false);
+
+#[derive(Serialize, Clone, Debug, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 struct RootStatus {
     android: bool,
     root: bool,
+    state: String,
+    su_path: Option<String>,
     detail: String,
 }
 
@@ -66,6 +71,8 @@ struct SystemStatus {
     platform: String,
     android: bool,
     root: bool,
+    root_state: String,
+    root_su_path: Option<String>,
     root_detail: String,
     ow_path: Option<String>,
     ow_version: Option<String>,
@@ -394,14 +401,199 @@ fn shell_line(program: &str, args: &[String], cwd: Option<&Path>, colors: bool) 
     line
 }
 
+const SU_CANDIDATES: &[&str] = &[
+    "/system/bin/su",
+    "/system/xbin/su",
+    "/sbin/su",
+    "/su/bin/su",
+    "/debug_ramdisk/su",
+    "/data/adb/magisk/su",
+];
+
+fn find_su_in(candidates: &[PathBuf]) -> Option<PathBuf> {
+    candidates
+        .iter()
+        .find(|path| executable_file(path))
+        .cloned()
+}
+
+fn find_su() -> Option<PathBuf> {
+    let mut candidates: Vec<PathBuf> = SU_CANDIDATES.iter().map(PathBuf::from).collect();
+    if let Some(found) = find_in_path("su") {
+        if !candidates.contains(&found) {
+            candidates.insert(0, found);
+        }
+    }
+    find_su_in(&candidates)
+}
+
+fn parse_root_identity(success: bool, text: &str) -> &'static str {
+    if success && text.contains("uid=0") {
+        "granted"
+    } else {
+        "denied"
+    }
+}
+
+fn root_detail_for(state: &str, su_path: Option<&Path>) -> String {
+    let su_label = su_path
+        .map(|path| format!(" ({})", path.display()))
+        .unwrap_or_default();
+    match state {
+        "not-needed" => "Root is not needed on this system.".to_string(),
+        "not-installed" => "Root is not available. Install Magisk or another su manager if you want root shell commands. OpenWork works without root.".to_string(),
+        "available" => format!(
+            "Root tools found{su_label}. Request root access to run shell commands as root."
+        ),
+        "granted" => format!(
+            "Root access granted{su_label}. Shell commands, compilers and Termux tools run as on Linux."
+        ),
+        _ => format!(
+            "Root access was denied{su_label}. Allow OpenWork Launcher in Magisk, then request again. OpenWork works without root."
+        ),
+    }
+}
+
+fn root_probe_inner(android: bool, su: Option<PathBuf>, allow_prompt: bool) -> RootStatus {
+    if !android {
+        return RootStatus {
+            android: false,
+            root: true,
+            state: "not-needed".to_string(),
+            su_path: None,
+            detail: root_detail_for("not-needed", None),
+        };
+    }
+    let Some(su) = su else {
+        ROOT_GRANTED.store(false, Ordering::SeqCst);
+        return RootStatus {
+            android: true,
+            root: false,
+            state: "not-installed".to_string(),
+            su_path: None,
+            detail: root_detail_for("not-installed", None),
+        };
+    };
+    let su_text = Some(su.display().to_string());
+    if !allow_prompt {
+        let granted = ROOT_GRANTED.load(Ordering::SeqCst);
+        let state = if granted { "granted" } else { "available" };
+        return RootStatus {
+            android: true,
+            root: granted,
+            state: state.to_string(),
+            su_path: su_text,
+            detail: root_detail_for(state, Some(&su)),
+        };
+    }
+    let output = Command::new(&su)
+        .arg("-c")
+        .arg("id")
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .output();
+    match output {
+        Ok(output) => {
+            let text = format!(
+                "{}{}",
+                String::from_utf8_lossy(&output.stdout),
+                String::from_utf8_lossy(&output.stderr)
+            );
+            let state = parse_root_identity(output.status.success(), &text);
+            ROOT_GRANTED.store(state == "granted", Ordering::SeqCst);
+            RootStatus {
+                android: true,
+                root: state == "granted",
+                state: state.to_string(),
+                su_path: su_text,
+                detail: root_detail_for(state, Some(&su)),
+            }
+        }
+        Err(error) => {
+            ROOT_GRANTED.store(false, Ordering::SeqCst);
+            RootStatus {
+                android: true,
+                root: false,
+                state: "denied".to_string(),
+                su_path: su_text,
+                detail: format!(
+                    "Could not start su ({}): {error}. Check Magisk and try again. OpenWork works without root.",
+                    su.display()
+                ),
+            }
+        }
+    }
+}
+
+fn root_status_for_platform(android: bool, allow_prompt: bool) -> RootStatus {
+    root_probe_inner(
+        android,
+        if android { find_su() } else { None },
+        allow_prompt,
+    )
+}
+
+fn root_env_prefix() -> String {
+    let mut prefix = String::new();
+    for key in ["HOME", "TMPDIR"] {
+        if let Ok(value) = env::var(key) {
+            if !value.is_empty() {
+                prefix.push_str(&format!("export {key}={}; ", quote(&value)));
+            }
+        }
+    }
+    prefix.push_str("export PATH=\"/data/data/com.termux/files/usr/bin:$PATH\"; ");
+    prefix
+}
+
+fn root_shell_line(program: &str, args: &[String], cwd: Option<&Path>, colors: bool) -> String {
+    format!(
+        "{}{}",
+        root_env_prefix(),
+        shell_line(program, args, cwd, colors)
+    )
+}
+
+fn shell_command(command: &str, cwd: Option<&Path>) -> Command {
+    #[cfg(target_os = "windows")]
+    let mut cmd = {
+        let mut cmd = Command::new("cmd");
+        cmd.args(["/C", command]);
+        cmd
+    };
+    #[cfg(not(target_os = "windows"))]
+    let mut cmd = {
+        let mut cmd = Command::new("sh");
+        cmd.arg("-c").arg(command);
+        cmd
+    };
+    if let Some(dir) = cwd {
+        cmd.current_dir(dir);
+    }
+    cmd.env("NO_COLOR", "1");
+    cmd
+}
+
 fn build_command(
     program: &str,
     args: &[String],
     cwd: Option<&Path>,
-    _android: bool,
-    _root: bool,
+    android: bool,
+    root: bool,
     colors: bool,
 ) -> Result<Command, String> {
+    if android && root {
+        let su = find_su().ok_or_else(|| {
+            "Root is not available. Install Magisk or another su manager, or run without root."
+                .to_string()
+        })?;
+        let line = root_shell_line(program, args, cwd, colors);
+        let mut cmd = Command::new(su);
+        cmd.arg("-c").arg(line);
+        cmd.stdin(Stdio::null());
+        return Ok(cmd);
+    }
     let mut cmd = Command::new(program);
     cmd.args(args);
     if let Some(dir) = cwd {
@@ -434,8 +626,10 @@ fn run_capture(program: &str, args: &[String], android: bool, root: bool) -> Opt
         }
     }
     let mut cmd = if android {
-        let mut cmd = Command::new("su");
-        cmd.arg("-c").arg(shell_line(program, args, None, false));
+        let su = find_su().unwrap_or_else(|| PathBuf::from("su"));
+        let mut cmd = Command::new(su);
+        cmd.arg("-c")
+            .arg(root_shell_line(program, args, None, false));
         cmd
     } else {
         let mut cmd = Command::new(program);
@@ -505,41 +699,11 @@ fn stream_command(
 }
 
 fn check_root_inner() -> RootStatus {
-    if !is_android() {
-        return RootStatus {
-            android: false,
-            root: true,
-            detail: "Root is not needed on this system.".to_string(),
-        };
-    }
-    match Command::new("su").args(["-c", "id"]).output() {
-        Ok(output) => {
-            let text = format!(
-                "{}{}",
-                String::from_utf8_lossy(&output.stdout),
-                String::from_utf8_lossy(&output.stderr)
-            );
-            if output.status.success() && text.contains("uid=0") {
-                RootStatus {
-                    android: true,
-                    root: true,
-                    detail: "Root access granted.".to_string(),
-                }
-            } else {
-                RootStatus {
-                    android: true,
-                    root: false,
-                    detail: "Root access was not granted. Magisk should allow it.".to_string(),
-                }
-            }
-        }
-        Err(_) => RootStatus {
-            android: true,
-            root: false,
-            detail: "su was not found. Install Magisk and allow root for OpenWork Launcher."
-                .to_string(),
-        },
-    }
+    root_status_for_platform(is_android(), false)
+}
+
+fn request_root_inner() -> RootStatus {
+    root_status_for_platform(is_android(), true)
 }
 
 fn resolve_ow(app: &AppHandle, configured: &str, android: bool, root: bool) -> Option<String> {
@@ -712,6 +876,11 @@ async fn check_root() -> Result<RootStatus, String> {
 }
 
 #[tauri::command]
+async fn request_root() -> Result<RootStatus, String> {
+    Ok(request_root_inner())
+}
+
+#[tauri::command]
 async fn load_state(app: AppHandle) -> Result<String, String> {
     let dir = app
         .path()
@@ -775,15 +944,7 @@ async fn system_status(
     default_language: String,
 ) -> Result<SystemStatus, String> {
     let android = is_android();
-    let root_status = if android {
-        RootStatus {
-            android: true,
-            root: false,
-            detail: "Root is optional on Android; the launcher uses its bundled CLI.".to_string(),
-        }
-    } else {
-        check_root_inner()
-    };
+    let root_status = check_root_inner();
     let root = root_status.root;
     let ow = resolve_ow(&app, &ow_path, android, root);
     let mut ow_version: Option<String> = None;
@@ -883,6 +1044,8 @@ async fn system_status(
         platform: env::consts::OS.to_string(),
         android,
         root,
+        root_state: root_status.state,
+        root_su_path: root_status.su_path,
         root_detail: root_status.detail,
         ow_path: ow,
         ow_version,
@@ -1241,9 +1404,31 @@ async fn run_ow(
     args: Vec<String>,
     cwd: Option<String>,
     colors: bool,
+    use_root: Option<bool>,
 ) -> Result<CommandResult, String> {
     let android = is_android();
-    let root = if android { false } else { check_root_inner().root };
+    let wanted_root = use_root.unwrap_or(false) && android;
+    let mut root = wanted_root;
+    if wanted_root {
+        if find_su().is_none() {
+            emit_line(
+                &app,
+                &task_id,
+                "stderr",
+                "Root is not available; running ow without root.".to_string(),
+            );
+            root = false;
+        } else if !ROOT_GRANTED.load(Ordering::SeqCst) {
+            emit_line(
+                &app,
+                &task_id,
+                "stderr",
+                "Root access is not granted; running ow without root. Request root access first."
+                    .to_string(),
+            );
+            root = false;
+        }
+    }
     let ow = resolve_ow(&app, &ow_path, android, root).ok_or_else(|| {
         "ow was not found. Install the CLI from Settings, or set the ow path in Settings."
             .to_string()
@@ -1257,6 +1442,47 @@ async fn run_ow(
         .filter(|value| !value.trim().is_empty())
         .map(PathBuf::from);
     let cmd = build_command(&ow, &full_args, cwd_path.as_deref(), android, root, colors)?;
+    stream_command(&app, &task_id, cmd)
+}
+
+#[tauri::command]
+async fn run_shell(
+    app: AppHandle,
+    task_id: String,
+    command: String,
+    cwd: Option<String>,
+    use_root: bool,
+) -> Result<CommandResult, String> {
+    let trimmed = command.trim();
+    if trimmed.is_empty() {
+        return Err("Type a command to run.".to_string());
+    }
+    let android = is_android();
+    let cwd_path = cwd
+        .filter(|value| !value.trim().is_empty())
+        .map(PathBuf::from)
+        .or_else(|| if android { home_dir(&app) } else { None });
+    let cmd = if use_root && android {
+        let su = find_su().ok_or_else(|| {
+            "Root is not available. Install Magisk or another su manager, or run the command without root.".to_string()
+        })?;
+        let status = request_root_inner();
+        if !status.root {
+            return Err(format!("Root access was not granted. {}", status.detail));
+        }
+        let mut line = String::new();
+        if let Some(dir) = &cwd_path {
+            line.push_str(&format!("cd {} && ", quote(&dir.to_string_lossy())));
+        }
+        line.push_str(&root_env_prefix());
+        line.push_str(trimmed);
+        let mut cmd = Command::new(su);
+        cmd.arg("-c").arg(line);
+        cmd.stdin(Stdio::null());
+        cmd
+    } else {
+        shell_command(trimmed, cwd_path.as_deref())
+    };
     stream_command(&app, &task_id, cmd)
 }
 
@@ -1398,9 +1624,12 @@ async fn run_install(
         }
         "runtime" => {
             if android {
-                let packages = termux_packages(&default_language.trim().to_lowercase()).ok_or_else(|| {
-                    format!("Automatic install is not available for {default_language} on Android.")
-                })?;
+                let packages = termux_packages(&default_language.trim().to_lowercase())
+                    .ok_or_else(|| {
+                        format!(
+                            "Automatic install is not available for {default_language} on Android."
+                        )
+                    })?;
                 let check = run_capture(
                     "sh",
                     &[
@@ -1418,7 +1647,8 @@ async fn run_install(
                         "export PREFIX=\"{prefix}\"; export HOME=\"{home}\"; export PATH=\"{prefix}/bin:$PATH\"; pkg install -y {}",
                         packages.join(" ")
                     );
-                    let mut cmd = Command::new("su");
+                    let su = find_su().unwrap_or_else(|| PathBuf::from("su"));
+                    let mut cmd = Command::new(su);
                     cmd.arg("-c").arg(line);
                     return stream_command(&app, &task_id, cmd);
                 }
@@ -1471,6 +1701,7 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             check_root,
+            request_root,
             load_state,
             save_state,
             system_status,
@@ -1478,6 +1709,7 @@ pub fn run() {
             inspect_project,
             list_packages,
             run_ow,
+            run_shell,
             run_install
         ])
         .run(tauri::generate_context!())
@@ -1486,7 +1718,83 @@ pub fn run() {
 
 #[cfg(test)]
 mod tests {
-    use super::executable_file;
+    use super::{
+        executable_file, find_su_in, parse_root_identity, quote, root_detail_for, root_probe_inner,
+        root_shell_line, shell_line,
+    };
+    use std::path::Path;
+
+    #[test]
+    fn root_identity_parsing_accepts_only_uid_zero() {
+        assert_eq!(
+            parse_root_identity(true, "uid=0(root) gid=0(root) groups=0(root)\n"),
+            "granted"
+        );
+        assert_eq!(parse_root_identity(true, "uid=2000(shell)"), "denied");
+        assert_eq!(parse_root_identity(false, "uid=0(root)"), "denied");
+        assert_eq!(parse_root_identity(false, "permission denied"), "denied");
+    }
+
+    #[test]
+    fn root_probe_without_su_falls_back_to_not_installed() {
+        let status = root_probe_inner(true, None, false);
+        assert!(status.android);
+        assert!(!status.root);
+        assert_eq!(status.state, "not-installed");
+        assert!(status.detail.contains("works without root"));
+        let desktop = root_probe_inner(false, None, false);
+        assert!(!desktop.android);
+        assert!(desktop.root);
+        assert_eq!(desktop.state, "not-needed");
+    }
+
+    #[test]
+    fn root_probe_sees_available_su_without_prompting() {
+        let directory =
+            std::env::temp_dir().join(format!("openwork-launcher-su-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&directory);
+        std::fs::create_dir_all(&directory).unwrap();
+        let fake_su = directory.join("su");
+        std::fs::write(&fake_su, "#!/bin/sh\n").unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&fake_su, std::fs::Permissions::from_mode(0o644)).unwrap();
+            assert!(find_su_in(&[fake_su.clone()]).is_none());
+            std::fs::set_permissions(&fake_su, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        assert_eq!(find_su_in(&[fake_su.clone()]), Some(fake_su.clone()));
+        let status = root_probe_inner(true, Some(fake_su), false);
+        assert_eq!(status.state, "available");
+        assert!(!status.root);
+        assert!(status.detail.contains("Request root access"));
+        let _ = std::fs::remove_dir_all(&directory);
+    }
+
+    #[test]
+    fn shell_quoting_handles_spaces_and_quotes() {
+        assert_eq!(quote("plain"), "'plain'");
+        assert_eq!(quote("it's here"), "'it'\\''s here'");
+        let args = vec!["run".to_string(), "my app.ow".to_string()];
+        assert_eq!(
+            shell_line("ow", &args, Some(Path::new("/tmp/my dir")), false),
+            "cd '/tmp/my dir' && NO_COLOR=1 'ow' 'run' 'my app.ow'"
+        );
+        assert!(shell_line("ow", &args, None, true).starts_with("CLICOLOR_FORCE=1 'ow'"));
+    }
+
+    #[test]
+    fn root_shell_line_includes_termux_path_and_quotes_command() {
+        let args = vec!["echo".to_string(), "a 'b'".to_string()];
+        let line = root_shell_line("/system/bin/ow", &args, None, false);
+        assert!(line.contains("export PATH=\"/data/data/com.termux/files/usr/bin:$PATH\";"));
+        assert!(line.ends_with(&format!(
+            "NO_COLOR=1 {} 'echo' {}",
+            quote("/system/bin/ow"),
+            quote("a 'b'")
+        )));
+        assert!(root_detail_for("denied", None).contains("works without root"));
+    }
 
     #[test]
     fn path_lookup_requires_an_executable_file() {

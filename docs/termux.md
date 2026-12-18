@@ -38,6 +38,11 @@ all four Android ABIs and run `.ow` apps without root or Termux. The Launcher
 downloads the same direct CLI binaries from the latest GitHub Release in
 Settings and keeps the framework bundled with `ow`.
 
+If the phone is rooted with Magisk, the Launcher can also request root and run
+shell commands, compilers and Termux tools as root. See
+[android-root.md](android-root.md) for the Magisk steps, the Terminal page in
+the Launcher and what changes when root is granted or denied.
+
 ## Extra packages for interpreters
 
 Install only the ones you need:

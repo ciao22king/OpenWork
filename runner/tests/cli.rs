@@ -537,6 +537,23 @@ fn installed_reads_a_temporary_home() {
 }
 
 #[test]
+fn launch_missing_package_exits_one_with_message() {
+    let directory = temporary("openwork-cli-launch-test");
+    let output = Command::new(env!("CARGO_BIN_EXE_ow"))
+        .args(["launch", "demo"])
+        .env("HOME", &directory)
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(1));
+    assert!(stderr(&output).contains("not installed"));
+    let help = ow(&["launch", "--help"]);
+    assert!(help.status.success());
+    assert!(stdout(&help).contains("ow launch"));
+    let _ = std::fs::remove_dir_all(&directory);
+}
+
+#[test]
 fn config_path_and_show_work_on_missing_file() {
     let directory = temporary("openwork-cli-config-test");
     let output = Command::new(env!("CARGO_BIN_EXE_ow"))

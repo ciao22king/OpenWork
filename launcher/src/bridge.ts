@@ -11,6 +11,7 @@ import type {
   RootStatus,
   RunInstallArgs,
   RunOwArgs,
+  RunShellArgs,
   SystemStatus,
 } from "./types";
 
@@ -147,6 +148,8 @@ function mockSystemStatus(defaultLanguage: string): Promise<SystemStatus> {
     platform: "linux",
     android: false,
     root: true,
+    rootState: "not-needed",
+    rootSuPath: null,
     rootDetail: "Root is not needed on this system.",
     owPath: "/home/demo/.local/bin/ow",
     owVersion: "ow 0.0.2 (build 1)",
@@ -348,7 +351,24 @@ export const api = {
   checkRoot(): Promise<RootStatus> {
     return isTauri
       ? invoke<RootStatus>("check_root")
-      : Promise.resolve({ android: false, root: true, detail: "" });
+      : Promise.resolve({
+          android: false,
+          root: true,
+          state: "not-needed",
+          suPath: null,
+          detail: "Root is not needed on this system.",
+        });
+  },
+  requestRoot(): Promise<RootStatus> {
+    return isTauri
+      ? invoke<RootStatus>("request_root")
+      : Promise.resolve({
+          android: false,
+          root: true,
+          state: "not-needed",
+          suPath: null,
+          detail: "Root is not needed on this system.",
+        });
   },
   systemStatus(owPath: string, defaultLanguage: string): Promise<SystemStatus> {
     return isTauri
@@ -375,6 +395,21 @@ export const api = {
       args: args.args,
       cwd: args.cwd,
       colors: args.colors,
+      useRoot: Boolean(args.useRoot),
+    });
+  },
+  runShell(args: RunShellArgs): Promise<CommandResult> {
+    if (!isTauri) {
+      return mockStreamLines(args.taskId, [
+        [120, "stdout", `$ ${args.command}`],
+        [160, "stdout", "OpenWork demo shell: command finished."],
+      ]).then(() => ({ code: 0, success: true }));
+    }
+    return invoke<CommandResult>("run_shell", {
+      taskId: args.taskId,
+      command: args.command,
+      cwd: args.cwd,
+      useRoot: args.useRoot,
     });
   },
   runInstall(args: RunInstallArgs): Promise<CommandResult> {
