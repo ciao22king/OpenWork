@@ -26,6 +26,15 @@ winget install Ciao22king.OpenWork
 The manifest in `packaging/winget` tracks the 0.0.2 direct
 `ow-windows-x64.exe` asset.
 
+## Scoop (Windows)
+
+```powershell
+scoop install https://raw.githubusercontent.com/ciao22king/OpenWork/main/packaging/scoop/openwork.json
+```
+
+The manifest in `packaging/scoop` tracks the 0.0.2 direct
+`ow-windows-x64.exe` asset.
+
 ## Homebrew (macOS and Linux)
 
 ```sh
@@ -38,6 +47,8 @@ brew install openwork
 ```sh
 curl -fsSL https://raw.githubusercontent.com/ciao22king/OpenWork/main/scripts/termux-install.sh | sh
 ```
+
+The script installs `ow-android-aarch64` from the latest release.
 
 ## Build from source
 

@@ -6,8 +6,7 @@ Installers:
   - Architecture: x64
     InstallerType: portable
     InstallerUrl: https://github.com/ciao22king/OpenWork/releases/download/v0.0.2/ow-windows-x64.exe
-    # Updated with the published asset hash after the release build.
-    InstallerSha256: 0000000000000000000000000000000000000000000000000000000000000000
+    InstallerSha256: 160107FB815D3514D3F040897C2ABB299DC0865478C0A424A150AE9AA987A68C
     Commands:
       - ow
 ManifestType: installer

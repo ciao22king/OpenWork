@@ -1,0 +1,18 @@
+{
+  "version": "0.0.2",
+  "description": "Cross-platform .ow app runner",
+  "homepage": "https://github.com/ciao22king/OpenWork",
+  "license": "Apache-2.0",
+  "architecture": {
+    "64bit": {
+      "url": "https://github.com/ciao22king/OpenWork/releases/download/v0.0.2/ow-windows-x64.exe",
+      "hash": "160107fb815d3514d3f040897c2abb299dc0865478c0a424a150ae9aa987a68c"
+    }
+  },
+  "bin": [
+    [
+      "ow-windows-x64.exe",
+      "ow"
+    ]
+  ]
+}
