@@ -17,7 +17,7 @@ clear message naming the tool to install.
 
 A project declares its kind in `openwork.toml`:
 
-```
+```toml
 kind = "gui"
 ```
 

@@ -1,22 +1,4 @@
-eprintln!("\u{1b}[31mow:\u{1b}[0m {message}");  # internal: color wrapper, not a user-facing error
-eprintln!("ow: {message}");  # internal: color wrapper, not a user-facing error
-eprintln!("fetching manifest for `{name}`...");  # internal: progress/success/debug/color wrapper, not a user-facing error
-eprintln!("downloading `{entry}`...");  # internal: progress/success/debug/color wrapper, not a user-facing error
-eprintln!("installed `{name}` {} to {}", version, target_dir.display());  # internal: progress/success/debug/color wrapper, not a user-facing error
-eprintln!("  {}", description);  # internal: progress/success/debug/color wrapper, not a user-facing error
-eprintln!("  by {}", author);  # internal: progress/success/debug/color wrapper, not a user-facing error
-eprintln!("  {}", homepage);  # internal: progress/success/debug/color wrapper, not a user-facing error
-eprintln!("running `{}`...", entry);  # internal: progress/success/debug/color wrapper, not a user-facing error
-eprintln!("fetching package list...");  # internal: progress/success/debug/color wrapper, not a user-facing error
-eprintln!("no packages found");  # internal: progress/success/debug/color wrapper, not a user-facing error
-eprintln!("no packages installed");  # internal: progress/success/debug/color wrapper, not a user-facing error
-eprintln!("uninstalled `{name}`");  # internal: progress/success/debug/color wrapper, not a user-facing error
-eprintln!("already up to date");  # internal: progress/success/debug/color wrapper, not a user-facing error
-eprintln!("elapsed: {} ms", start.elapsed().as_millis());  # internal: progress/success/debug/color wrapper, not a user-facing error
-eprintln!("working directory: {}", project_dir.display());  # internal: progress/success/debug/color wrapper, not a user-facing error
-eprintln!("command: {:?}", command);  # internal: progress/success/debug/color wrapper, not a user-facing error
-Ok(_) => eprintln!("warning: `{tool}` returned an error; run it manually"),  # internal: progress/success/debug/color wrapper, not a user-facing error
-                Err(error) => eprintln!("warning: could not run `{tool}`: {error}"),  # internal: progress/success/debug/color wrapper, not a user-facing error
-            eprintln!("note: lsregister is missing; open the app bundle once to register it");  # internal: progress/success/debug/color wrapper, not a user-facing error
-                eprintln!("note: reg.exe is missing or failed: {error}");  # internal: progress/success/debug/color wrapper, not a user-facing error
-                eprintln!("manual step: create HKCU\\Software\\Classes\\.ow with default value OpenWork.ow");  # internal: progress/success/debug/color wrapper, not a user-facing error
+# Internal stderr helpers, not user-facing errors. The allowlist keeps only
+# these wrappers; every error message goes through user_error or
+# user_error_message, and progress lines go through `note`.
+eprintln!("{message}");  # internal: `note` helper, not a user-facing error

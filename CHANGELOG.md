@@ -1,5 +1,57 @@
 # Changelog
 
+## 0.0.2 - 2026-12-18
+
+OpenWork 0.0.2 is the second public release. It ships the signed Android
+Launcher APK for version 0.0.2 (versionCode 2), direct CLI binaries for every
+supported platform, and the desktop packages.
+
+### Fixes in 0.0.2
+
+- `setup.sh` detects Termux from `HOME` (and the Termux prefix) even when
+  `OW_PREFIX` is not set, so an Android phone downloads `ow-android-aarch64`
+  instead of falling back to a source build. `arm64` is accepted as an alias
+  of `aarch64`.
+- `scripts/termux-install.sh` replaces an existing `ow` that does not run,
+  even without `--update`, and refuses to stop on a broken binary. It also
+  finds the temporary folder when `PREFIX` is unset.
+- `ow` reads `kind` from `openwork.toml` only for a real `kind` key: comment
+  lines such as `# kind = "gui"` and keys such as `kindness` no longer select
+  the GUI kind. Inline comments after the value are accepted.
+- The Launcher ignores files on `PATH` that are not executable on Unix, so a
+  non-executable `ow` cannot hide a working installation.
+- `scripts/check-repo-text.sh` reads the inline language matrices from
+  `ci.yml`, skips the localized Launcher UI strings, and passes again. The
+  broken links to the old language document name in `README.md` and
+  `CHANGELOG.md` now point to `docs/language.md`.
+- `markdownlint-cli2` now reports no errors and fails the Documents job when a
+  document regresses. Long lines in the language table and the changelog are
+  configured as allowed; bare URLs and fenced code blocks were fixed.
+- The legacy raw-string allowlists are gone: the Rust allowlist shrank from
+  171 lines to 0 (errors go through `user_error` or `user_error_message`,
+  progress lines through `note`) and the Go allowlist from 25 lines to 0
+  (through `userError`). The stale `go/raw_allowlist.txt` was removed.
+- CI and the Release workflow use fewer macOS jobs (one consolidated CI macOS
+  job and one macOS job that builds both x64 and arm64 CLI binaries), so
+  GitHub no longer cancels queued macOS jobs. New automatic tests cover the
+  setup and Termux installers, the Launcher executable check, and the project
+  kind parser.
+
+### Version and packaging for 0.0.2
+
+- `ow`, the Go translator, the framework, the Launcher desktop app, and the
+  Android Launcher use version 0.0.2; the Android Launcher uses versionCode 2.
+- The Android APK keeps the same release keystore and signing configuration,
+  `minSdk 24`, `targetSdk 37`, and the bundled `libow.so` and
+  `libow_translate.so` for all four ABIs, aligned to 16 KB pages.
+- The winget manifest points to version 0.0.2 and the direct
+  `ow-windows-x64.exe` release asset.
+- The release assets keep the same names with version 0.0.2:
+  `openwork-launcher-0.0.2-universal-release.apk`,
+  `openwork-launcher-0.0.2-aarch64-release.apk`, `ow-linux-x64`,
+  `ow-windows-x64.exe`, `ow-macos-x64`, `ow-macos-arm64`,
+  `ow-android-aarch64`, and the four desktop packages. No CLI zip is published.
+
 ## Unreleased
 
 ### Added
@@ -60,7 +112,7 @@
 - CI: new jobs for the minimum Rust version, the documents, the workflows and scripts, security, coverage, the C core, the language matrix (one job per language), the end-to-end delivery scenario, and parallel runs with cache invalidation.
 - CI: `cargo llvm-cov` and `go test -coverprofile` fail below 95% of the lines or statements and upload their reports.
 - CI: the language jobs run `ow new`, `ow compile`, `ow run` with arguments, an app that exits with 7, a broken `.ow` file and a missing tool, each in its own job, so a broken language is visible in the job name.
-- `doc_examples_compile_and_run` now reads `README.md`, `CHANGELOG.md` and every document in `docs/`, not only `docs/linguaggio.md`.
+- `doc_examples_compile_and_run` now reads `README.md`, `CHANGELOG.md` and every document in `docs/`, not only `docs/language.md`.
 - `runner/tests/docs.rs` runs the README commands and compares the output that `docs/examples.md` promises.
 - `c/tests/logic_test.c` tests the numeric core and runs under the address and undefined-behavior sanitizers in CI.
 - CI: on Ubuntu the versions of Python, Node.js, Ruby, PHP, JDK, Go, C, C++, Rust, and Bash are printed before the tests.

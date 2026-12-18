@@ -53,9 +53,13 @@ failed.
   two FFI modules. The library denies `unwrap`, `expect` and `panic!`.
 - `Minimum Rust version`: builds and tests with the `rust-version` declared in
   `Cargo.toml`, and checks that this file names the same version.
-- `Test (Linux, macOS, Windows)`: `cargo test --workspace --all-features` plus
+- `Test (Linux, Windows)`: `cargo test --workspace --all-features` plus
   the command-line and certificate tests. On Linux a warning fails the build
   and every language tool must be present.
+- `macOS tests and builds`: one job on `macos-latest` runs the workspace tests,
+  the Python, Rust, Go and Swift projects, the Swift integration tests, the
+  end-to-end test, the release binary, and `setup.sh`. One job keeps GitHub from
+  cancelling extra macOS jobs that wait in the queue.
 - `Test order and repetition`: runs the tests one at a time, then repeats the
   build-lock and cache tests five times.
 - `Coverage`: `cargo llvm-cov` and `go test -coverprofile` must stay above the
@@ -69,8 +73,8 @@ failed.
 - `Language <name>`: one job for each of the nineteen languages. Each job
   installs its tool, then runs `ow new`, `ow compile`, `ow run` with arguments,
   an app that exits with 7, a broken `.ow` file and a missing tool. Dart and
-  Kotlin run in `Language SDK` because their downloads are large; Swift runs on
-  macOS in the language matrix and in `Language Swift (Linux)`.
+  Kotlin run in `Language SDK` because their downloads are large; Swift runs in
+  `Language Swift (Linux)` and in the `macOS tests and builds` job.
 - `End to end`: a folder name with spaces, brackets and non-ASCII text, a
   compile, a run, a move of the whole folder, a run from the cache, a recompile,
   a deleted project and an exit code.
@@ -78,20 +82,24 @@ failed.
   project, two projects at the same time, and cache invalidation after an edit.
 - `Documents`: compiles and runs every `ow` block in `README.md`, `docs/*.md`
   and `CHANGELOG.md`, runs the README commands, compares the output promised in
-  `docs/examples.md`, and checks that every language has a README row and a CI
-  job. A word list catches Italian text in the tracked files.
+  `docs/examples.md`, checks that every language has a README row and a CI job,
+  and runs `markdownlint-cli2` as a blocking check. A word list catches Italian
+  text in the tracked files.
 - `Workflows and scripts`: `actionlint`, `yamllint`, `shellcheck -S warning`,
+  tests for `setup.sh` and `scripts/termux-install.sh`, `scripts/check-repo-text.sh`,
   a parse of every `.ps1`, and a check that no action follows a moving branch.
 - `Security and dependencies`: `cargo deny check` (licenses, advisories,
   duplicates, sources), `cargo audit`, and `gitleaks`.
-- `Release build`: `cargo build --release` on Linux, macOS and Windows, a run of
-  the binary, a check of its shared libraries, and the binary as an artifact.
-  No tag and no release are created.
-- `Setup script`: runs `setup.sh` and `setup.ps1` and calls the installed `ow`.
+- `Release build`: `cargo build --release` on Linux and Windows, a run of the
+  binary, a check of its shared libraries, and the binary as an artifact. The
+  macOS release build runs in `macOS tests and builds`. No tag and no release
+  are created.
+- `Setup script`: runs `setup.sh` on Linux and `setup.ps1` on Windows and calls
+  the installed `ow`; macOS runs `setup.sh` in `macOS tests and builds`.
 
-Only these steps report without blocking: `staticcheck`, `markdownlint`, and
-`test-order` keeps the full suite. A missing tool is not silent: on Linux and
-macOS `OW_REQUIRE_TOOLS` turns a skipped language test into a failure.
+Only `staticcheck` reports without blocking; `markdownlint` fails the job when
+a document has an error. A missing tool is not silent: on Linux and macOS
+`OW_REQUIRE_TOOLS` turns a skipped language test into a failure.
 
 ## Install
 
@@ -200,23 +208,23 @@ file.
 Language | Startup file | What must be installed | Tested in CI
 --- | --- | ---
 Python | `main.py`, `__main__.py`, or the only `.py` file | Python 3 | yes
-JavaScript | `main.js`, `index.js`, `app.js`, or the only `.js` file | Node.js (`brew install node` or https://nodejs.org/) | yes
+JavaScript | `main.js`, `index.js`, `app.js`, or the only `.js` file | Node.js (`brew install node` or <https://nodejs.org/>) | yes
 TypeScript | `main.ts`, `index.ts`, `app.ts`, or the only `.ts` file | Node.js + tsc (`npm install -g typescript`) | yes
-Ruby | `main.rb`, `app.rb`, or the only `.rb` file | Ruby (`brew install ruby`, `apt-get install ruby`, https://www.ruby-lang.org/) | yes
-Perl | `main.pl`, `app.pl`, or the only `.pl` file | Perl (`apt-get install perl`, `brew install perl`, https://www.perl.org/) | yes
-PHP | `main.php`, `index.php`, or the only `.php` file | PHP (`brew install php`, `apt-get install php-cli`, https://www.php.net/downloads) | yes
-Java | `Main.java` with `public static void main`, or the only `.java` with `main` | JDK (`brew install openjdk`, `apt-get install default-jdk`, https://adoptium.net/) | yes
-Kotlin | `Main.kt`, `main.kt`, or the only `.kt` file | Kotlin (`brew install kotlin`, SDKMAN, https://kotlinlang.org/docs/command-line.html) | yes (separate job)
-C# | a `.csproj` file (required) | .NET SDK (`brew install dotnet`, `apt-get install dotnet-sdk-8.0`, https://dotnet.microsoft.com/download) | yes
-Swift | `main.swift`, or the only `.swift` file | Swift (Xcode Command Line Tools on macOS, https://swift.org/install/ on Linux) | yes (macOS, separate Linux job)
-Dart | `main.dart`, `bin/main.dart`, or the only `.dart` file | Dart (https://dart.dev/get-dart) | yes (separate job)
-Go | `main.go` with `package main`, or the only `.go` file | Go (`https://go.dev/dl/`) | yes
+Ruby | `main.rb`, `app.rb`, or the only `.rb` file | Ruby (`brew install ruby`, `apt-get install ruby`, <https://www.ruby-lang.org/>) | yes
+Perl | `main.pl`, `app.pl`, or the only `.pl` file | Perl (`apt-get install perl`, `brew install perl`, <https://www.perl.org/>) | yes
+PHP | `main.php`, `index.php`, or the only `.php` file | PHP (`brew install php`, `apt-get install php-cli`, <https://www.php.net/downloads>) | yes
+Java | `Main.java` with `public static void main`, or the only `.java` with `main` | JDK (`brew install openjdk`, `apt-get install default-jdk`, <https://adoptium.net/>) | yes
+Kotlin | `Main.kt`, `main.kt`, or the only `.kt` file | Kotlin (`brew install kotlin`, SDKMAN, <https://kotlinlang.org/docs/command-line.html>) | yes (separate job)
+C# | a `.csproj` file (required) | .NET SDK (`brew install dotnet`, `apt-get install dotnet-sdk-8.0`, <https://dotnet.microsoft.com/download>) | yes
+Swift | `main.swift`, or the only `.swift` file | Swift (Xcode Command Line Tools on macOS, <https://swift.org/install/> on Linux) | yes (macOS, separate Linux job)
+Dart | `main.dart`, `bin/main.dart`, or the only `.dart` file | Dart (<https://dart.dev/get-dart>) | yes (separate job)
+Go | `main.go` with `package main`, or the only `.go` file | Go (`<https://go.dev/dl/>`) | yes
 C | `main.c`, or the only `.c` file | a C compiler (`cc`, or `CC`) | yes
 C++ | `main.cpp`, `main.cc`, `main.cxx`, or the only C++ source | a C++ compiler (`c++`, or `CXX`) | yes
-Rust | `Cargo.toml`, or the only `.rs` file | Rust (`rustup`, https://rustup.rs/) | yes
-Lua | `main.lua`, `init.lua`, or the only `.lua` file | Lua (`brew install lua`, `apt-get install lua5.4`, https://www.lua.org/) | yes
-R | `main.R`, `app.R`, or the only `.R`/`.r` file | R (`apt-get install r-base`, `brew install r`, https://cran.r-project.org/) | yes
-Elixir | `main.exs`, `app.exs`, or the only `.exs` file | Elixir (`apt-get install elixir`, `brew install elixir`, https://elixir-lang.org/install.html) | yes
+Rust | `Cargo.toml`, or the only `.rs` file | Rust (`rustup`, <https://rustup.rs/>) | yes
+Lua | `main.lua`, `init.lua`, or the only `.lua` file | Lua (`brew install lua`, `apt-get install lua5.4`, <https://www.lua.org/>) | yes
+R | `main.R`, `app.R`, or the only `.R`/`.r` file | R (`apt-get install r-base`, `brew install r`, <https://cran.r-project.org/>) | yes
+Elixir | `main.exs`, `app.exs`, or the only `.exs` file | Elixir (`apt-get install elixir`, `brew install elixir`, <https://elixir-lang.org/install.html>) | yes
 Shell | `main.sh`, `run.sh`, or the only `.sh` file | Bash (usually already installed) | yes
 
 Swift packages (`Package.swift`) are not supported: OpenWork runs a single
@@ -283,7 +291,7 @@ Try the included examples:
 
 ## `.ow` language
 
-The complete reference is in [docs/linguaggio.md](docs/linguaggio.md): variables, types, operators, statements, functions, `try`/`catch`, input/output, files, errors, and every built-in.
+The complete reference is in [docs/language.md](docs/language.md): variables, types, operators, statements, functions, `try`/`catch`, input/output, files, errors, and every built-in.
 
 A taste:
 
@@ -306,7 +314,7 @@ use openwork_framework::{compile, Runtime};
 
 let program = compile("print \"Hello from Rust\"")?;
 Runtime::default().execute(&program, &[], &mut std::io::stdout())?;
-# Ok::<(), Box<dyn std::error::Error>>(())
+# Ok::<(), Box<dyn std::error::Error>(())
 ```
 
 A Rust host can give `input()` its own reader with
@@ -364,7 +372,7 @@ The Go translator is now linked into the `ow` binary as a static C library
 (`.py`, `.rs`, `.go`, `.c`, `.cc`, `.cpp`, `.cxx`) and prints the generated
 OpenWork wrapper to stdout.
 
-```
+```text
 ow-translate --help      show usage and exit 0
 ow-translate --version   print the version and exit 0
 ```

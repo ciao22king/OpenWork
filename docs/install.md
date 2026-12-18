@@ -23,6 +23,9 @@ signed Android APKs (`openwork-launcher-<version>-universal-release.apk` and
 winget install Ciao22king.OpenWork
 ```
 
+The manifest in `packaging/winget` tracks the 0.0.2 direct
+`ow-windows-x64.exe` asset.
+
 ## Homebrew (macOS and Linux)
 
 ```sh

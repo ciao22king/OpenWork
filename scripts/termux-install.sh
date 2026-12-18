@@ -48,14 +48,14 @@ esac
 
 BIN="${PREFIX:-/data/data/com.termux/files/usr}/bin"
 TARGET="$BIN/ow"
-if [ "$UPDATE" = "0" ] && [ -x "$TARGET" ]; then
+if [ "$UPDATE" = "0" ] && [ -x "$TARGET" ] && "$TARGET" --version >/dev/null 2>&1; then
   echo "ow is already installed at $TARGET. Run with --update to download it again."
-  "$TARGET" --version || true
+  "$TARGET" --version
   exit 0
 fi
 
 URL="${OW_RELEASE_URL:-https://github.com/ciao22king/OpenWork/releases/latest/download}/$ASSET"
-TEMP=$(mktemp "${TMPDIR:-$PREFIX/tmp}/openwork-ow.XXXXXX")
+TEMP=$(mktemp "${TMPDIR:-${PREFIX:-/data/data/com.termux/files/usr}/tmp}/openwork-ow.XXXXXX")
 cleanup() {
   rm -f "$TEMP"
 }

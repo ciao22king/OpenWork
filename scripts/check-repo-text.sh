@@ -37,6 +37,8 @@ while IFS= read -r file; do
     *.png | *.jpg | *.jpeg | *.gif | *.ico | *.zip | *.gz | *.tar) continue ;;
     # These files hold the word lists themselves, so they are not text to check.
     scripts/check-repo-text.sh | scripts/ci-check-docs.sh) continue ;;
+    # The launcher shows Italian translations next to the English text.
+    launcher/src/main.ts | launcher/src/i18n.ts) continue ;;
   esac
   if printf '%s\n' "$file" | grep -Eiwq "$italian"; then
     echo "Italian word in a file name: $file"
@@ -81,7 +83,9 @@ for name in $langs; do
       grep -q '^  swift:' .github/workflows/ci.yml || fail "$name has no CI job"
       ;;
     *)
-      grep -qx "          - $key" .github/workflows/ci.yml ||
+      grep -oE 'lang: \[[^]]*\]' .github/workflows/ci.yml |
+        sed 's/lang: \[//; s/\]//; s/, /\n/g' |
+        grep -qx "$key" ||
         fail "$name has no entry in the languages matrix of the workflow"
       ;;
   esac

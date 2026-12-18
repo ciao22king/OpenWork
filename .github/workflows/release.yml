@@ -22,14 +22,6 @@ jobs:
             target: x86_64-unknown-linux-gnu
             asset: ow-linux-x64
             binary: ow
-          - os: macos-latest
-            target: x86_64-apple-darwin
-            asset: ow-macos-x64
-            binary: ow
-          - os: macos-latest
-            target: aarch64-apple-darwin
-            asset: ow-macos-arm64
-            binary: ow
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
     steps:
@@ -61,15 +53,7 @@ jobs:
         run: echo "C:/msys64/mingw64/bin" >> "$GITHUB_PATH"
       - name: Build
         shell: bash
-        run: |
-          if [[ "${{ matrix.target }}" == "x86_64-apple-darwin" ]]; then
-            export GOARCH=amd64
-            export CGO_ENABLED=1
-            export CC="clang -arch x86_64"
-          elif [[ "${{ matrix.target }}" == "aarch64-apple-darwin" ]]; then
-            export GOARCH=arm64
-          fi
-          cargo build --release -p openwork-runner --target ${{ matrix.target }}
+        run: cargo build --release -p openwork-runner --target ${{ matrix.target }}
       - name: Stage the binary
         shell: bash
         run: |
@@ -79,6 +63,51 @@ jobs:
         with:
           name: openwork-cli-${{ matrix.asset }}
           path: dist/${{ matrix.asset }}
+          if-no-files-found: error
+
+  macos:
+    name: macOS CLI (x64 and arm64)
+    # One macOS job builds both targets; queued macOS jobs can be cancelled.
+    runs-on: macos-latest
+    timeout-minutes: 60
+    steps:
+      - name: Checkout
+        shell: bash
+        run: |
+          git clone --depth 1 "https://github.com/${GITHUB_REPOSITORY}.git" .
+          git fetch --depth 1 origin "${GITHUB_REF}"
+          git checkout --force FETCH_HEAD
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-apple-darwin,aarch64-apple-darwin
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: cli-release-macos
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.22"
+          cache: false
+      - name: Build x86_64
+        shell: bash
+        run: |
+          set -eu
+          export GOARCH=amd64
+          export CGO_ENABLED=1
+          export CC="clang -arch x86_64"
+          cargo build --release -p openwork-runner --target x86_64-apple-darwin
+          mkdir -p dist
+          cp target/x86_64-apple-darwin/release/ow dist/ow-macos-x64
+      - name: Build arm64
+        shell: bash
+        run: |
+          set -eu
+          export GOARCH=arm64
+          cargo build --release -p openwork-runner --target aarch64-apple-darwin
+          cp target/aarch64-apple-darwin/release/ow dist/ow-macos-arm64
+      - uses: actions/upload-artifact@v4
+        with:
+          name: openwork-cli-macos
+          path: dist/*
           if-no-files-found: error
 
   android:
@@ -142,6 +171,7 @@ jobs:
   release:
     needs:
       - build
+      - macos
       - android
     runs-on: ubuntu-latest
     steps:

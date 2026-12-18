@@ -40,17 +40,22 @@ trap cleanup EXIT HUP INT TERM
 PREFIX=${OW_PREFIX:-$HOME/.local}
 BINDIR=$PREFIX/bin
 
+is_termux() {
+  case "${PREFIX:-}${HOME:-}" in
+    *com.termux*) return 0 ;;
+  esac
+  [ -d /data/data/com.termux/files/usr ]
+}
+
 detect_asset() {
   arch=$(uname -m)
-  case "${PREFIX:-}" in
-    *com.termux*)
-      case "$arch" in
-        aarch64) echo "ow-android-aarch64" ;;
-        *) echo "" ;;
-      esac
-      return 0
-      ;;
-  esac
+  if is_termux; then
+    case "$arch" in
+      aarch64|arm64) echo "ow-android-aarch64" ;;
+      *) echo "" ;;
+    esac
+    return 0
+  fi
   case "$(uname -s)" in
     Linux)
       case "$arch" in
@@ -146,10 +151,7 @@ if ! command -v cargo >/dev/null 2>&1 && [ -x "$HOME/.cargo/bin/cargo" ]; then
 fi
 
 TERMUX=0
-case "${PREFIX:-}" in
-  *com.termux*) TERMUX=1 ;;
-esac
-if [ "$TERMUX" = "0" ] && [ -d /data/data/com.termux/files/usr ]; then
+if is_termux; then
   TERMUX=1
 fi
 

@@ -98,8 +98,13 @@ grep -oE 'lang: \[[^]]*\]' .github/workflows/ci.yml |
 while IFS= read -r name; do
   id=$(lang_id "$name")
   [ -n "$id" ] || fail "the CI has no id for the language [$name]"
-  grep -qx "$id" "$WORK/jobs.txt" ||
-    fail "no CI job runs $name (expected the id $id in a lang matrix)"
+  if [ "$id" = "swift" ]; then
+    grep -q '^  swift:' .github/workflows/ci.yml ||
+      fail "no CI job runs $name (expected the swift job)"
+  else
+    grep -qx "$id" "$WORK/jobs.txt" ||
+      fail "no CI job runs $name (expected the id $id in a lang matrix)"
+  fi
   grep -q "^$name |" README.md ||
     fail "the README table has no row for $name"
 done <"$WORK/languages.txt"

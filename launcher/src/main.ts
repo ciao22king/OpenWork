@@ -287,7 +287,7 @@ function sidebarHtml(): string {
     </nav>
     <div class="sidebar-foot">
       ${sidebarStatusHtml()}
-      <div class="sidebar-credit">OpenWork Launcher <span>·</span> 0.0.1</div>
+      <div class="sidebar-credit">OpenWork Launcher <span>·</span> 0.0.2</div>
     </div>
   </aside>`;
 }
@@ -683,7 +683,7 @@ function settingsViewHtml(): string {
       : "";
 
   const frameworkSubtitle = frameworkOk
-    ? `<div class="kv"><span>${t("Version","Versione")}</span><code>${escapeHtml(status?.framework.version ?? "0.0.1")}</code></div>
+    ? `<div class="kv"><span>${t("Version","Versione")}</span><code>${escapeHtml(status?.framework.version ?? "0.0.2")}</code></div>
        <div class="kv"><span>${t("Source","Sorgente")}</span><code>${escapeHtml(status?.framework.sourcePath ?? "framework/")}</code></div>`
     : `<div class="kv"><span>${t("Status","Stato")}</span><span>${t("The framework is bundled with the ow CLI.","Il framework è incluso nella CLI ow.")}</span></div>`;
 

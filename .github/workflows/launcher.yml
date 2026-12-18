@@ -87,6 +87,10 @@ jobs:
       - name: Build the bundles
         working-directory: launcher
         run: npx tauri build --bundles "${{ matrix.bundles }}"
+      - name: Test the launcher library
+        if: matrix.name == 'linux'
+        working-directory: launcher/src-tauri
+        run: cargo test --release --lib
       - name: Upload the bundles
         uses: actions/upload-artifact@v4
         with:
@@ -228,7 +232,7 @@ jobs:
         shell: bash
         run: |
           set -eu
-          version="0.0.1"
+          version="0.0.2"
           if [ "${GITHUB_REF_TYPE:-}" = "tag" ]; then
             version="${GITHUB_REF_NAME#v}"
           fi
@@ -255,7 +259,7 @@ jobs:
               exit 1
             fi
             "$aapt" dump badging "$apk" > /tmp/badging.txt
-            grep -q "^package: name='dev.openwork.launcher' versionCode='1' versionName='0.0.1'" /tmp/badging.txt
+            grep -q "^package: name='dev.openwork.launcher' versionCode='2' versionName='0.0.2'" /tmp/badging.txt
             grep -q "minSdkVersion:'24'" /tmp/badging.txt
             grep -q "targetSdkVersion:'37'" /tmp/badging.txt
             if grep -q "application-debuggable" /tmp/badging.txt; then

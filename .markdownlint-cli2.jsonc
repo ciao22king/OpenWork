@@ -1,0 +1,7 @@
+{
+  // The language table and the changelog intentionally keep one line per item.
+  "config": {
+    "MD013": false,
+    "MD020": false
+  }
+}

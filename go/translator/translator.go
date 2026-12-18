@@ -124,11 +124,11 @@ func Generate(root string) (string, error) {
 			return nil
 		})
 		if hasEx {
-			return "", fmt.Errorf(
+			return "", userError(
 				"compiled .ex files are not supported; use an .exs script instead (e.g. main.exs)",
 			)
 		}
-		return "", fmt.Errorf(
+		return "", userError(
 			"no supported source files found in %s (supported: .py, .js, .ts, .rb, .pl, .php, .java, .kt, .cs, .swift, .dart, .go, .c, .cc, .cpp, .cxx, .rs, .lua, .r, .exs, .sh)",
 			root,
 		)
@@ -203,7 +203,7 @@ func decideForLanguage(root, language string, candidates []Source) (string, erro
 		if len(candidates) == 1 {
 			return candidates[0].Relative, nil
 		}
-		return "", fmt.Errorf(
+		return "", userError(
 			"cannot determine the startup file: several .py files and no main.py or __main__.py",
 		)
 	case "javascript":
@@ -217,7 +217,7 @@ func decideForLanguage(root, language string, candidates []Source) (string, erro
 		if len(candidates) == 1 {
 			return candidates[0].Relative, nil
 		}
-		return "", fmt.Errorf(
+		return "", userError(
 			"cannot determine the startup file: several .js files and no main.js, index.js or app.js",
 		)
 	case "typescript":
@@ -231,7 +231,7 @@ func decideForLanguage(root, language string, candidates []Source) (string, erro
 		if len(candidates) == 1 {
 			return candidates[0].Relative, nil
 		}
-		return "", fmt.Errorf(
+		return "", userError(
 			"cannot determine the startup file: several .ts files and no main.ts, index.ts or app.ts",
 		)
 	case "ruby":
@@ -245,7 +245,7 @@ func decideForLanguage(root, language string, candidates []Source) (string, erro
 		if len(candidates) == 1 {
 			return candidates[0].Relative, nil
 		}
-		return "", fmt.Errorf(
+		return "", userError(
 			"cannot determine the startup file: several .rb files and no main.rb or app.rb",
 		)
 	case "perl":
@@ -259,7 +259,7 @@ func decideForLanguage(root, language string, candidates []Source) (string, erro
 		if len(candidates) == 1 {
 			return candidates[0].Relative, nil
 		}
-		return "", fmt.Errorf(
+		return "", userError(
 			"cannot determine the startup file: several .pl files and no main.pl or app.pl",
 		)
 	case "php":
@@ -273,7 +273,7 @@ func decideForLanguage(root, language string, candidates []Source) (string, erro
 		if len(candidates) == 1 {
 			return candidates[0].Relative, nil
 		}
-		return "", fmt.Errorf(
+		return "", userError(
 			"cannot determine the startup file: several .php files and no main.php or index.php",
 		)
 	case "java":
@@ -296,11 +296,11 @@ func decideForLanguage(root, language string, candidates []Source) (string, erro
 			return mainFiles[0].Relative, nil
 		}
 		if len(mainFiles) == 0 {
-			return "", fmt.Errorf(
+			return "", userError(
 				"cannot determine the startup file: no .java file declares a static `main` method (public static void main or static void main)",
 			)
 		}
-		return "", fmt.Errorf(
+		return "", userError(
 			"cannot determine the startup file: several .java files declare a static `main` method; rename the entry file to Main.java",
 		)
 	case "kotlin":
@@ -314,7 +314,7 @@ func decideForLanguage(root, language string, candidates []Source) (string, erro
 		if len(candidates) == 1 {
 			return candidates[0].Relative, nil
 		}
-		return "", fmt.Errorf(
+		return "", userError(
 			"cannot determine the startup file: several .kt files and no Main.kt or main.kt",
 		)
 	case "csharp":
@@ -328,7 +328,7 @@ func decideForLanguage(root, language string, candidates []Source) (string, erro
 			}
 		}
 		if len(csprojFiles) == 0 {
-			return "", fmt.Errorf(
+			return "", userError(
 				"cannot determine the startup file: C# projects require a .csproj file; add one, for example with `dotnet new console`",
 			)
 		}
@@ -347,7 +347,7 @@ func decideForLanguage(root, language string, candidates []Source) (string, erro
 				return name, nil
 			}
 		}
-		return "", fmt.Errorf(
+		return "", userError(
 			"cannot determine the startup file: %d .csproj files (%s) and none is named like the folder %q; rename one to %s.csproj or keep a single .csproj",
 			len(csprojFiles), strings.Join(csprojFiles, ", "), folder, folder,
 		)
@@ -362,7 +362,7 @@ func decideForLanguage(root, language string, candidates []Source) (string, erro
 		if len(candidates) == 1 {
 			return candidates[0].Relative, nil
 		}
-		return "", fmt.Errorf(
+		return "", userError(
 			"cannot determine the startup file: several .swift files and no main.swift",
 		)
 	case "dart":
@@ -379,7 +379,7 @@ func decideForLanguage(root, language string, candidates []Source) (string, erro
 		if len(candidates) == 1 {
 			return candidates[0].Relative, nil
 		}
-		return "", fmt.Errorf(
+		return "", userError(
 			"cannot determine the startup file: several .dart files and no main.dart or bin/main.dart",
 		)
 	case "go":
@@ -394,7 +394,7 @@ func decideForLanguage(root, language string, candidates []Source) (string, erro
 				}
 				if strings.HasPrefix(strings.TrimSpace(string(content)), "package main") {
 					if _, err := os.Stat(filepath.Join(root, "go.mod")); err != nil {
-						return "", fmt.Errorf(
+						return "", userError(
 							"cannot determine the startup file: several .go files require a go.mod module",
 						)
 					}
@@ -402,7 +402,7 @@ func decideForLanguage(root, language string, candidates []Source) (string, erro
 				}
 			}
 		}
-		return "", fmt.Errorf(
+		return "", userError(
 			"cannot determine the startup file: several .go files without a main.go with `package main`",
 		)
 	case "c":
@@ -414,7 +414,7 @@ func decideForLanguage(root, language string, candidates []Source) (string, erro
 		if len(candidates) == 1 {
 			return candidates[0].Relative, nil
 		}
-		return "", fmt.Errorf(
+		return "", userError(
 			"cannot determine the startup file: several .c files and no main.c",
 		)
 	case "cpp":
@@ -428,7 +428,7 @@ func decideForLanguage(root, language string, candidates []Source) (string, erro
 		if len(candidates) == 1 {
 			return candidates[0].Relative, nil
 		}
-		return "", fmt.Errorf(
+		return "", userError(
 			"cannot determine the startup file: several C++ files and no main.cpp, main.cc or main.cxx",
 		)
 	case "rust":
@@ -438,7 +438,7 @@ func decideForLanguage(root, language string, candidates []Source) (string, erro
 		if len(candidates) == 1 {
 			return candidates[0].Relative, nil
 		}
-		return "", fmt.Errorf(
+		return "", userError(
 			"cannot determine the startup file: several .rs files and no Cargo.toml",
 		)
 	case "lua":
@@ -452,7 +452,7 @@ func decideForLanguage(root, language string, candidates []Source) (string, erro
 		if len(candidates) == 1 {
 			return candidates[0].Relative, nil
 		}
-		return "", fmt.Errorf(
+		return "", userError(
 			"cannot determine the startup file: several .lua files and no main.lua or init.lua",
 		)
 	case "r":
@@ -466,7 +466,7 @@ func decideForLanguage(root, language string, candidates []Source) (string, erro
 		if len(candidates) == 1 {
 			return candidates[0].Relative, nil
 		}
-		return "", fmt.Errorf(
+		return "", userError(
 			"cannot determine the startup file: several .R/.r files and no main.R or app.R",
 		)
 	case "elixir":
@@ -480,7 +480,7 @@ func decideForLanguage(root, language string, candidates []Source) (string, erro
 		if len(candidates) == 1 {
 			return candidates[0].Relative, nil
 		}
-		return "", fmt.Errorf(
+		return "", userError(
 			"cannot determine the startup file: several .exs files and no main.exs or app.exs",
 		)
 	case "shell":
@@ -494,7 +494,7 @@ func decideForLanguage(root, language string, candidates []Source) (string, erro
 		if len(candidates) == 1 {
 			return candidates[0].Relative, nil
 		}
-		return "", fmt.Errorf(
+		return "", userError(
 			"cannot determine the startup file: several .sh files and no main.sh or run.sh",
 		)
 	}
@@ -546,7 +546,7 @@ func Scan(root string) ([]Source, error) {
 		return nil, err
 	}
 	if !info.IsDir() {
-		return nil, fmt.Errorf("not a directory: %s", root)
+		return nil, userError("not a directory: %s", root)
 	}
 
 	var (

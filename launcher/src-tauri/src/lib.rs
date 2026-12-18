@@ -338,16 +338,33 @@ fn termux_packages(language: &str) -> Option<Vec<&'static str>> {
     }
 }
 
+fn executable_file(path: &Path) -> bool {
+    if !path.is_file() {
+        return false;
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::metadata(path)
+            .map(|metadata| metadata.permissions().mode() & 0o111 != 0)
+            .unwrap_or(false)
+    }
+    #[cfg(not(unix))]
+    {
+        true
+    }
+}
+
 fn find_in_path(name: &str) -> Option<PathBuf> {
     let path = env::var_os("PATH")?;
     for dir in env::split_paths(&path) {
         let candidate = dir.join(name);
-        if candidate.is_file() {
+        if executable_file(&candidate) {
             return Some(candidate);
         }
         if cfg!(target_os = "windows") {
             let exe = dir.join(format!("{name}.exe"));
-            if exe.is_file() {
+            if executable_file(&exe) {
                 return Some(exe);
             }
         }
@@ -1465,4 +1482,35 @@ pub fn run() {
         ])
         .run(tauri::generate_context!())
         .expect("error while running OpenWork Launcher");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::executable_file;
+
+    #[test]
+    fn path_lookup_requires_an_executable_file() {
+        let directory = std::env::temp_dir().join(format!(
+            "openwork-launcher-path-test-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&directory);
+        std::fs::create_dir_all(&directory).unwrap();
+        let file = directory.join("ow");
+        std::fs::write(&file, "#!/bin/sh\n").unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o644)).unwrap();
+            assert!(!executable_file(&file));
+            std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o755)).unwrap();
+            assert!(executable_file(&file));
+        }
+        #[cfg(not(unix))]
+        {
+            assert!(executable_file(&file));
+        }
+        assert!(!executable_file(&directory));
+        let _ = std::fs::remove_dir_all(&directory);
+    }
 }

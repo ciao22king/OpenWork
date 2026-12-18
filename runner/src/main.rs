@@ -44,9 +44,9 @@ fn main() -> ExitCode {
         Err(message) => {
             let message = message.strip_prefix("ow: ").unwrap_or(message.as_str());
             if color_enabled() {
-                eprintln!("\u{1b}[31mow:\u{1b}[0m {message}");
+                note(format_args!("\u{1b}[31mow:\u{1b}[0m {message}"));
             } else {
-                eprintln!("ow: {message}");
+                note(format_args!("ow: {message}"));
             }
             return ExitCode::FAILURE;
         }
@@ -56,9 +56,9 @@ fn main() -> ExitCode {
         Err(message) => {
             let message = message.strip_prefix("ow: ").unwrap_or(message.as_str());
             if color_enabled() {
-                eprintln!("\u{1b}[31mow:\u{1b}[0m {message}");
+                note(format_args!("\u{1b}[31mow:\u{1b}[0m {message}"));
             } else {
-                eprintln!("ow: {message}");
+                note(format_args!("ow: {message}"));
             }
             ExitCode::FAILURE
         }
@@ -72,9 +72,9 @@ fn exit_code(code: i32) -> ExitCode {
         Err(message) => {
             let message = message.strip_prefix("ow: ").unwrap_or(message.as_str());
             if color_enabled() {
-                eprintln!("\u{1b}[31mow:\u{1b}[0m {message}");
+                note(format_args!("\u{1b}[31mow:\u{1b}[0m {message}"));
             } else {
-                eprintln!("ow: {message}");
+                note(format_args!("ow: {message}"));
             }
             ExitCode::FAILURE
         }
@@ -102,7 +102,7 @@ fn status_code(status: &std::process::ExitStatus) -> i32 {
     }
     match signal_number(status) {
         Some(signal) => {
-            eprintln!(
+            note(format_args!(
                 "{}",
                 user_error(
                     "run",
@@ -113,14 +113,14 @@ fn status_code(status: &std::process::ExitStatus) -> i32 {
                     ),
                     &format!("reporting 128 + {} = {}", signal, 128 + signal)
                 )
-            );
+            ));
             128 + signal
         }
         None => {
-            eprintln!(
+            note(format_args!(
                 "{}",
                 user_error("run", "the app ended without an exit code", "reporting 1")
-            );
+            ));
             1
         }
     }
@@ -286,7 +286,10 @@ fn execute(args: &[String]) -> Result<i32, String> {
         [command, sub] if command == "config" && sub == "path" => config_path_cmd(),
         [command, sub] if command == "config" && sub == "show" => config_show(),
         [command] if command == "config" => {
-            eprintln!("{}", user_error("config", "usage", "ow config <path|show>"));
+            note(format_args!(
+                "{}",
+                user_error("config", "usage", "ow config <path|show>")
+            ));
             Ok(2)
         }
         [command] if command == "register" => register_command(),
@@ -373,18 +376,18 @@ fn install_package(name: &str) -> Result<i32, String> {
         "https://raw.githubusercontent.com/ciao22king/OpenWork/main/packages/{}/package.toml",
         name
     );
-    eprintln!("fetching manifest for `{name}`...");
+    note(format_args!("fetching manifest for `{name}`..."));
     let manifest = match run_curl("install", &["-fsSL", &manifest_url]) {
         Ok(text) => text,
         Err(_) => {
-            eprintln!(
+            note(format_args!(
                 "{}",
                 user_error(
                     "install",
                     &format!("package `{name}` not found"),
                     "check the name with `ow install --list`"
                 )
-            );
+            ));
             return Ok(1);
         }
     };
@@ -449,7 +452,7 @@ fn install_package(name: &str) -> Result<i32, String> {
         "https://raw.githubusercontent.com/ciao22king/OpenWork/main/packages/{}/{}",
         name, entry
     );
-    eprintln!("downloading `{entry}`...");
+    note(format_args!("downloading `{entry}`..."));
     let entry_content = match run_curl("install", &["-fsSL", &entry_url]) {
         Ok(text) => text,
         Err(error) => {
@@ -466,19 +469,23 @@ fn install_package(name: &str) -> Result<i32, String> {
     }
     std::fs::write(&entry_path, entry_content)
         .map_err(|error| format!("could not write {}: {error}", entry_path.display()))?;
-    eprintln!("installed `{name}` {} to {}", version, target_dir.display());
+    note(format_args!(
+        "installed `{name}` {} to {}",
+        version,
+        target_dir.display()
+    ));
     if !description.is_empty() {
-        eprintln!("  {}", description);
+        note(format_args!("  {}", description));
     }
     if !author.is_empty() {
-        eprintln!("  by {}", author);
+        note(format_args!("  by {}", author));
     }
     if !homepage.is_empty() {
-        eprintln!("  {}", homepage);
+        note(format_args!("  {}", homepage));
     }
 
     // Run the entry point with the runner.
-    eprintln!("running `{}`...", entry);
+    note(format_args!("running `{}`...", entry));
     if entry.ends_with(".ow") {
         // Read and run as an .ow app.
         let source = std::fs::read_to_string(&entry_path)
@@ -511,7 +518,7 @@ fn install_list() -> Result<i32, String> {
         }
     }
     let url = "https://api.github.com/repos/ciao22king/OpenWork/contents/packages";
-    eprintln!("fetching package list...");
+    note(format_args!("fetching package list..."));
     let body = match run_curl("install", &["-fsSL", url]) {
         Ok(text) => text,
         Err(error) => {
@@ -543,7 +550,7 @@ fn install_list() -> Result<i32, String> {
     }
     names.sort();
     if names.is_empty() {
-        eprintln!("no packages found");
+        note(format_args!("no packages found"));
     } else {
         for name in &names {
             println!("{}", name);
@@ -603,7 +610,7 @@ fn installed_packages(json: bool) -> Result<i32, String> {
         out.push_str("]}");
         out_line(out);
     } else if entries.is_empty() {
-        eprintln!("no packages installed");
+        note(format_args!("no packages installed"));
     } else {
         for (name, version) in &entries {
             if version.is_empty() {
@@ -633,19 +640,19 @@ fn uninstall_package(name: &str) -> Result<i32, String> {
         None => return Err("could not find the home directory".to_owned()),
     };
     if !dir.exists() {
-        eprintln!(
+        note(format_args!(
             "{}",
             user_error(
                 "uninstall",
                 &format!("package `{name}` is not installed"),
                 "run `ow installed` to see installed packages"
             )
-        );
+        ));
         return Ok(1);
     }
     std::fs::remove_dir_all(&dir)
         .map_err(|error| format!("could not remove {}: {error}", dir.display()))?;
-    eprintln!("uninstalled `{name}`");
+    note(format_args!("uninstalled `{name}`"));
     Ok(0)
 }
 
@@ -688,14 +695,14 @@ fn install_package_upgrade(name: &str) -> Result<i32, String> {
     let manifest = match run_curl("install", &["-fsSL", &manifest_url]) {
         Ok(text) => text,
         Err(_) => {
-            eprintln!(
+            note(format_args!(
                 "{}",
                 user_error(
                     "install",
                     &format!("package `{name}` not found"),
                     "check the name with `ow install --list`"
                 )
-            );
+            ));
             return Ok(1);
         }
     };
@@ -729,7 +736,7 @@ fn install_package_upgrade(name: &str) -> Result<i32, String> {
                 if !installed_version.is_empty()
                     && compare_versions(&repo_version, &installed_version) <= 0
                 {
-                    eprintln!("already up to date");
+                    note(format_args!("already up to date"));
                     return Ok(0);
                 }
             }
@@ -1103,10 +1110,10 @@ fn search_packages(word: &str) -> Result<i32, String> {
         }
     }
     if matches.is_empty() {
-        eprintln!(
+        note(format_args!(
             "{}",
             user_error("search", &format!("no packages match `{word}`"), "")
-        );
+        ));
         return Ok(1);
     }
     for (name, description) in &matches {
@@ -1227,15 +1234,17 @@ fn register_command() -> Result<i32, String> {
         ] {
             match std::process::Command::new(tool).arg(&dir).status() {
                 Ok(status) if status.success() => {}
-                Ok(_) => eprintln!("warning: `{tool}` returned an error; run it manually"),
+                Ok(_) => note(format_args!(
+                    "warning: `{tool}` returned an error; run it manually"
+                )),
                 Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-                    eprintln!(
+                    note(format_args!(
                         "note: `{tool}` is missing; run `{} {}` manually",
                         tool,
                         dir.display()
-                    );
+                    ));
                 }
-                Err(error) => eprintln!("warning: could not run `{tool}`: {error}"),
+                Err(error) => note(format_args!("warning: could not run `{tool}`: {error}")),
             }
         }
         out_line(format_args!("Registered .ow files for the current user."));
@@ -1300,7 +1309,9 @@ fn register_command() -> Result<i32, String> {
                 .args(["-f", app_dir.to_str().unwrap_or("")])
                 .status();
         } else {
-            eprintln!("note: lsregister is missing; open the app bundle once to register it");
+            note(format_args!(
+                "note: lsregister is missing; open the app bundle once to register it"
+            ));
         }
         out_line(format_args!("Registered .ow files for the current user."));
         out_line(format_args!("  app: {}", app_dir.display()));
@@ -1336,8 +1347,8 @@ fn register_command() -> Result<i32, String> {
             Ok(()) => {}
             Err(error) => {
                 // reg.exe may be unavailable; print manual steps.
-                eprintln!("note: reg.exe is missing or failed: {error}");
-                eprintln!("manual step: create HKCU\\Software\\Classes\\.ow with default value OpenWork.ow");
+                note(format_args!("note: reg.exe is missing or failed: {error}"));
+                note(format_args!("manual step: create HKCU\\Software\\Classes\\.ow with default value OpenWork.ow"));
             }
         }
         let _ = run_reg(&[
@@ -1428,6 +1439,20 @@ fn unregister_command() -> Result<i32, String> {
     }
 }
 
+/// Print a progress or diagnostic line on standard error.
+fn note(message: impl std::fmt::Display) {
+    eprintln!("{message}");
+}
+
+/// Format a user-facing error message. `main` adds the single `ow: ` prefix.
+fn user_error_message(message: impl Into<String>) -> String {
+    let message = message.into();
+    message
+        .strip_prefix("ow: ")
+        .unwrap_or(message.as_str())
+        .to_owned()
+}
+
 fn user_error(command: &str, subject: &str, next: &str) -> String {
     if next.is_empty() {
         format!("ow: {}: {}", command, subject)
@@ -1483,12 +1508,20 @@ fn read_project_kind(dir: &Path) -> String {
         if let Ok(text) = fs::read_to_string(&path) {
             for line in text.lines() {
                 let line = line.trim();
-                if line.starts_with("kind") {
-                    if let Some((_, value)) = line.split_once('=') {
-                        let value = value.trim().trim_matches('"');
-                        if value == "gui" || value == "cli" {
-                            return value.to_owned();
-                        }
+                if line.starts_with('#') {
+                    continue;
+                }
+                if let Some((key, value)) = line.split_once('=') {
+                    if key.trim() != "kind" {
+                        continue;
+                    }
+                    let value = value.trim();
+                    let value = value
+                        .strip_prefix('"')
+                        .and_then(|rest| rest.split('"').next())
+                        .unwrap_or(value);
+                    if value == "gui" || value == "cli" {
+                        return value.to_owned();
                     }
                 }
             }
@@ -1713,7 +1746,7 @@ fn run_file(path: &str, args: &[String], timed: bool, list: bool) -> Result<i32,
         if timed {
             let start = Instant::now();
             let result = run(path, &project_dir, &entry, args);
-            eprintln!("elapsed: {} ms", start.elapsed().as_millis());
+            note(format_args!("elapsed: {} ms", start.elapsed().as_millis()));
             result
         } else {
             run(path, &project_dir, &entry, args)
@@ -1721,7 +1754,7 @@ fn run_file(path: &str, args: &[String], timed: bool, list: bool) -> Result<i32,
     } else if timed {
         let start = Instant::now();
         let result = run_writing(&source, path, args);
-        eprintln!("elapsed: {} ms", start.elapsed().as_millis());
+        note(format_args!("elapsed: {} ms", start.elapsed().as_millis()));
         result
     } else {
         run_writing(&source, path, args)
@@ -1736,7 +1769,7 @@ fn run_standard_input(args: &[String], timed: bool) -> Result<i32, String> {
     if timed {
         let start = Instant::now();
         let result = run_writing(&source, Path::new("<stdin>"), args);
-        eprintln!("elapsed: {} ms", start.elapsed().as_millis());
+        note(format_args!("elapsed: {} ms", start.elapsed().as_millis()));
         result
     } else {
         run_writing(&source, Path::new("<stdin>"), args)
@@ -1789,14 +1822,14 @@ fn find_project_dir(ow_path: &Path, project: &str, entry: &str) -> std::path::Pa
             let found = candidates.remove(0);
             // Running a different folder than the one the wrapper names is
             // surprising, so say which folder was used.
-            eprintln!(
+            note(format_args!(
                 "{}",
                 user_error(
                     "run",
                     &format!("warning: project folder `{project}` not found"),
                     &format!("using {}", found.display())
                 )
-            );
+            ));
             return found;
         }
         let current = env::current_dir().ok();
@@ -1813,10 +1846,10 @@ fn find_project_dir(ow_path: &Path, project: &str, entry: &str) -> std::path::Pa
                 }
                 if current_candidates.len() == 1 {
                     let found = current_candidates.remove(0);
-                    eprintln!(
+                    note(format_args!(
                         "ow: warning: project folder `{project}` not found; using {}",
                         found.display()
-                    );
+                    ));
                     return found;
                 }
             }
@@ -1865,8 +1898,8 @@ fn run_python_project(
     command.stdout(std::process::Stdio::inherit());
     command.stderr(std::process::Stdio::inherit());
     if SHOW_COMMAND.load(Ordering::Relaxed) {
-        eprintln!("working directory: {}", project_dir.display());
-        eprintln!("command: {:?}", command);
+        note(format_args!("working directory: {}", project_dir.display()));
+        note(format_args!("command: {:?}", command));
     }
     let status = command.status().map_err(|error| {
         if error.kind() == std::io::ErrorKind::NotFound {
@@ -1946,12 +1979,19 @@ fn run_java_project(
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
             return Err(missing_java_message());
         }
-        Err(error) => return Err(format!("could not check for java: {error}")),
+        Err(error) => {
+            return Err(user_error_message(format!(
+                "could not check for java: {error}"
+            )))
+        }
     }
 
     let sources = collect_sources(&project_dir, &["java"]);
     if sources.is_empty() {
-        return Err(format!("no Java sources for project `{}`", project));
+        return Err(user_error_message(format!(
+            "no Java sources for project `{}`",
+            project
+        )));
     }
     use std::collections::hash_map::DefaultHasher;
     use std::hash::{Hash, Hasher};
@@ -1963,7 +2003,7 @@ fn run_java_project(
     let marker = classes_dir.join(".compiled");
     let needs_compile = build_needed(&marker, &sources);
     if needs_compile {
-        eprintln!("compiling Java project...");
+        note(format_args!("compiling Java project..."));
         let start = Instant::now();
         let source_list = classes_dir.join("sources.txt");
         let mut list = String::new();
@@ -1982,8 +2022,8 @@ fn run_java_project(
         command.stdout(std::process::Stdio::inherit());
         command.stderr(std::process::Stdio::inherit());
         if SHOW_COMMAND.load(Ordering::Relaxed) {
-            eprintln!("working directory: {}", project_dir.display());
-            eprintln!("command: {:?}", command);
+            note(format_args!("working directory: {}", project_dir.display()));
+            note(format_args!("command: {:?}", command));
         }
         let status = command.status().map_err(|error| {
             if error.kind() == std::io::ErrorKind::NotFound {
@@ -1997,7 +2037,10 @@ fn run_java_project(
         }
         let _ = fs::write(&marker, b"");
         write_build_stamp(&marker, &sources);
-        eprintln!("compiled in {} ms", start.elapsed().as_millis());
+        note(format_args!(
+            "compiled in {} ms",
+            start.elapsed().as_millis()
+        ));
     }
 
     let entry_path = project_dir.join(entry);
@@ -2010,8 +2053,8 @@ fn run_java_project(
     command.stdout(std::process::Stdio::inherit());
     command.stderr(std::process::Stdio::inherit());
     if SHOW_COMMAND.load(Ordering::Relaxed) {
-        eprintln!("working directory: {}", project_dir.display());
-        eprintln!("command: {:?}", command);
+        note(format_args!("working directory: {}", project_dir.display()));
+        note(format_args!("command: {:?}", command));
     }
     let status = command.status().map_err(|error| {
         if error.kind() == std::io::ErrorKind::NotFound {
@@ -2061,10 +2104,10 @@ fn java_main_class(path: &Path) -> Result<String, String> {
         }
     }
     if classes.is_empty() {
-        return Err(format!(
+        return Err(user_error_message(format!(
             "could not find the main class in {}",
             path.display()
-        ));
+        )));
     }
     let class_name = match content.lines().position(is_main_method_line) {
         Some(main_line) => classes
@@ -2154,7 +2197,10 @@ fn run_kotlin_project(
         }
         let sources = collect_sources(&project_dir, &["kt"]);
         if sources.is_empty() {
-            return Err(format!("no Kotlin sources for project `{}`", project));
+            return Err(user_error_message(format!(
+                "no Kotlin sources for project `{}`",
+                project
+            )));
         }
         use std::collections::hash_map::DefaultHasher;
         use std::hash::{Hash, Hasher};
@@ -2168,7 +2214,7 @@ fn run_kotlin_project(
         let _build_lock = acquire_build_lock(&cache_root)?;
         let needs_compile = build_needed(&jar, &sources);
         if needs_compile {
-            eprintln!("compiling Kotlin project...");
+            note(format_args!("compiling Kotlin project..."));
             let start = Instant::now();
             let mut command = std::process::Command::new("kotlinc");
             command.arg("-include-runtime").arg("-d").arg(&jar);
@@ -2179,8 +2225,8 @@ fn run_kotlin_project(
             command.stdout(std::process::Stdio::inherit());
             command.stderr(std::process::Stdio::inherit());
             if SHOW_COMMAND.load(Ordering::Relaxed) {
-                eprintln!("working directory: {}", project_dir.display());
-                eprintln!("command: {:?}", command);
+                note(format_args!("working directory: {}", project_dir.display()));
+                note(format_args!("command: {:?}", command));
             }
             let status = command.status().map_err(|error| {
                 if error.kind() == std::io::ErrorKind::NotFound {
@@ -2193,7 +2239,10 @@ fn run_kotlin_project(
                 return Ok(1);
             }
             write_build_stamp(&jar, &sources);
-            eprintln!("compiled in {} ms", start.elapsed().as_millis());
+            note(format_args!(
+                "compiled in {} ms",
+                start.elapsed().as_millis()
+            ));
         }
 
         let mut command = std::process::Command::new("java");
@@ -2204,8 +2253,8 @@ fn run_kotlin_project(
         command.stdout(std::process::Stdio::inherit());
         command.stderr(std::process::Stdio::inherit());
         if SHOW_COMMAND.load(Ordering::Relaxed) {
-            eprintln!("working directory: {}", project_dir.display());
-            eprintln!("command: {:?}", command);
+            note(format_args!("working directory: {}", project_dir.display()));
+            note(format_args!("command: {:?}", command));
         }
         let status = command.status().map_err(|error| {
             if error.kind() == std::io::ErrorKind::NotFound {
@@ -2225,8 +2274,8 @@ fn run_kotlin_project(
         command.stdout(std::process::Stdio::inherit());
         command.stderr(std::process::Stdio::inherit());
         if SHOW_COMMAND.load(Ordering::Relaxed) {
-            eprintln!("working directory: {}", project_dir.display());
-            eprintln!("command: {:?}", command);
+            note(format_args!("working directory: {}", project_dir.display()));
+            note(format_args!("command: {:?}", command));
         }
         let status = command.status().map_err(|error| {
             if error.kind() == std::io::ErrorKind::NotFound {
@@ -2282,8 +2331,8 @@ fn run_shell_project(
     command.stdout(std::process::Stdio::inherit());
     command.stderr(std::process::Stdio::inherit());
     if SHOW_COMMAND.load(Ordering::Relaxed) {
-        eprintln!("working directory: {}", project_dir.display());
-        eprintln!("command: {:?}", command);
+        note(format_args!("working directory: {}", project_dir.display()));
+        note(format_args!("command: {:?}", command));
     }
     let status = command.status().map_err(|error| {
         if error.kind() == std::io::ErrorKind::NotFound {
@@ -2301,7 +2350,9 @@ fn find_bash_interpreter() -> Result<String, String> {
         Ok(output) if output.status.success() => Ok("bash".to_owned()),
         Ok(_) => Err(missing_bash_message()),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Err(missing_bash_message()),
-        Err(error) => Err(format!("could not check for Bash: {error}")),
+        Err(error) => Err(user_error_message(format!(
+            "could not check for Bash: {error}"
+        ))),
     }
 }
 
@@ -2333,7 +2384,10 @@ fn run_csharp_project(
     }
     let csproj_path = project_dir.join(entry);
     if !csproj_path.is_file() {
-        return Err(format!("startup file not found: {}", csproj_path.display()));
+        return Err(user_error_message(format!(
+            "startup file not found: {}",
+            csproj_path.display()
+        )));
     }
     let mut inputs = collect_sources(&project_dir, &["cs"]);
     inputs.push(csproj_path.clone());
@@ -2361,9 +2415,13 @@ fn run_csharp_project(
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
                 return Err(missing_dotnet_message());
             }
-            Err(error) => return Err(format!("could not check for dotnet: {error}")),
+            Err(error) => {
+                return Err(user_error_message(format!(
+                    "could not check for dotnet: {error}"
+                )))
+            }
         }
-        eprintln!("building C# project...");
+        note(format_args!("building C# project..."));
         let start = Instant::now();
         // `dotnet build` writes to stdout, but `ow run` owns stdout for the
         // app, so the build text goes to stderr. The output is collected and
@@ -2392,7 +2450,7 @@ fn run_csharp_project(
         }
         let _ = fs::write(&marker, b"");
         write_build_stamp(&marker, &inputs);
-        eprintln!("built in {} ms", start.elapsed().as_millis());
+        note(format_args!("built in {} ms", start.elapsed().as_millis()));
     }
 
     let mut command = std::process::Command::new("dotnet");
@@ -2411,8 +2469,8 @@ fn run_csharp_project(
     command.stdout(std::process::Stdio::inherit());
     command.stderr(std::process::Stdio::inherit());
     if SHOW_COMMAND.load(Ordering::Relaxed) {
-        eprintln!("working directory: {}", project_dir.display());
-        eprintln!("command: {:?}", command);
+        note(format_args!("working directory: {}", project_dir.display()));
+        note(format_args!("command: {:?}", command));
     }
     let status = command.status().map_err(|error| {
         if error.kind() == std::io::ErrorKind::NotFound {
@@ -2468,8 +2526,8 @@ fn run_lua_project(
     command.stdout(std::process::Stdio::inherit());
     command.stderr(std::process::Stdio::inherit());
     if SHOW_COMMAND.load(Ordering::Relaxed) {
-        eprintln!("working directory: {}", project_dir.display());
-        eprintln!("command: {:?}", command);
+        note(format_args!("working directory: {}", project_dir.display()));
+        note(format_args!("command: {:?}", command));
     }
     let status = command.status().map_err(|error| {
         if error.kind() == std::io::ErrorKind::NotFound {
@@ -2489,7 +2547,9 @@ fn find_lua_interpreter() -> Result<String, String> {
             Ok(_) => continue,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
             Err(error) => {
-                return Err(format!("could not check for Lua: {error}"));
+                return Err(user_error_message(format!(
+                    "could not check for Lua: {error}"
+                )));
             }
         }
     }
@@ -2537,7 +2597,11 @@ fn run_dart_project(
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
             return Err(missing_dart_message());
         }
-        Err(error) => return Err(format!("could not check for Dart: {error}")),
+        Err(error) => {
+            return Err(user_error_message(format!(
+                "could not check for Dart: {error}"
+            )))
+        }
     }
     let supports_run = std::process::Command::new("dart")
         .arg("run")
@@ -2556,8 +2620,8 @@ fn run_dart_project(
     command.stdout(std::process::Stdio::inherit());
     command.stderr(std::process::Stdio::inherit());
     if SHOW_COMMAND.load(Ordering::Relaxed) {
-        eprintln!("working directory: {}", project_dir.display());
-        eprintln!("command: {:?}", command);
+        note(format_args!("working directory: {}", project_dir.display()));
+        note(format_args!("command: {:?}", command));
     }
     let status = command.status().map_err(|error| {
         if error.kind() == std::io::ErrorKind::NotFound {
@@ -2613,8 +2677,8 @@ fn run_ruby_project(
     command.stdout(std::process::Stdio::inherit());
     command.stderr(std::process::Stdio::inherit());
     if SHOW_COMMAND.load(Ordering::Relaxed) {
-        eprintln!("working directory: {}", project_dir.display());
-        eprintln!("command: {:?}", command);
+        note(format_args!("working directory: {}", project_dir.display()));
+        note(format_args!("command: {:?}", command));
     }
     let status = command.status().map_err(|error| {
         if error.kind() == std::io::ErrorKind::NotFound {
@@ -2632,7 +2696,9 @@ fn find_ruby_interpreter() -> Result<String, String> {
         Ok(output) if output.status.success() => Ok("ruby".to_owned()),
         Ok(_) => Err(missing_ruby_message()),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Err(missing_ruby_message()),
-        Err(error) => Err(format!("could not check for Ruby: {error}")),
+        Err(error) => Err(user_error_message(format!(
+            "could not check for Ruby: {error}"
+        ))),
     }
 }
 
@@ -2680,8 +2746,8 @@ fn run_php_project(
     command.stdout(std::process::Stdio::inherit());
     command.stderr(std::process::Stdio::inherit());
     if SHOW_COMMAND.load(Ordering::Relaxed) {
-        eprintln!("working directory: {}", project_dir.display());
-        eprintln!("command: {:?}", command);
+        note(format_args!("working directory: {}", project_dir.display()));
+        note(format_args!("command: {:?}", command));
     }
     let status = command.status().map_err(|error| {
         if error.kind() == std::io::ErrorKind::NotFound {
@@ -2699,7 +2765,9 @@ fn find_php_interpreter() -> Result<String, String> {
         Ok(output) if output.status.success() => Ok("php".to_owned()),
         Ok(_) => Err(missing_php_message()),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Err(missing_php_message()),
-        Err(error) => Err(format!("could not check for PHP: {error}")),
+        Err(error) => Err(user_error_message(format!(
+            "could not check for PHP: {error}"
+        ))),
     }
 }
 
@@ -2747,8 +2815,8 @@ fn run_perl_project(
     command.stdout(std::process::Stdio::inherit());
     command.stderr(std::process::Stdio::inherit());
     if SHOW_COMMAND.load(Ordering::Relaxed) {
-        eprintln!("working directory: {}", project_dir.display());
-        eprintln!("command: {:?}", command);
+        note(format_args!("working directory: {}", project_dir.display()));
+        note(format_args!("command: {:?}", command));
     }
     let status = command.status().map_err(|error| {
         if error.kind() == std::io::ErrorKind::NotFound {
@@ -2798,8 +2866,8 @@ fn run_swift_project(
     command.stdout(std::process::Stdio::inherit());
     command.stderr(std::process::Stdio::inherit());
     if SHOW_COMMAND.load(Ordering::Relaxed) {
-        eprintln!("working directory: {}", project_dir.display());
-        eprintln!("command: {:?}", command);
+        note(format_args!("working directory: {}", project_dir.display()));
+        note(format_args!("command: {:?}", command));
     }
     let status = command.status().map_err(|error| {
         if error.kind() == std::io::ErrorKind::NotFound {
@@ -2819,7 +2887,9 @@ fn find_swift_interpreter() -> Result<String, String> {
         Ok(output) if output.status.success() => Ok("swift".to_owned()),
         Ok(_) => Err(missing_swift_message()),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Err(missing_swift_message()),
-        Err(error) => Err(format!("could not check for Swift: {error}")),
+        Err(error) => Err(user_error_message(format!(
+            "could not check for Swift: {error}"
+        ))),
     }
 }
 
@@ -2866,8 +2936,8 @@ fn run_r_project(
     command.stdout(std::process::Stdio::inherit());
     command.stderr(std::process::Stdio::inherit());
     if SHOW_COMMAND.load(Ordering::Relaxed) {
-        eprintln!("working directory: {}", project_dir.display());
-        eprintln!("command: {:?}", command);
+        note(format_args!("working directory: {}", project_dir.display()));
+        note(format_args!("command: {:?}", command));
     }
     let status = command.status().map_err(|error| {
         if error.kind() == std::io::ErrorKind::NotFound {
@@ -2887,7 +2957,9 @@ fn find_r_interpreter() -> Result<String, String> {
         Ok(output) if output.status.success() => Ok("Rscript".to_owned()),
         Ok(_) => Err(missing_r_message()),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Err(missing_r_message()),
-        Err(error) => Err(format!("could not check for R: {error}")),
+        Err(error) => Err(user_error_message(format!(
+            "could not check for R: {error}"
+        ))),
     }
 }
 
@@ -2933,8 +3005,8 @@ fn run_elixir_project(
     command.stdout(std::process::Stdio::inherit());
     command.stderr(std::process::Stdio::inherit());
     if SHOW_COMMAND.load(Ordering::Relaxed) {
-        eprintln!("working directory: {}", project_dir.display());
-        eprintln!("command: {:?}", command);
+        note(format_args!("working directory: {}", project_dir.display()));
+        note(format_args!("command: {:?}", command));
     }
     let status = command.status().map_err(|error| {
         if error.kind() == std::io::ErrorKind::NotFound {
@@ -2954,7 +3026,9 @@ fn find_elixir_interpreter() -> Result<String, String> {
         Ok(output) if output.status.success() => Ok("elixir".to_owned()),
         Ok(_) => Err(missing_elixir_message()),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Err(missing_elixir_message()),
-        Err(error) => Err(format!("could not check for Elixir: {error}")),
+        Err(error) => Err(user_error_message(format!(
+            "could not check for Elixir: {error}"
+        ))),
     }
 }
 
@@ -2968,7 +3042,9 @@ fn find_perl_interpreter() -> Result<String, String> {
         Ok(output) if output.status.success() => Ok("perl".to_owned()),
         Ok(_) => Err(missing_perl_message()),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Err(missing_perl_message()),
-        Err(error) => Err(format!("could not check for Perl: {error}")),
+        Err(error) => Err(user_error_message(format!(
+            "could not check for Perl: {error}"
+        ))),
     }
 }
 
@@ -3016,8 +3092,8 @@ fn run_javascript_project(
     command.stdout(std::process::Stdio::inherit());
     command.stderr(std::process::Stdio::inherit());
     if SHOW_COMMAND.load(Ordering::Relaxed) {
-        eprintln!("working directory: {}", project_dir.display());
-        eprintln!("command: {:?}", command);
+        note(format_args!("working directory: {}", project_dir.display()));
+        note(format_args!("command: {:?}", command));
     }
     let status = command.status().map_err(|error| {
         if error.kind() == std::io::ErrorKind::NotFound {
@@ -3035,7 +3111,9 @@ fn find_node_interpreter() -> Result<String, String> {
         Ok(output) if output.status.success() => Ok("node".to_owned()),
         Ok(_) => Err(missing_node_message()),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Err(missing_node_message()),
-        Err(error) => Err(format!("could not check for Node.js: {error}")),
+        Err(error) => Err(user_error_message(format!(
+            "could not check for Node.js: {error}"
+        ))),
     }
 }
 
@@ -3073,7 +3151,11 @@ fn run_typescript_project(
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
             return Err(missing_tsc_message());
         }
-        Err(error) => return Err(format!("could not check for tsc: {error}")),
+        Err(error) => {
+            return Err(user_error_message(format!(
+                "could not check for tsc: {error}"
+            )))
+        }
     }
     match std::process::Command::new("node").arg("--version").output() {
         Ok(output) if output.status.success() => {}
@@ -3081,12 +3163,19 @@ fn run_typescript_project(
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
             return Err(missing_node_message());
         }
-        Err(error) => return Err(format!("could not check for Node.js: {error}")),
+        Err(error) => {
+            return Err(user_error_message(format!(
+                "could not check for Node.js: {error}"
+            )))
+        }
     }
 
     let sources = collect_sources(&project_dir, &["ts"]);
     if sources.is_empty() {
-        return Err(format!("no TypeScript sources for project `{}`", project));
+        return Err(user_error_message(format!(
+            "no TypeScript sources for project `{}`",
+            project
+        )));
     }
     use std::collections::hash_map::DefaultHasher;
     use std::hash::{Hash, Hasher};
@@ -3101,7 +3190,7 @@ fn run_typescript_project(
     let _build_lock = acquire_build_lock(&cache_root)?;
     let needs_compile = build_needed(&marker, &sources);
     if needs_compile {
-        eprintln!("compiling TypeScript project...");
+        note(format_args!("compiling TypeScript project..."));
         let start = Instant::now();
         let _ = fs::create_dir_all(&out_dir);
         // Remove stale output to avoid running old code.
@@ -3122,8 +3211,8 @@ fn run_typescript_project(
         command.stdout(std::process::Stdio::inherit());
         command.stderr(std::process::Stdio::inherit());
         if SHOW_COMMAND.load(Ordering::Relaxed) {
-            eprintln!("working directory: {}", project_dir.display());
-            eprintln!("command: {:?}", command);
+            note(format_args!("working directory: {}", project_dir.display()));
+            note(format_args!("command: {:?}", command));
         }
         let status = command.status().map_err(|error| {
             if error.kind() == std::io::ErrorKind::NotFound {
@@ -3137,13 +3226,19 @@ fn run_typescript_project(
         }
         let _ = fs::write(&marker, b"");
         write_build_stamp(&marker, &sources);
-        eprintln!("compiled in {} ms", start.elapsed().as_millis());
+        note(format_args!(
+            "compiled in {} ms",
+            start.elapsed().as_millis()
+        ));
     }
 
     let entry_relative = Path::new(entry);
     let js_entry = out_dir.join(entry_relative).with_extension("js");
     if !js_entry.is_file() {
-        return Err(format!("compiled entry not found: {}", js_entry.display()));
+        return Err(user_error_message(format!(
+            "compiled entry not found: {}",
+            js_entry.display()
+        )));
     }
     let mut command = std::process::Command::new("node");
     command.arg(&js_entry);
@@ -3153,8 +3248,8 @@ fn run_typescript_project(
     command.stdout(std::process::Stdio::inherit());
     command.stderr(std::process::Stdio::inherit());
     if SHOW_COMMAND.load(Ordering::Relaxed) {
-        eprintln!("working directory: {}", project_dir.display());
-        eprintln!("command: {:?}", command);
+        note(format_args!("working directory: {}", project_dir.display()));
+        note(format_args!("command: {:?}", command));
     }
     let status = command.status().map_err(|error| {
         if error.kind() == std::io::ErrorKind::NotFound {
@@ -3199,7 +3294,11 @@ fn run_go_project(
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
             return Err(missing_go_message());
         }
-        Err(error) => return Err(format!("could not check for Go: {error}")),
+        Err(error) => {
+            return Err(user_error_message(format!(
+                "could not check for Go: {error}"
+            )))
+        }
     }
 
     let sources = collect_sources(&project_dir, &["go"]);
@@ -3211,7 +3310,7 @@ fn run_go_project(
     let binary = cache_binary(&project_dir, "go-app");
     let _build_lock = acquire_build_lock(binary.parent().unwrap_or(&project_dir))?;
     if build_needed(&binary, &inputs) {
-        eprintln!("compiling Go project...");
+        note(format_args!("compiling Go project..."));
         let start = Instant::now();
         let mut command = std::process::Command::new("go");
         command.arg("build").arg("-o").arg(&binary);
@@ -3229,8 +3328,8 @@ fn run_go_project(
         command.stdout(std::process::Stdio::inherit());
         command.stderr(std::process::Stdio::inherit());
         if SHOW_COMMAND.load(Ordering::Relaxed) {
-            eprintln!("working directory: {}", project_dir.display());
-            eprintln!("command: {:?}", command);
+            note(format_args!("working directory: {}", project_dir.display()));
+            note(format_args!("command: {:?}", command));
         }
         let status = command.status().map_err(|error| {
             if error.kind() == std::io::ErrorKind::NotFound {
@@ -3243,7 +3342,10 @@ fn run_go_project(
             return Ok(1);
         }
         write_build_stamp(&binary, &inputs);
-        eprintln!("compiled in {} ms", start.elapsed().as_millis());
+        note(format_args!(
+            "compiled in {} ms",
+            start.elapsed().as_millis()
+        ));
     }
 
     let mut command = std::process::Command::new(&binary);
@@ -3253,8 +3355,8 @@ fn run_go_project(
     command.stdout(std::process::Stdio::inherit());
     command.stderr(std::process::Stdio::inherit());
     if SHOW_COMMAND.load(Ordering::Relaxed) {
-        eprintln!("working directory: {}", project_dir.display());
-        eprintln!("command: {:?}", command);
+        note(format_args!("working directory: {}", project_dir.display()));
+        note(format_args!("command: {:?}", command));
     }
     let status = command
         .status()
@@ -3484,10 +3586,10 @@ fn acquire_build_lock_with_timeout(dir: &Path, timeout_ms: u64) -> Result<BuildL
             // error, such as a folder without write permission, must fail at
             // once: waiting cannot help.
             Err(error) if error.kind() != std::io::ErrorKind::AlreadyExists => {
-                return Err(format!(
+                return Err(user_error_message(format!(
                     "could not create the build lock {}: {error}",
                     path.display()
-                ));
+                )));
             }
             Err(_) => {
                 // Remove a lock left behind by a killed process.
@@ -3502,10 +3604,10 @@ fn acquire_build_lock_with_timeout(dir: &Path, timeout_ms: u64) -> Result<BuildL
                 std::thread::sleep(std::time::Duration::from_millis(10));
                 waited += 10;
                 if waited >= timeout_ms {
-                    return Err(format!(
+                    return Err(user_error_message(format!(
                         "timed out after {timeout_ms} ms waiting for the build lock {}: another build is still running, or the file is left over and can be removed",
                         path.display()
-                    ));
+                    )));
                 }
             }
         }
@@ -3529,7 +3631,10 @@ fn run_c_project(
     }
     let sources = collect_sources(&project_dir, &["c"]);
     if sources.is_empty() {
-        return Err(format!("no C sources for project `{}`", project));
+        return Err(user_error_message(format!(
+            "no C sources for project `{}`",
+            project
+        )));
     }
     let compiler = env::var("CC").unwrap_or_else(|_| "cc".to_owned());
     let binary = cache_binary(&project_dir, "c-app");
@@ -3551,9 +3656,13 @@ fn run_c_project(
                         .to_owned(),
                 );
             }
-            Err(error) => return Err(format!("could not check for the C compiler: {error}")),
+            Err(error) => {
+                return Err(user_error_message(format!(
+                    "could not check for the C compiler: {error}"
+                )))
+            }
         }
-        eprintln!("compiling C project...");
+        note(format_args!("compiling C project..."));
         let start = Instant::now();
         let mut compiler_parts = compiler.split_whitespace();
         let compiler_program = compiler_parts.next().unwrap_or("cc");
@@ -3570,8 +3679,8 @@ fn run_c_project(
         command.stdout(std::process::Stdio::inherit());
         command.stderr(std::process::Stdio::inherit());
         if SHOW_COMMAND.load(Ordering::Relaxed) {
-            eprintln!("working directory: {}", project_dir.display());
-            eprintln!("command: {:?}", command);
+            note(format_args!("working directory: {}", project_dir.display()));
+            note(format_args!("command: {:?}", command));
         }
         let status = command.status().map_err(|error| {
             if error.kind() == std::io::ErrorKind::NotFound {
@@ -3585,15 +3694,21 @@ fn run_c_project(
             return Ok(1);
         }
         write_build_stamp(&binary, &sources);
-        eprintln!("compiled in {} ms", start.elapsed().as_millis());
+        note(format_args!(
+            "compiled in {} ms",
+            start.elapsed().as_millis()
+        ));
     } else {
         if color_enabled() {
-            eprintln!(
+            note(format_args!(
                 "\u{1b}[32mreusing cached build\u{1b}[0m for {}",
                 project_dir.display()
-            );
+            ));
         } else {
-            eprintln!("reusing cached build for {}", project_dir.display());
+            note(format_args!(
+                "reusing cached build for {}",
+                project_dir.display()
+            ));
         }
     }
     let mut command = std::process::Command::new(&binary);
@@ -3603,8 +3718,8 @@ fn run_c_project(
     command.stdout(std::process::Stdio::inherit());
     command.stderr(std::process::Stdio::inherit());
     if SHOW_COMMAND.load(Ordering::Relaxed) {
-        eprintln!("working directory: {}", project_dir.display());
-        eprintln!("command: {:?}", command);
+        note(format_args!("working directory: {}", project_dir.display()));
+        note(format_args!("command: {:?}", command));
     }
     let status = command
         .status()
@@ -3629,7 +3744,10 @@ fn run_cpp_project(
     }
     let sources = collect_sources(&project_dir, &["cc", "cpp", "cxx"]);
     if sources.is_empty() {
-        return Err(format!("no C++ sources for project `{}`", project));
+        return Err(user_error_message(format!(
+            "no C++ sources for project `{}`",
+            project
+        )));
     }
     let compiler = env::var("CXX").unwrap_or_else(|_| "c++".to_owned());
     let mut compiler_parts = compiler.split_whitespace();
@@ -3646,13 +3764,17 @@ fn run_cpp_project(
                     .to_owned(),
             );
         }
-        Err(error) => return Err(format!("could not check for the C++ compiler: {error}")),
+        Err(error) => {
+            return Err(user_error_message(format!(
+                "could not check for the C++ compiler: {error}"
+            )))
+        }
     }
     let binary = cache_binary(&project_dir, "cpp-app");
     let _build_lock = acquire_build_lock(binary.parent().unwrap_or(&project_dir))?;
     let needs_compile = build_needed(&binary, &sources);
     if needs_compile {
-        eprintln!("compiling C++ project...");
+        note(format_args!("compiling C++ project..."));
         let start = Instant::now();
         let mut compiler_parts = compiler.split_whitespace();
         let compiler_program = compiler_parts.next().unwrap_or("c++");
@@ -3670,8 +3792,8 @@ fn run_cpp_project(
         command.stdout(std::process::Stdio::inherit());
         command.stderr(std::process::Stdio::inherit());
         if SHOW_COMMAND.load(Ordering::Relaxed) {
-            eprintln!("working directory: {}", project_dir.display());
-            eprintln!("command: {:?}", command);
+            note(format_args!("working directory: {}", project_dir.display()));
+            note(format_args!("command: {:?}", command));
         }
         let status = command.status().map_err(|error| {
             if error.kind() == std::io::ErrorKind::NotFound {
@@ -3685,15 +3807,21 @@ fn run_cpp_project(
             return Ok(1);
         }
         write_build_stamp(&binary, &sources);
-        eprintln!("compiled in {} ms", start.elapsed().as_millis());
+        note(format_args!(
+            "compiled in {} ms",
+            start.elapsed().as_millis()
+        ));
     } else {
         if color_enabled() {
-            eprintln!(
+            note(format_args!(
                 "\u{1b}[32mreusing cached build\u{1b}[0m for {}",
                 project_dir.display()
-            );
+            ));
         } else {
-            eprintln!("reusing cached build for {}", project_dir.display());
+            note(format_args!(
+                "reusing cached build for {}",
+                project_dir.display()
+            ));
         }
     }
     let mut command = std::process::Command::new(&binary);
@@ -3703,8 +3831,8 @@ fn run_cpp_project(
     command.stdout(std::process::Stdio::inherit());
     command.stderr(std::process::Stdio::inherit());
     if SHOW_COMMAND.load(Ordering::Relaxed) {
-        eprintln!("working directory: {}", project_dir.display());
-        eprintln!("command: {:?}", command);
+        note(format_args!("working directory: {}", project_dir.display()));
+        note(format_args!("command: {:?}", command));
     }
     let status = command
         .status()
@@ -3769,7 +3897,11 @@ fn run_rust_project(
                     "the `rustc`/`cargo` commands are missing. Install Rust with rustup: https://rustup.rs/".to_owned(),
                 );
             }
-            Err(error) => return Err(format!("could not check for Cargo: {error}")),
+            Err(error) => {
+                return Err(user_error_message(format!(
+                    "could not check for Cargo: {error}"
+                )))
+            }
         }
         let mut inputs = collect_sources(&project_dir, &["rs"]);
         let cargo_toml = project_dir.join("Cargo.toml");
@@ -3786,7 +3918,7 @@ fn run_rust_project(
             None => true,
         };
         if needs_build {
-            eprintln!("building Rust project...");
+            note(format_args!("building Rust project..."));
             let start = Instant::now();
             let build_status = std::process::Command::new("cargo")
                 .arg("build")
@@ -3809,7 +3941,7 @@ fn run_rust_project(
             if let Some(path) = &binary {
                 write_build_stamp(path, &inputs);
             }
-            eprintln!("built in {} ms", start.elapsed().as_millis());
+            note(format_args!("built in {} ms", start.elapsed().as_millis()));
         }
         let mut command = std::process::Command::new("cargo");
         command.arg("run").arg("--quiet").arg("--");
@@ -3819,8 +3951,8 @@ fn run_rust_project(
         command.stdout(std::process::Stdio::inherit());
         command.stderr(std::process::Stdio::inherit());
         if SHOW_COMMAND.load(Ordering::Relaxed) {
-            eprintln!("working directory: {}", project_dir.display());
-            eprintln!("command: {:?}", command);
+            note(format_args!("working directory: {}", project_dir.display()));
+            note(format_args!("command: {:?}", command));
         }
         let status = command
             .status()
@@ -3830,10 +3962,16 @@ fn run_rust_project(
 
     let sources = collect_sources(&project_dir, &["rs"]);
     if sources.is_empty() {
-        return Err(format!("no Rust sources for project `{}`", project));
+        return Err(user_error_message(format!(
+            "no Rust sources for project `{}`",
+            project
+        )));
     }
     if sources.len() != 1 {
-        return Err(format!("expected one .rs file, found {}", sources.len()));
+        return Err(user_error_message(format!(
+            "expected one .rs file, found {}",
+            sources.len()
+        )));
     }
     let compiler = "rustc";
     match std::process::Command::new(compiler)
@@ -3846,7 +3984,11 @@ fn run_rust_project(
                 "the `rustc`/`cargo` commands are missing. Install Rust with rustup: https://rustup.rs/".to_owned(),
             );
         }
-        Err(error) => return Err(format!("could not check for rustc: {error}")),
+        Err(error) => {
+            return Err(user_error_message(format!(
+                "could not check for rustc: {error}"
+            )))
+        }
     }
     let binary = cache_binary(&project_dir, "rs-app");
     // Two `ow run` calls can compile the same file at the same time. The lock
@@ -3854,7 +3996,7 @@ fn run_rust_project(
     let _build_lock = acquire_build_lock(binary.parent().unwrap_or(&project_dir))?;
     let needs_compile = build_needed(&binary, &sources);
     if needs_compile {
-        eprintln!("compiling Rust project...");
+        note(format_args!("compiling Rust project..."));
         let start = Instant::now();
         let status = std::process::Command::new(compiler)
             .arg(&sources[0])
@@ -3875,15 +4017,21 @@ fn run_rust_project(
             return Ok(1);
         }
         write_build_stamp(&binary, &sources);
-        eprintln!("compiled in {} ms", start.elapsed().as_millis());
+        note(format_args!(
+            "compiled in {} ms",
+            start.elapsed().as_millis()
+        ));
     } else {
         if color_enabled() {
-            eprintln!(
+            note(format_args!(
                 "\u{1b}[32mreusing cached build\u{1b}[0m for {}",
                 project_dir.display()
-            );
+            ));
         } else {
-            eprintln!("reusing cached build for {}", project_dir.display());
+            note(format_args!(
+                "reusing cached build for {}",
+                project_dir.display()
+            ));
         }
     }
     let mut command = std::process::Command::new(&binary);
@@ -3893,8 +4041,8 @@ fn run_rust_project(
     command.stdout(std::process::Stdio::inherit());
     command.stderr(std::process::Stdio::inherit());
     if SHOW_COMMAND.load(Ordering::Relaxed) {
-        eprintln!("working directory: {}", project_dir.display());
-        eprintln!("command: {:?}", command);
+        note(format_args!("working directory: {}", project_dir.display()));
+        note(format_args!("command: {:?}", command));
     }
     let status = command
         .status()
@@ -4019,7 +4167,7 @@ fn warn_when_changed(path: &Path) {
     // problem for this app: only the certificate that names it can warn.
     if certificate::belongs_to(path) {
         if let Err(message) = certificate::verify(path) {
-            eprintln!("ow: warning: {message}");
+            note(format_args!("ow: warning: {message}"));
         }
     }
 }
@@ -4035,9 +4183,12 @@ fn finish(mut errors: Vec<String>, total: usize) -> Result<i32, String> {
     }
     for message in &errors {
         let message = message.strip_prefix("ow: ").unwrap_or(message.as_str());
-        eprintln!("ow: {message}");
+        note(format_args!("ow: {message}"));
     }
-    Err(format!("{} of {total} files failed", errors.len()))
+    Err(user_error_message(format!(
+        "{} of {total} files failed",
+        errors.len()
+    )))
 }
 
 fn check_files(paths: &[String]) -> Result<i32, String> {
@@ -4095,21 +4246,21 @@ fn create_file(path: &str, template: &str) -> Result<i32, String> {
     // The file appears complete or not at all: a failure while writing must not
     // leave a starter that looks finished but is cut short.
     if path.exists() {
-        return Err(format!(
+        return Err(user_error_message(format!(
             "{} already exists: choose another name or remove it",
             path.display()
-        ));
+        )));
     }
     if let Some(parent) = path
         .parent()
         .filter(|parent| !parent.as_os_str().is_empty())
     {
         if !parent.is_dir() {
-            return Err(format!(
+            return Err(user_error_message(format!(
                 "could not create {}: the folder {} does not exist; create the folder first",
                 path.display(),
                 parent.display()
-            ));
+            )));
         }
     }
     write_atomic(path, starter.as_bytes())?;
@@ -4225,9 +4376,9 @@ fn create_project(directory: &str, language: &str, kind: &str) -> Result<i32, St
         "lua" => "lua",
         "shell" | "sh" | "bash" => "shell",
         other => {
-            return Err(format!(
+            return Err(user_error_message(format!(
                 "unknown language `{other}` (use python, javascript, typescript, ruby, perl, php, java, kotlin, csharp, swift, dart, go, c, cpp, rust, lua, r, elixir, or shell)"
-            ));
+            )));
         }
     };
     let dir = Path::new(directory);
@@ -4235,10 +4386,10 @@ fn create_project(directory: &str, language: &str, kind: &str) -> Result<i32, St
         let mut entries = fs::read_dir(dir)
             .map_err(|error| format!("could not read {}: {error}", dir.display()))?;
         if entries.next().is_some() {
-            return Err(format!(
+            return Err(user_error_message(format!(
                 "{} already exists and is not empty: choose another folder or remove it",
                 dir.display()
-            ));
+            )));
         }
     }
     let mut files = project_files(canonical, &kind)?;
@@ -4282,10 +4433,10 @@ fn create_project(directory: &str, language: &str, kind: &str) -> Result<i32, St
     }
     if let Err(error) = fs::rename(&staging, dir) {
         let _ = fs::remove_dir_all(&staging);
-        return Err(format!(
+        return Err(user_error_message(format!(
             "could not create {}: {error}. Check that the folder can be written and try again",
             dir.display()
-        ));
+        )));
     }
     out_line(format_args!(
         "Created project {} ({})",
@@ -4598,7 +4749,7 @@ cat data.txt
 "#
             .to_owned(),
         )),
-        _ => return Err(format!("unknown language `{language}`")),
+        _ => return Err(user_error_message(format!("unknown language `{language}`"))),
     }
     Ok(files)
 }
@@ -4609,9 +4760,9 @@ fn starter_for(template: &str) -> Result<&'static str, String> {
         "loop" => Ok(LOOP_STARTER),
         "function" => Ok(FUNCTION_STARTER),
         "input" => Ok(INPUT_STARTER),
-        other => Err(format!(
+        other => Err(user_error_message(format!(
             "unknown template `{other}` (use hello, loop, function, or input)"
-        )),
+        ))),
     }
 }
 
@@ -4635,10 +4786,10 @@ fn write_atomic(path: &Path, contents: &[u8]) -> Result<(), String> {
     // useful about why, so the answer comes before the write.
     if let Ok(metadata) = fs::metadata(path) {
         if metadata.permissions().readonly() {
-            return Err(format!(
+            return Err(user_error_message(format!(
                 "could not write {}: the file is read-only; change its permissions and try again",
                 path.display()
-            ));
+            )));
         }
     }
     let temporary = parent.join(format!(
@@ -4649,11 +4800,17 @@ fn write_atomic(path: &Path, contents: &[u8]) -> Result<(), String> {
     ));
     if let Err(error) = fs::write(&temporary, contents) {
         let _ = fs::remove_file(&temporary);
-        return Err(format!("could not write {}: {error}", path.display()));
+        return Err(user_error_message(format!(
+            "could not write {}: {error}",
+            path.display()
+        )));
     }
     if let Err(error) = fs::rename(&temporary, path) {
         let _ = fs::remove_file(&temporary);
-        return Err(format!("could not write {}: {error}", path.display()));
+        return Err(user_error_message(format!(
+            "could not write {}: {error}",
+            path.display()
+        )));
     }
     Ok(())
 }
@@ -4860,23 +5017,23 @@ fn compile_directory(directory: &str, output: Option<&str>, force: bool) -> Resu
     };
     if !force {
         if output_path.exists() {
-            return Err(format!(
+            return Err(user_error_message(format!(
                 "{} already exists: use `--force` to overwrite it",
                 output_path.display()
-            ));
+            )));
         }
         if let Some(owner) = &existing_owner {
             if owner != &app {
-                return Err(format!(
+                return Err(user_error_message(format!(
                     "{} belongs to `{}`: use `--force` or another folder",
                     certificate_path.display(),
                     owner
-                ));
+                )));
             }
-            return Err(format!(
+            return Err(user_error_message(format!(
                 "{} already exists: use `--force` to overwrite it",
                 certificate_path.display()
-            ));
+            )));
         }
     }
     let overwrote_other = force
@@ -4900,10 +5057,10 @@ fn compile_directory(directory: &str, output: Option<&str>, force: bool) -> Resu
     let signed = certificate::Certificate::new(&app, &project, generated.as_bytes());
     if let Err(error) = fs::write(&certificate_temporary, signed.to_json()) {
         let _ = fs::remove_file(&temporary);
-        return Err(format!(
+        return Err(user_error_message(format!(
             "could not write {}: {error}",
             certificate_path.display()
-        ));
+        )));
     }
     if output_path.exists() {
         let _ = fs::remove_file(&output_path);
@@ -4911,10 +5068,10 @@ fn compile_directory(directory: &str, output: Option<&str>, force: bool) -> Resu
     if let Err(error) = fs::rename(&temporary, &output_path) {
         let _ = fs::remove_file(&temporary);
         let _ = fs::remove_file(&certificate_temporary);
-        return Err(format!(
+        return Err(user_error_message(format!(
             "could not create {}: {error}",
             output_path.display()
-        ));
+        )));
     }
     if let Err(error) = fs::rename(&certificate_temporary, &certificate_path) {
         // Put the old app back, or remove the new one, so the folder always
@@ -4928,10 +5085,10 @@ fn compile_directory(directory: &str, output: Option<&str>, force: bool) -> Resu
             }
         }
         let _ = fs::remove_file(&certificate_temporary);
-        return Err(format!(
+        return Err(user_error_message(format!(
             "could not write {}: {error}",
             certificate_path.display()
-        ));
+        )));
     }
 
     if let Some(language) = translator::selected_language() {
@@ -5335,10 +5492,10 @@ fn doctor_entries(only: Option<&str>) -> Result<Vec<DoctorEntry>, String> {
             .any(|row| language_slug(row) == wanted || row.name.eq_ignore_ascii_case(&wanted))
         {
             let names: Vec<String> = LANGUAGES.iter().map(language_slug).collect();
-            return Err(format!(
+            return Err(user_error_message(format!(
                 "unknown language `{only}`: use one of {}",
                 names.join(", ")
-            ));
+            )));
         }
     }
     let mut entries = Vec::new();
@@ -5414,9 +5571,9 @@ fn doctor_command(args: &[String]) -> Result<i32, String> {
                 only = Some(value.clone());
             }
             other => {
-                return Err(format!(
+                return Err(user_error_message(format!(
                     "unknown option `{other}` for `doctor`: known options are --json, --lang <language> and --allow-missing. Run `ow doctor --help` to see the usage"
-                ))
+                )))
             }
         }
         index += 1;
@@ -5471,9 +5628,9 @@ fn doctor_command(args: &[String]) -> Result<i32, String> {
     }
     let code = doctor_status(&entries, allow_missing);
     if code != 0 && !json {
-        eprintln!(
+        note(format_args!(
             "ow: a tool is missing: install it, or run `ow doctor --allow-missing` to report without failing"
-        );
+        ));
     }
     Ok(code)
 }
@@ -7109,6 +7266,22 @@ mod tests {
         ])
         .unwrap_err();
         assert!(error.contains("already exists"));
+        let _ = std::fs::remove_dir_all(&directory);
+    }
+
+    #[test]
+    fn project_kind_ignores_comments_and_similar_keys() {
+        let directory = std::env::temp_dir().join("openwork-project-kind-test");
+        let _ = std::fs::remove_dir_all(&directory);
+        std::fs::create_dir_all(&directory).unwrap();
+        std::fs::write(
+            directory.join("openwork.toml"),
+            "# kind = \"gui\"\nkindness = \"gui\"\nkind = \"cli\" # inline comment\n",
+        )
+        .unwrap();
+        assert_eq!(super::read_project_kind(&directory), "cli");
+        std::fs::write(directory.join("openwork.toml"), "kind = \"gui\" # window\n").unwrap();
+        assert_eq!(super::read_project_kind(&directory), "gui");
         let _ = std::fs::remove_dir_all(&directory);
     }
 }
