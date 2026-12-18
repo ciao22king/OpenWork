@@ -707,6 +707,44 @@ fn no_new_raw_user_facing_errors_in_main_rs() {
 }
 
 #[test]
+fn new_rust_gui_project_and_headless_message() {
+    let directory = temporary("openwork-cli-rust-gui");
+    let project = directory.join("rustgui");
+    let project_arg = project.to_string_lossy().into_owned();
+    let output = ow(&["new", &project_arg, "--lang", "rust", "--kind", "gui"]);
+    assert!(output.status.success(), "{}", stderr(&output));
+    let manifest = std::fs::read_to_string(project.join("openwork.toml")).unwrap();
+    assert!(manifest.contains("kind = \"gui\""));
+    let cargo = std::fs::read_to_string(project.join("Cargo.toml")).unwrap();
+    assert!(cargo.contains("minifb"), "{cargo}");
+    let source = std::fs::read_to_string(project.join("main.rs")).unwrap();
+    assert!(source.contains("Window::new"));
+    let app = directory.join("rustgui.ow");
+    let app_arg = app.to_string_lossy().into_owned();
+    let compiled = ow(&["compile", &project_arg, "-o", &app_arg]);
+    assert!(compiled.status.success(), "{}", stderr(&compiled));
+    #[cfg(unix)]
+    {
+        let output = Command::new(env!("CARGO_BIN_EXE_ow"))
+            .arg("run")
+            .arg(&app)
+            .env_remove("DISPLAY")
+            .env_remove("WAYLAND_DISPLAY")
+            .output()
+            .unwrap();
+        assert!(!output.status.success());
+        let combined = format!("{}{}", stdout(&output), stderr(&output));
+        assert!(combined.contains("ow: run:"), "stderr was: {combined}");
+        assert!(
+            combined.contains("no display is available for this GUI app"),
+            "stderr was: {combined}"
+        );
+        assert!(!combined.contains("ow: ow:"), "doubled prefix: {combined}");
+    }
+    let _ = std::fs::remove_dir_all(&directory);
+}
+
+#[test]
 fn error_messages_have_a_single_ow_prefix() {
     let directory = temporary("openwork-cli-gui-prefix");
     let ow_bin = env!("CARGO_BIN_EXE_ow");

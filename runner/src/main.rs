@@ -399,6 +399,7 @@ fn install_package(name: &str) -> Result<i32, String> {
     let mut author = String::new();
     let mut entry = String::new();
     let mut homepage = String::new();
+    let mut files_field = String::new();
     for line in manifest.lines() {
         let line = line.trim();
         if line.is_empty() || line.starts_with('#') {
@@ -414,6 +415,7 @@ fn install_package(name: &str) -> Result<i32, String> {
                 "author" => author = value,
                 "entry" => entry = value,
                 "homepage" => homepage = value,
+                "files" => files_field = value,
                 _ => {}
             }
         }
@@ -432,6 +434,24 @@ fn install_package(name: &str) -> Result<i32, String> {
             "check the manifest",
         ));
     }
+    let mut package_files: Vec<String> = Vec::new();
+    for part in files_field.split(',') {
+        let relative = part.trim().to_owned();
+        if relative.is_empty() || package_files.contains(&relative) {
+            continue;
+        }
+        if !safe_package_path(&relative) {
+            return Err(user_error(
+                "install",
+                &format!("package `{name}` has an unsafe file path `{relative}`"),
+                "check the manifest",
+            ));
+        }
+        package_files.push(relative);
+    }
+    if !package_files.iter().any(|file| file == &entry) {
+        package_files.insert(0, entry.clone());
+    }
 
     let target_dir = match dirs_home() {
         Some(home) => home.join(".openwork").join("packages").join(name),
@@ -447,28 +467,49 @@ fn install_package(name: &str) -> Result<i32, String> {
     // Keep the manifest so `ow installed` can show the version.
     let _ = std::fs::write(target_dir.join("package.toml"), &manifest);
 
-    // Download the entry file.
-    let entry_url = format!(
-        "https://raw.githubusercontent.com/ciao22king/OpenWork/main/packages/{}/{}",
-        name, entry
-    );
-    note(format_args!("downloading `{entry}`..."));
-    let entry_content = match run_curl("install", &["-fsSL", &entry_url]) {
-        Ok(text) => text,
-        Err(error) => {
+    // Download every package file: the entry, plus the optional `files` list.
+    let mut wrote_entry = false;
+    for relative in &package_files {
+        if !safe_package_path(relative) {
             return Err(user_error(
                 "install",
-                &format!("could not download entry file `{entry}`: {error}"),
-                "check the network and try again",
+                &format!("package `{name}` has an unsafe file path `{relative}`"),
+                "check the manifest",
             ));
         }
-    };
-    let entry_path = target_dir.join(&entry);
-    if let Some(parent) = entry_path.parent() {
-        let _ = std::fs::create_dir_all(parent);
+        let url = format!(
+            "https://raw.githubusercontent.com/ciao22king/OpenWork/main/packages/{}/{}",
+            name, relative
+        );
+        note(format_args!("downloading `{relative}`..."));
+        let content = match run_curl("install", &["-fsSL", &url]) {
+            Ok(text) => text,
+            Err(error) => {
+                return Err(user_error(
+                    "install",
+                    &format!("could not download `{relative}`: {error}"),
+                    "check the network and try again",
+                ));
+            }
+        };
+        let target = target_dir.join(relative);
+        if let Some(parent) = target.parent() {
+            let _ = std::fs::create_dir_all(parent);
+        }
+        std::fs::write(&target, content)
+            .map_err(|error| format!("could not write {}: {error}", target.display()))?;
+        if relative == &entry {
+            wrote_entry = true;
+        }
     }
-    std::fs::write(&entry_path, entry_content)
-        .map_err(|error| format!("could not write {}: {error}", entry_path.display()))?;
+    let entry_path = target_dir.join(&entry);
+    if !wrote_entry && !entry_path.is_file() {
+        return Err(user_error(
+            "install",
+            &format!("entry file `{entry}` was not downloaded"),
+            "check the manifest",
+        ));
+    }
     note(format_args!(
         "installed `{name}` {} to {}",
         version,
@@ -492,6 +533,31 @@ fn install_package(name: &str) -> Result<i32, String> {
             .map_err(|error| format!("could not read {}: {error}", entry_path.display()))?;
         return run_writing(&source, &entry_path, &[]);
     }
+    if entry.ends_with(".rs") && target_dir.join("Cargo.toml").is_file() {
+        note(format_args!("building and running `{entry}` with Cargo..."));
+        let mut command = std::process::Command::new("cargo");
+        command.arg("run").arg("--quiet").arg("--");
+        command.current_dir(&target_dir);
+        command.stdin(std::process::Stdio::inherit());
+        command.stdout(std::process::Stdio::inherit());
+        command.stderr(std::process::Stdio::inherit());
+        let status = command.status().map_err(|error| {
+            if error.kind() == std::io::ErrorKind::NotFound {
+                user_error(
+                    "install",
+                    "the `rustc`/`cargo` commands are missing",
+                    "install Rust with rustup: https://rustup.rs/",
+                )
+            } else {
+                user_error(
+                    "install",
+                    &format!("could not run Cargo: {error}"),
+                    "check the Rust installation and try again",
+                )
+            }
+        })?;
+        return Ok(status_code(&status));
+    }
     // Otherwise treat as a script and run with bash/python based on extension.
     let status = std::process::Command::new("bash")
         .arg(&entry_path)
@@ -499,6 +565,16 @@ fn install_package(name: &str) -> Result<i32, String> {
         .status()
         .map_err(|error| format!("could not run {}: {error}", entry_path.display()))?;
     Ok(status.code().unwrap_or(1))
+}
+
+fn safe_package_path(relative: &str) -> bool {
+    !relative.is_empty()
+        && !relative.starts_with('/')
+        && !relative.contains('\\')
+        && !relative.contains(':')
+        && !relative
+            .split('/')
+            .any(|part| part.is_empty() || part == "." || part == "..")
 }
 
 fn install_list() -> Result<i32, String> {
@@ -1499,7 +1575,11 @@ fn dirs_home() -> Option<std::path::PathBuf> {
 }
 
 fn supports_gui(language: &str) -> bool {
-    matches!(language, "python" | "javascript")
+    matches!(language, "python" | "javascript" | "rust")
+}
+
+fn gui_needs_display(language: &str) -> bool {
+    matches!(language, "python" | "rust")
 }
 
 fn read_project_kind(dir: &Path) -> String {
@@ -1703,7 +1783,7 @@ fn run_file(path: &str, args: &[String], timed: bool, list: bool) -> Result<i32,
     let project_mode = meta.is_some() && !list;
     if project_mode {
         let (_project, language, entry, project_dir, kind) = meta.unwrap();
-        if kind == "gui" && language == "python" {
+        if kind == "gui" && gui_needs_display(&language) {
             #[cfg(unix)]
             if std::env::var_os("DISPLAY")
                 .map(|v| v.is_empty())
@@ -4352,7 +4432,7 @@ fn create_project(directory: &str, language: &str, kind: &str) -> Result<i32, St
         return Err(user_error(
             "new",
             &format!("`{language}` has no built-in GUI support"),
-            "use --lang python or --lang javascript for GUI apps, or install a GUI toolkit for this language",
+            "use --lang python, --lang javascript or --lang rust for GUI apps, or install a GUI toolkit for this language",
         ));
     }
     let canonical = match language.as_str() {
@@ -4679,20 +4759,98 @@ int main(int argc, char** argv) {
             .to_owned(),
         )),
         "rust" => {
-            files.push((
-                "main.rs".to_owned(),
-                r#"use std::fs;
+            if kind == "gui" {
+                files.push((
+                    "main.rs".to_owned(),
+                    r#"use minifb::{Key, MouseButton, MouseMode, Window, WindowOptions};
+use std::io::Write as _;
+
+const WIDTH: usize = 480;
+const HEIGHT: usize = 320;
+const PAPER: u32 = 0xFBF7F2;
+const CLAY: u32 = 0xB4553A;
+
+fn main() {
+    let mut window = match Window::new("OpenWork", WIDTH, HEIGHT, WindowOptions::default()) {
+        Ok(window) => window,
+        Err(error) => {
+            let _ = writeln!(std::io::stderr(), "ow: this Rust GUI app needs a display (X11 or XWayland). Set DISPLAY on a desktop, or use xvfb-run on a headless machine: {error}");
+            std::process::exit(1);
+        }
+    };
+    window.set_target_fps(30);
+    let smoke = std::env::var_os("OW_GUI_SMOKE").is_some();
+    let mut buffer = vec![PAPER; WIDTH * HEIGHT];
+    let mut x = WIDTH / 2;
+    let mut y = HEIGHT / 2;
+    let mut frames = 0;
+    while window.is_open() && !window.is_key_down(Key::Escape) {
+        if let Some((mx, my)) = window.get_mouse_pos(MouseMode::Clamp) {
+            if window.get_mouse_down(MouseButton::Left) {
+                x = mx as usize;
+                y = my as usize;
+            }
+        }
+        buffer.fill(PAPER);
+        let radius = 28i32;
+        for dy in -radius..=radius {
+            for dx in -radius..=radius {
+                if dx * dx + dy * dy <= radius * radius {
+                    let px = x as i32 + dx;
+                    let py = y as i32 + dy;
+                    if px >= 0 && py >= 0 && (px as usize) < WIDTH && (py as usize) < HEIGHT {
+                        buffer[py as usize * WIDTH + px as usize] = CLAY;
+                    }
+                }
+            }
+        }
+        if let Err(error) = window.update_with_buffer(&buffer, WIDTH, HEIGHT) {
+            let _ = writeln!(std::io::stderr(), "ow: could not draw the window: {error}");
+            std::process::exit(1);
+        }
+        frames += 1;
+        if smoke && frames >= 5 {
+            println!("window opened: {WIDTH}x{HEIGHT}");
+            break;
+        }
+    }
+}
+"#
+                    .to_owned(),
+                ));
+                files.push((
+                    "Cargo.toml".to_owned(),
+                    r#"[package]
+name = "app"
+version = "0.1.0"
+edition = "2021"
+
+[workspace]
+
+[[bin]]
+name = "app"
+path = "main.rs"
+
+[dependencies]
+minifb = { version = "0.29.1", default-features = false, features = ["x11"] }
+"#
+                    .to_owned(),
+                ));
+            } else {
+                files.push((
+                    "main.rs".to_owned(),
+                    r#"use std::fs;
 fn main() {
     let name = std::env::args().nth(1).unwrap_or_else(|| "world".to_owned());
     println!("Hello, {}!", name);
     print!("{}", fs::read_to_string("data.txt").unwrap_or_default());
 }
 "#
-                .to_owned(),
-            ));
-            files.push((
-                "Cargo.toml".to_owned(),
-                r#"[package]
+                    .to_owned(),
+                ));
+                files.push((
+                    "Cargo.toml".to_owned(),
+                    r#"[package]
 name = "app"
 version = "0.1.0"
 edition = "2021"
@@ -4703,8 +4861,9 @@ edition = "2021"
 name = "app"
 path = "main.rs"
 "#
-                .to_owned(),
-            ));
+                    .to_owned(),
+                ));
+            }
         }
         "lua" => files.push((
             "main.lua".to_owned(),
@@ -5808,12 +5967,13 @@ fn print_command_help(command: &str) {
              project for one of the nineteen supported languages.\n\
              \n\
              `--kind cli` (default) or `--kind gui`. GUI is supported for: Python (tkinter),\n\
-             JavaScript (local web page).\n\
+             JavaScript (local web page), Rust (minifb native window).\n\
              \n\
              Example:\n\
              ow new app.ow --template hello\n\
              ow new demo --lang python\n\
-             ow new demo --lang python --kind gui\n"
+             ow new demo --lang python --kind gui\n\
+             ow new demo --lang rust --kind gui\n"
         }
         "compile" => {
             "ow compile <folder> [-o <file.ow>] [--force]\n\
@@ -7267,6 +7427,17 @@ mod tests {
         .unwrap_err();
         assert!(error.contains("already exists"));
         let _ = std::fs::remove_dir_all(&directory);
+    }
+
+    #[test]
+    fn gui_support_includes_rust() {
+        assert!(super::supports_gui("rust"));
+        assert!(super::supports_gui("python"));
+        assert!(super::supports_gui("javascript"));
+        assert!(super::gui_needs_display("rust"));
+        assert!(super::gui_needs_display("python"));
+        assert!(!super::gui_needs_display("javascript"));
+        assert!(!super::supports_gui("go"));
     }
 
     #[test]

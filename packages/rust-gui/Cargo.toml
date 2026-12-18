@@ -1,0 +1,18 @@
+[package]
+name = "openwork-rust-gui"
+version = "1.0.0"
+edition = "2021"
+description = "OpenWork Atelier: a native Rust GUI showcase package for OpenWork"
+license = "Apache-2.0"
+
+[workspace]
+
+[[bin]]
+name = "openwork-rust-gui"
+path = "src/main.rs"
+
+[dependencies]
+minifb = { version = "0.29.1", default-features = false, features = ["x11"] }
+
+[profile.release]
+strip = true

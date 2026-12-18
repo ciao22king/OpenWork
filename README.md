@@ -60,6 +60,10 @@ failed.
   the Python, Rust, Go and Swift projects, the Swift integration tests, the
   end-to-end test, the release binary, and `setup.sh`. One job keeps GitHub from
   cancelling extra macOS jobs that wait in the queue.
+- `Rust GUI showcase`: builds, lints and tests `packages/rust-gui`, opens its
+  window under Xvfb, saves and checks a PNG screenshot, uploads it as an
+  artifact, and checks the headless message and window startup of
+  `ow new --lang rust --kind gui`.
 - `Test order and repetition`: runs the tests one at a time, then repeats the
   build-lock and cache tests five times.
 - `Coverage`: `cargo llvm-cov` and `go test -coverprofile` must stay above the
@@ -155,7 +159,7 @@ ow languages
 ow languages --json
 ```
 
-`ow new --lang <language>` creates a small runnable project for one of the nineteen supported languages: python, javascript, typescript, ruby, perl, php, java, kotlin, csharp, swift, dart, go, c, cpp, rust, lua, r, elixir, shell. See [docs/examples.md](docs/examples.md) for copy-paste examples. See [docs/gui.md](docs/gui.md) for GUI apps.
+`ow new --lang <language>` creates a small runnable project for one of the nineteen supported languages: python, javascript, typescript, ruby, perl, php, java, kotlin, csharp, swift, dart, go, c, cpp, rust, lua, r, elixir, shell. See [docs/examples.md](docs/examples.md) for copy-paste examples. See [docs/gui.md](docs/gui.md) for GUI apps: Python (tkinter), JavaScript (local web page) and Rust (native `minifb` window). `ow new demo --lang rust --kind gui` creates a Rust window app, and `ow install rust-gui` installs the **OpenWork Atelier** Rust GUI showcase package from [`packages/`](packages/README.md).
 
 `ow new` refuses to overwrite an existing file. Application arguments are
 available to the program by zero-based index: `arg(0)` returns the first value.

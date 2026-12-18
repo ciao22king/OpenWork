@@ -1,0 +1,7 @@
+name = "rust-gui"
+version = "1.0.0"
+description = "OpenWork Atelier: a native Rust paint window with the OpenWork palette."
+author = "OpenWork"
+entry = "src/main.rs"
+homepage = "https://github.com/ciao22king/OpenWork"
+files = "Cargo.toml,Cargo.lock,README.md,src/main.rs"

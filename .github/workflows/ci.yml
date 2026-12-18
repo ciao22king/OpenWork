@@ -678,6 +678,77 @@ jobs:
           OW_REQUIRE_TOOLS: swift
         run: cargo test --test new_languages swift
 
+  rust-gui:
+    name: Rust GUI showcase
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        shell: bash
+        run: |
+          git clone --depth 1 "https://github.com/${GITHUB_REPOSITORY}.git" .
+          git fetch --depth 1 origin "${GITHUB_REF}"
+          git checkout --force FETCH_HEAD
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: rust-gui
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go/go.mod
+          cache: false
+      - name: Install Xvfb
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends xvfb libxcursor1
+      - name: Format, lint and test the showcase
+        run: |
+          set -eu
+          cargo fmt --manifest-path packages/rust-gui/Cargo.toml -- --check
+          cargo clippy --manifest-path packages/rust-gui/Cargo.toml --all-targets -- -D warnings
+          cargo test --manifest-path packages/rust-gui/Cargo.toml
+      - name: Build the showcase
+        run: cargo build --release --manifest-path packages/rust-gui/Cargo.toml
+      - name: Open the window under Xvfb and save a screenshot
+        run: |
+          set -eu
+          SHOT="$RUNNER_TEMP/rust-gui.png"
+          xvfb-run -a packages/rust-gui/target/release/openwork-rust-gui --screenshot "$SHOT"
+          python3 - "$SHOT" <<'PY'
+          import struct, sys
+          data = open(sys.argv[1], 'rb').read()
+          assert data[:8] == b'\x89PNG\r\n\x1a\n', 'not a PNG'
+          width, height = struct.unpack('>II', data[16:24])
+          assert (width, height) == (760, 520), (width, height)
+          assert len(data) > 5000, len(data)
+          print(f'valid PNG screenshot {width}x{height}, {len(data)} bytes')
+          PY
+      - name: Upload the screenshot
+        uses: actions/upload-artifact@v4
+        with:
+          name: rust-gui-screenshot
+          path: ${{ runner.temp }}/rust-gui.png
+      - name: Headless message and window startup for a generated Rust GUI project
+        run: |
+          set -eu
+          cargo build
+          WORK="$RUNNER_TEMP/rust-gui-project"
+          rm -rf "$WORK"
+          mkdir -p "$WORK/app"
+          cd "$WORK"
+          OW="$GITHUB_WORKSPACE/target/debug/ow"
+          "$OW" new demo --lang rust --kind gui
+          "$OW" compile demo -o app/demo.ow
+          if DISPLAY= WAYLAND_DISPLAY= "$OW" run app/demo.ow 2>err.txt; then
+            echo "ow run must fail without a display"
+            exit 1
+          fi
+          grep -q "no display is available for this GUI app" err.txt
+          OW_GUI_SMOKE=1 xvfb-run -a "$OW" run app/demo.ow | tee out.txt
+          grep -q "window opened: 480x320" out.txt
+
   # -------------------------------------------------------------- Reality ---
   e2e:
     name: End to end (${{ matrix.os }})
@@ -1055,6 +1126,7 @@ jobs:
       - languages
       - sdks
       - swift
+      - rust-gui
       - e2e
       - concurrency
       - macos

@@ -57,5 +57,19 @@ jobs:
               echo "$manifest: absolute entry path" >&2
               status=1
             fi
+            files=$(grep '^files *=' "$manifest" | sed 's/.*= *//;s/"//g' || true)
+            if [ -n "$files" ]; then
+              echo "$files" | tr ',' '\n' | while IFS= read -r rel; do
+                rel=$(echo "$rel" | tr -d ' ')
+                [ -n "$rel" ] || continue
+                case "$rel" in
+                  /* | *..* | *\\* | *:*) echo "$manifest: unsafe file path $rel" >&2; exit 1 ;;
+                esac
+                if [ ! -f "$dir/$rel" ]; then
+                  echo "$manifest: file $rel not found" >&2
+                  exit 1
+                fi
+              done || status=1
+            fi
           done
           exit $status
