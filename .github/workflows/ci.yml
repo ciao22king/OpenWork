@@ -741,7 +741,7 @@ jobs:
           OW="$GITHUB_WORKSPACE/target/debug/ow"
           "$OW" new demo --lang rust --kind gui
           "$OW" compile demo -o app/demo.ow
-          if DISPLAY= WAYLAND_DISPLAY= "$OW" run app/demo.ow 2>err.txt; then
+          if env -u DISPLAY -u WAYLAND_DISPLAY "$OW" run app/demo.ow 2>err.txt; then
             echo "ow run must fail without a display"
             exit 1
           fi

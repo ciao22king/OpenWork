@@ -443,7 +443,7 @@ fn install_package(name: &str) -> Result<i32, String> {
         if !safe_package_path(&relative) {
             return Err(user_error(
                 "install",
-                &format!("package `{name}` has an unsafe file path `{relative}`"),
+                &format!("package `{name}` has an invalid file path `{relative}`"),
                 "check the manifest",
             ));
         }
@@ -473,7 +473,7 @@ fn install_package(name: &str) -> Result<i32, String> {
         if !safe_package_path(relative) {
             return Err(user_error(
                 "install",
-                &format!("package `{name}` has an unsafe file path `{relative}`"),
+                &format!("package `{name}` has an invalid file path `{relative}`"),
                 "check the manifest",
             ));
         }
