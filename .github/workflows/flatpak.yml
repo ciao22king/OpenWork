@@ -59,6 +59,12 @@ jobs:
           flatpak remote-add --if-not-exists --user flathub \
             https://dl.flathub.org/repo/flathub.flatpakrepo
           flatpak install --user -y flathub org.flatpak.Builder//stable
+      - name: Install the runtime and SDK extensions
+        run: |
+          flatpak install --user -y --arch=x86_64 flathub \
+            org.gnome.Platform//51 org.gnome.Sdk//51 \
+            org.freedesktop.Sdk.Extension.rust-stable//51 \
+            org.freedesktop.Sdk.Extension.node22//51
       - name: Validate the desktop file
         run: desktop-file-validate "$DESKTOP_FILE"
       - name: Validate the MetaInfo file
