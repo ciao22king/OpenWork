@@ -67,6 +67,7 @@ jobs:
               https://github.com/flatpak/flatpak-builder/archive/refs/tags/1.4.12.tar.gz \
               -o /tmp/flatpak-builder.tar.gz &&
             tar -xzf /tmp/flatpak-builder.tar.gz -C /tmp &&
+            rm -rf /tmp/flatpak-builder-1.4.12/subprojects/libglnx &&
             meson setup /tmp/flatpak-builder-build \
               /tmp/flatpak-builder-1.4.12 -Dtests=false -Ddocs=disabled &&
             ninja -C /tmp/flatpak-builder-build &&
