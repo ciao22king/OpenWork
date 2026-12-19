@@ -119,7 +119,7 @@ supported platform, and the desktop packages.
   `ow-windows-x64.exe`, `ow-macos-x64`, `ow-macos-arm64`,
   `ow-android-aarch64`, and the four desktop packages. No CLI zip is published.
 
-## Unreleased
+## Unreleased (Flatpak, GUI and packages)
 
 ### Added
 
