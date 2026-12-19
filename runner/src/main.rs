@@ -8744,7 +8744,7 @@ mod tests {
         );
         let message = super::missing_tool_message("python3", "python");
         assert!(message.contains("the `python3` command is missing"));
-        assert!(message.contains("sudo apt install python3"));
+        assert!(message.contains(&super::tool_install_hint("python")));
         assert!(!message.contains("Install Python"));
     }
 }

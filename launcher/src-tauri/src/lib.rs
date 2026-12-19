@@ -1427,7 +1427,7 @@ fn install_app_outcome(
             ])
             .stdin(Stdio::null())
             .output();
-        match output {
+        return match output {
             Ok(output) if output.status.success() => AppInstallOutcome {
                 updated: false,
                 needs_confirmation: true,
@@ -1450,7 +1450,7 @@ fn install_app_outcome(
                     dest.display()
                 ),
             },
-        }
+        };
     }
     let folder = if kind == "dmg" {
         cache.join(format!(
