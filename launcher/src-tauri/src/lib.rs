@@ -370,7 +370,8 @@ fn install_cli(app: &AppHandle, task_id: &str) -> Result<(), String> {
     download_to(app, task_id, &url, &dest)?;
     if is_flatpak() {
         let root = check_root_inner().root;
-        match run_capture(&dest, &["--version".to_string()], false, root) {
+        let dest_text = dest.display().to_string();
+        match run_capture(&dest_text, &["--version".to_string()], false, root) {
             Some(text) => {
                 let version = text.lines().next().unwrap_or("").trim().to_string();
                 if !version.is_empty() {
@@ -1226,6 +1227,7 @@ fn current_cli_asset_name() -> Option<&'static str> {
     )
 }
 
+#[allow(clippy::too_many_arguments)]
 fn install_kind_for(
     android: bool,
     windows: bool,
