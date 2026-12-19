@@ -141,8 +141,8 @@ jobs:
           done
           echo "All four ABIs bundle the launcher, ow CLI and translator"
 
-          strings="$(unzip -p "$apk" lib/arm64-v8a/libopenwork_launcher_lib.so | strings || true)"
-          printf '%s\n' "$strings" | grep -q "Update OpenWork Launcher from F-Droid"
+          unzip -p "$apk" lib/arm64-v8a/libopenwork_launcher_lib.so | strings > /tmp/libstrings.txt
+          grep -q "Update OpenWork Launcher from F-Droid" /tmp/libstrings.txt
           echo "The F-Droid update message is in the library"
 
           if "$apksigner" verify "$apk" >/dev/null 2>&1; then
