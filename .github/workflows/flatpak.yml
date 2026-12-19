@@ -61,10 +61,18 @@ jobs:
           flatpak install --user -y flathub org.flatpak.Builder//stable
       - name: Install the runtime and SDK extensions
         run: |
-          flatpak install --user -y --arch=x86_64 flathub \
+          set +e
+          out=$(flatpak install --user -y --arch=x86_64 flathub \
             org.gnome.Platform//51 org.gnome.Sdk//51 \
             org.freedesktop.Sdk.Extension.rust-stable//51 \
-            org.freedesktop.Sdk.Extension.node22//51
+            org.freedesktop.Sdk.Extension.node22//51 2>&1)
+          rc=$?
+          printf '%s\n' "$out" | tail -20
+          if [ "$rc" -ne 0 ]; then
+            msg=$(printf '%s' "$out" | tail -6 | tr '\n' '|' | cut -c1-1200)
+            echo "::error title=Runtime install failed::$msg"
+            exit "$rc"
+          fi
       - name: Validate the desktop file
         run: desktop-file-validate "$DESKTOP_FILE"
       - name: Validate the MetaInfo file
