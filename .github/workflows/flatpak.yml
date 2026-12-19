@@ -98,5 +98,13 @@ jobs:
           fi
       - name: Lint the built repository
         run: |
-          flatpak run --command=flatpak-builder-lint org.flatpak.Builder \
-            repo repo
+          set +e
+          out=$(flatpak run --command=flatpak-builder-lint org.flatpak.Builder \
+            repo repo 2>&1)
+          rc=$?
+          printf '%s\n' "$out" | tail -40
+          if [ "$rc" -ne 0 ]; then
+            msg=$(printf '%s' "$out" | tail -10 | tr '\n' '|' | cut -c1-1500)
+            echo "::error title=Flatpak repo lint failed::$msg"
+            exit "$rc"
+          fi
