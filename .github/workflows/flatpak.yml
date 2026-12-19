@@ -87,8 +87,9 @@ jobs:
         run: |
           set +e
           out=$(flatpak-builder --user --force-clean --disable-rofiles-fuse \
-            --install-deps-from=flathub --repo=repo \
-            build-dir "$MANIFEST" 2>&1)
+            --install-deps-from=flathub \
+            --mirror-screenshots-url=https://dl.flathub.org/media \
+            --repo=repo build-dir "$MANIFEST" 2>&1)
           rc=$?
           printf '%s\n' "$out" | tail -40
           if [ "$rc" -ne 0 ]; then

@@ -78,8 +78,9 @@ Build the app from the repository root; the build installs the binary in
 
 ```sh
 flatpak-builder --user --force-clean --disable-rofiles-fuse \
-  --install-deps-from=flathub --repo=repo \
-  build-dir packaging/flatpak/io.github.ciao22king.OpenWork.yml
+  --install-deps-from=flathub \
+  --mirror-screenshots-url=https://dl.flathub.org/media \
+  --repo=repo build-dir packaging/flatpak/io.github.ciao22king.OpenWork.yml
 flatpak --user install --reinstall repo io.github.ciao22king.OpenWork
 ```
 
