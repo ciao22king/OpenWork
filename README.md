@@ -428,7 +428,8 @@ executable. The Android signing key and update rules are described in
 
 On Windows you can also register `.ow` files with the bundled runner by
 running `register-ow-windows.bat` as Administrator; after that, double-clicking
-any `.ow` file opens it with `ow run`.
+any `.ow` file opens it with `ow open` through the background daemon
+(`ow service`). See [docs/daemon.md](docs/daemon.md).
 
 ## Single binary
 

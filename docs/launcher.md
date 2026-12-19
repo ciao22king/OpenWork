@@ -81,6 +81,7 @@ result. The full output stays in a collapsible **Command output** panel.
 | Uninstall | `ow uninstall <name>` | Store, Installed |
 | Doctor | `ow doctor` | Environment, Home |
 | Register | `ow register` | Environment, Settings |
+| Service | `ow service ...`, `ow open` | Settings (Background service card) |
 | Update | `ow update-check`, `ow install --upgrade` | Updates |
 | Clean | `ow clean` | Settings |
 

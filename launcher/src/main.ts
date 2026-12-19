@@ -1695,6 +1695,18 @@ function settingsViewHtml(): string {
         ${resultHtml(envResult)}
         ${logPanel({ sink: "env", title: t("Installer output", "Output installazione"), busy: envBusy !== null, result: envResult })}
       </section>
+
+      <section class="card settings-card wide">
+        <div class="card-head">
+          <div class="card-icon">${icon("terminal")}</div>
+          <div><h2>${t("Background service", "Servizio in background")}</h2><p>${t("The ow daemon opens .ow apps without the Launcher. Install it once and it restarts on its own.", "Il daemon ow apre le app .ow senza la app. Installalo una volta e si riavvia da solo.")}</p></div>
+        </div>
+        <div class="card-actions">
+          <button class="btn primary small" data-action="service-status">${icon("check")} ${t("Service status", "Stato del servizio")}</button>
+          <button class="btn secondary small" data-action="service-install">${icon("install")} ${t("Install service", "Installa servizio")}</button>
+          <button class="btn ghost small" data-action="service-uninstall">${icon("trash")} ${t("Uninstall service", "Disinstalla servizio")}</button>
+        </div>
+      </section>
     </div>
   </section>`;
 }
@@ -1744,6 +1756,7 @@ function helpViewHtml(): string {
           ${action("uninstall", "uninstall <name>", t("Remove", "Rimuovi"), t("Remove an installed Store project and its icon.", "Rimuove un progetto installato e la sua icona."))}
           ${action("doctor", "doctor", t("Run ow doctor", "Avvia ow doctor"), t("Check every tool, version and install hint.", "Controlla ogni strumento, versione e suggerimento."))}
           ${action("register", "register", t("Register .ow files", "Registra file .ow"), t("Associate .ow files with ow for your user.", "Associa i file .ow a ow per il tuo utente."))}
+          ${action("service-install", "service install", t("Install background service", "Installa servizio in background"), t("Install the ow daemon that opens .ow files without the Launcher.", "Installa il daemon ow che apre i file .ow senza la app."))}
           ${action("update-check", "update-check", t("Check ow updates", "Controlla aggiornamenti ow"), t("Ask GitHub for a newer ow release.", "Chiedi a GitHub una release più recente di ow."))}
         </div>
       </section>
@@ -3048,6 +3061,15 @@ function handleClick(event: MouseEvent): void {
       break;
     case "register-ow":
       void runSimpleOwCommand("register", [], t("Register .ow files", "Registra file .ow"));
+      break;
+    case "service-status":
+      void runSimpleOwCommand("service", ["status"], t("Service status", "Stato del servizio"));
+      break;
+    case "service-install":
+      void runSimpleOwCommand("service", ["install"], t("Install service", "Installa servizio"));
+      break;
+    case "service-uninstall":
+      void runSimpleOwCommand("service", ["uninstall"], t("Uninstall service", "Disinstalla servizio"));
       break;
     case "store-category":
       storeQuery.category = target.dataset.value ?? "all";

@@ -222,6 +222,8 @@ fn execute(args: &[String]) -> Result<i32, String> {
                         | "config"
                         | "register"
                         | "unregister"
+                        | "service"
+                        | "open"
                 ) =>
         {
             print_command_help(command);
@@ -296,6 +298,11 @@ fn execute(args: &[String]) -> Result<i32, String> {
         }
         [command] if command == "register" => register_command(),
         [command] if command == "unregister" => unregister_command(),
+        [command, sub, rest @ ..] if command == "service" => service_command(sub, rest),
+        [command, sub] if command == "service" => service_command(sub, &[]),
+        [command] if command == "service" => service_command("status", &[]),
+        [command, path, rest @ ..] if command == "open" => open_command(path, rest),
+        [command, path] if command == "open" => open_command(path, &[]),
         [path] if path.ends_with(".ow") || std::path::Path::new(path).exists() => {
             run_command(std::slice::from_ref(path))
         }
@@ -1959,7 +1966,7 @@ fn update_check() -> Result<i32, String> {
 
 #[allow(dead_code)]
 fn windows_registry_command_string(ow_path: &str) -> String {
-    format!("\"{}\" run \"%1\"", ow_path)
+    format!("\"{}\" open \"%1\"", ow_path)
 }
 
 #[allow(clippy::needless_return)]
@@ -1983,15 +1990,15 @@ fn register_command() -> Result<i32, String> {
             .map_err(|error| format!("could not create {}: {error}", mime_dir.display()))?;
         let desktop_path = apps_dir.join("openwork-runner.desktop");
         let desktop_content = format!(
-            "[Desktop Entry]\nType=Application\nName=OpenWork Runner\nExec={} run %f\nMimeType=application/x-openwork;\nTerminal=true\n",
+            "[Desktop Entry]\nType=Application\nName=OpenWork Runner\nExec={} open %f\nMimeType=application/x-openwork-ow;application/x-openwork;\nTerminal=false\n",
             exe_display
         );
         std::fs::write(&desktop_path, desktop_content)
             .map_err(|error| format!("could not write {}: {error}", desktop_path.display()))?;
-        let mime_path = mime_dir.join("application-x-openwork.xml");
+        let mime_path = mime_dir.join("application-x-openwork-ow.xml");
         let mime_content = r#"<?xml version="1.0" encoding="UTF-8"?>
 <mime-info xmlns="http://www.freedesktop.org/standards/shared-mime-info">
-  <mime-type type="application/x-openwork">
+  <mime-type type="application/x-openwork-ow">
     <comment>OpenWork app</comment>
     <glob pattern="*.ow"/>
   </mime-type>
@@ -2022,6 +2029,14 @@ fn register_command() -> Result<i32, String> {
                 Err(error) => note(format_args!("warning: could not run `{tool}`: {error}")),
             }
         }
+        // Associate .ow with this desktop entry.
+        let _ = std::process::Command::new("xdg-mime")
+            .args([
+                "default",
+                "openwork-runner.desktop",
+                "application/x-openwork-ow",
+            ])
+            .status();
         out_line(format_args!("Registered .ow files for the current user."));
         out_line(format_args!("  desktop: {}", desktop_path.display()));
         out_line(format_args!("  mime:    {}", mime_path.display()));
@@ -2038,7 +2053,7 @@ fn register_command() -> Result<i32, String> {
         std::fs::create_dir_all(&macos_dir)
             .map_err(|error| format!("could not create {}: {error}", macos_dir.display()))?;
         let runner = macos_dir.join("OpenWork Runner");
-        let script = format!("#!/bin/sh\nexec {} run \"$@\"\n", exe_display);
+        let script = format!("#!/bin/sh\nexec {} open \"$@\"\n", exe_display);
         std::fs::write(&runner, script)
             .map_err(|error| format!("could not write {}: {error}", runner.display()))?;
         #[cfg(unix)]
@@ -2171,6 +2186,7 @@ fn unregister_command() -> Result<i32, String> {
             .join("packages");
         let _ = std::fs::remove_file(apps_dir.join("openwork-runner.desktop"));
         let _ = std::fs::remove_file(mime_dir.join("application-x-openwork.xml"));
+        let _ = std::fs::remove_file(mime_dir.join("application-x-openwork-ow.xml"));
         for (tool, dir) in [
             (
                 "update-mime-database",
@@ -2212,6 +2228,710 @@ fn unregister_command() -> Result<i32, String> {
             "remove the .ow association manually",
         ))
     }
+}
+
+/* ---- daemon / service support ---- */
+
+fn ow_home() -> Option<std::path::PathBuf> {
+    dirs_home().map(|home| home.join(".openwork"))
+}
+
+fn daemon_run_dir() -> Option<std::path::PathBuf> {
+    ow_home().map(|dir| dir.join("run"))
+}
+
+fn daemon_log_dir() -> Option<std::path::PathBuf> {
+    ow_home().map(|dir| dir.join("logs"))
+}
+
+fn daemon_pid_path() -> Option<std::path::PathBuf> {
+    daemon_run_dir().map(|dir| dir.join("daemon.pid"))
+}
+
+fn daemon_socket_path() -> std::path::PathBuf {
+    if let Ok(dir) = std::env::var("XDG_RUNTIME_DIR") {
+        if !dir.trim().is_empty() {
+            return std::path::PathBuf::from(dir)
+                .join("openwork")
+                .join("daemon.sock");
+        }
+    }
+    daemon_run_dir()
+        .unwrap_or_else(|| std::path::PathBuf::from("/tmp").join("openwork-run"))
+        .join("daemon.sock")
+}
+
+fn process_alive(pid: u32) -> bool {
+    #[cfg(unix)]
+    {
+        let status = std::process::Command::new("kill")
+            .arg("-0")
+            .arg(pid.to_string())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status();
+        status.map(|s| s.success()).unwrap_or(false)
+    }
+    #[cfg(windows)]
+    {
+        let output = std::process::Command::new("tasklist")
+            .args(["/FI", &format!("PID eq {pid}"), "/NH"])
+            .output();
+        output
+            .map(|o| String::from_utf8_lossy(&o.stdout).contains(&pid.to_string()))
+            .unwrap_or(false)
+    }
+    #[cfg(not(any(unix, windows)))]
+    {
+        let _ = pid;
+        false
+    }
+}
+
+fn read_pid_file() -> Option<(u32, u64)> {
+    let path = daemon_pid_path()?;
+    let text = std::fs::read_to_string(path).ok()?;
+    let mut lines = text.lines();
+    let pid: u32 = lines.next()?.trim().parse().ok()?;
+    let started: u64 = lines
+        .next()
+        .and_then(|s| s.trim().parse().ok())
+        .unwrap_or(0);
+    Some((pid, started))
+}
+
+fn write_pid_file() -> Result<(), String> {
+    let path = daemon_pid_path().ok_or_else(|| "could not find the home directory".to_owned())?;
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)
+            .map_err(|error| format!("could not create {}: {error}", parent.display()))?;
+    }
+    let started = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    std::fs::write(&path, format!("{}\n{}\n", std::process::id(), started))
+        .map_err(|error| format!("could not write {}: {error}", path.display()))?;
+    Ok(())
+}
+
+fn rotate_log_if_needed(path: &std::path::Path) {
+    if let Ok(meta) = std::fs::metadata(path) {
+        if meta.len() > 1024 * 1024 {
+            let rotated = path.with_extension("log.1");
+            let _ = std::fs::rename(path, rotated);
+        }
+    }
+}
+
+fn daemon_log(message: &str) {
+    let Some(dir) = daemon_log_dir() else {
+        return;
+    };
+    let _ = std::fs::create_dir_all(&dir);
+    let path = dir.join("daemon.log");
+    rotate_log_if_needed(&path);
+    use std::io::Write;
+    if let Ok(mut file) = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(&path)
+    {
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_secs())
+            .unwrap_or(0);
+        let _ = writeln!(file, "[{}] {}", now, message);
+    }
+}
+
+fn daemon_last_error() -> String {
+    let Some(dir) = daemon_log_dir() else {
+        return String::new();
+    };
+    let path = dir.join("daemon.log");
+    match std::fs::read_to_string(&path) {
+        Ok(text) => text
+            .lines()
+            .rev()
+            .find(|line| line.to_lowercase().contains("error"))
+            .unwrap_or("")
+            .to_owned(),
+        Err(_) => String::new(),
+    }
+}
+
+#[cfg(unix)]
+fn handle_daemon_connection(mut stream: std::os::unix::net::UnixStream) {
+    use std::io::{BufRead, BufReader, Write};
+    let mut line = String::new();
+    let mut buf_reader = BufReader::new(&stream);
+    let _ = buf_reader.read_line(&mut line);
+    let path = line.trim().to_owned();
+    if path.is_empty() {
+        let _ = stream.write_all(b"ERR empty path\n");
+        return;
+    }
+    // ack
+    let _ = stream.write_all(b"OK\n");
+    let _ = stream.flush();
+    // spawn ow run <path> isolated
+    let exe = match std::env::current_exe() {
+        Ok(p) => p,
+        Err(_) => return,
+    };
+    let log_dir = daemon_log_dir();
+    if let Some(dir) = &log_dir {
+        let _ = std::fs::create_dir_all(dir);
+    }
+    let stdout_file = log_dir.as_ref().map(|d| d.join("last-run.stdout.log"));
+    let stderr_file = log_dir.as_ref().map(|d| d.join("last-run.stderr.log"));
+    let mut cmd = std::process::Command::new(&exe);
+    cmd.arg("run").arg(&path);
+    cmd.stdin(std::process::Stdio::null());
+    if let Some(p) = &stdout_file {
+        if let Ok(f) = std::fs::File::create(p) {
+            cmd.stdout(f);
+        }
+    }
+    if let Some(p) = &stderr_file {
+        if let Ok(f) = std::fs::File::create(p) {
+            cmd.stderr(f);
+        }
+    }
+    match cmd.spawn() {
+        Ok(_) => daemon_log(&format!("opened {}", path)),
+        Err(error) => daemon_log(&format!("error spawning run for {}: {}", path, error)),
+    }
+}
+
+fn service_run() -> Result<i32, String> {
+    // single instance check
+    if let Some((pid, _)) = read_pid_file() {
+        if pid != std::process::id() && process_alive(pid) {
+            return Err(user_error(
+                "service",
+                &format!("daemon already running (pid {pid})"),
+                "use `ow service status`",
+            ));
+        }
+    }
+    let run_dir = daemon_run_dir().ok_or_else(|| "could not find the home directory".to_owned())?;
+    std::fs::create_dir_all(&run_dir)
+        .map_err(|error| format!("could not create {}: {error}", run_dir.display()))?;
+    write_pid_file()?;
+    let sock_path = daemon_socket_path();
+    if let Some(parent) = sock_path.parent() {
+        std::fs::create_dir_all(parent)
+            .map_err(|error| format!("could not create {}: {error}", parent.display()))?;
+    }
+    let _ = std::fs::remove_file(&sock_path);
+    #[cfg(unix)]
+    {
+        use std::os::unix::net::UnixListener;
+        let listener = UnixListener::bind(&sock_path)
+            .map_err(|error| format!("could not bind {}: {error}", sock_path.display()))?;
+        daemon_log("daemon started");
+        for stream in listener.incoming() {
+            match stream {
+                Ok(s) => {
+                    std::thread::spawn(|| handle_daemon_connection(s));
+                }
+                Err(error) => daemon_log(&format!("accept error: {error}")),
+            }
+        }
+        let _ = std::fs::remove_file(&sock_path);
+        if let Some(path) = daemon_pid_path() {
+            let _ = std::fs::remove_file(path);
+        }
+        Ok(0)
+    }
+    #[cfg(not(unix))]
+    {
+        // Windows/other: TCP loopback fallback.
+        use std::net::TcpListener;
+        let listener =
+            TcpListener::bind("127.0.0.1:0").map_err(|error| format!("could not bind: {error}"))?;
+        let port = listener.local_addr().map_err(|e| e.to_string())?.port();
+        let port_file = run_dir.join("daemon.port");
+        std::fs::write(&port_file, port.to_string())
+            .map_err(|error| format!("could not write {}: {error}", port_file.display()))?;
+        daemon_log("daemon started");
+        for stream in listener.incoming() {
+            match stream {
+                Ok(s) => {
+                    // reuse a generic handler reading path
+                    std::thread::spawn(move || handle_tcp_connection(s));
+                }
+                Err(error) => daemon_log(&format!("accept error: {error}")),
+            }
+        }
+        let _ = std::fs::remove_file(&port_file);
+        if let Some(path) = daemon_pid_path() {
+            let _ = std::fs::remove_file(path);
+        }
+        Ok(0)
+    }
+}
+
+#[cfg(not(unix))]
+fn handle_tcp_connection(mut stream: std::net::TcpStream) {
+    use std::io::{BufRead, BufReader, Write};
+    let mut line = String::new();
+    let mut reader = BufReader::new(&stream);
+    let _ = reader.read_line(&mut line);
+    let path = line.trim().to_owned();
+    if path.is_empty() {
+        let _ = stream.write_all(b"ERR empty path\n");
+        return;
+    }
+    let _ = stream.write_all(b"OK\n");
+    let _ = stream.flush();
+    let exe = match std::env::current_exe() {
+        Ok(p) => p,
+        Err(_) => return,
+    };
+    let _ = std::process::Command::new(&exe)
+        .arg("run")
+        .arg(&path)
+        .stdin(std::process::Stdio::null())
+        .spawn();
+    daemon_log(&format!("opened {}", path));
+}
+
+#[allow(clippy::needless_return)]
+fn service_install() -> Result<i32, String> {
+    let exe = std::env::current_exe()
+        .map_err(|error| format!("could not find the ow binary: {error}"))?;
+    let exe_display = exe.display().to_string();
+    #[cfg(target_os = "linux")]
+    {
+        let home = dirs_home().ok_or_else(|| "could not find the home directory".to_owned())?;
+        // systemd user unit
+        let unit_dir = home.join(".config").join("systemd").join("user");
+        std::fs::create_dir_all(&unit_dir)
+            .map_err(|error| format!("could not create {}: {error}", unit_dir.display()))?;
+        let unit_path = unit_dir.join("openwork-daemon.service");
+        let content = format!(
+            "[Unit]\nDescription=OpenWork daemon\nAfter=default.target\n\n[Service]\nType=simple\nExecStart={} service run\nRestart=always\nRestartSec=2\n\n[Install]\nWantedBy=default.target\n",
+            exe_display
+        );
+        std::fs::write(&unit_path, content)
+            .map_err(|error| format!("could not write {}: {error}", unit_path.display()))?;
+        // try systemctl
+        let systemctl_ok = std::process::Command::new("systemctl")
+            .args(["--user", "daemon-reload"])
+            .status()
+            .map(|s| s.success())
+            .unwrap_or(false);
+        if systemctl_ok {
+            let _ = std::process::Command::new("systemctl")
+                .args(["--user", "enable", "--now", "openwork-daemon.service"])
+                .status();
+            out_line(format_args!(
+                "Installed the OpenWork daemon (systemd user unit)."
+            ));
+            out_line(format_args!("  unit: {}", unit_path.display()));
+            return Ok(0);
+        }
+        // fallback: XDG autostart + watchdog script
+        let autostart_dir = home.join(".config").join("autostart");
+        std::fs::create_dir_all(&autostart_dir)
+            .map_err(|error| format!("could not create {}: {error}", autostart_dir.display()))?;
+        let desktop_path = autostart_dir.join("openwork-daemon.desktop");
+        let desktop_content = format!(
+            "[Desktop Entry]\nType=Application\nName=OpenWork Daemon\nExec={} service run\nTerminal=false\nX-GNOME-Autostart-enabled=true\n",
+            exe_display
+        );
+        std::fs::write(&desktop_path, desktop_content)
+            .map_err(|error| format!("could not write {}: {error}", desktop_path.display()))?;
+        // watchdog script
+        let bin_dir = home.join(".local").join("bin");
+        let _ = std::fs::create_dir_all(&bin_dir);
+        let watchdog = bin_dir.join("openwork-daemon-watchdog.sh");
+        let watchdog_content = format!(
+            "#!/bin/sh\nwhile true; do {} service run; sleep 2; done\n",
+            exe_display
+        );
+        std::fs::write(&watchdog, watchdog_content)
+            .map_err(|error| format!("could not write {}: {error}", watchdog.display()))?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = std::fs::set_permissions(&watchdog, std::fs::Permissions::from_mode(0o755));
+        }
+        out_line("Installed the OpenWork daemon (autostart fallback).".to_owned());
+        out_line(format_args!("  desktop: {}", desktop_path.display()));
+        out_line(format_args!("  watchdog: {}", watchdog.display()));
+        return Ok(0);
+    }
+    #[cfg(target_os = "macos")]
+    {
+        let home = dirs_home().ok_or_else(|| "could not find the home directory".to_owned())?;
+        let agents_dir = home.join("Library").join("LaunchAgents");
+        std::fs::create_dir_all(&agents_dir)
+            .map_err(|error| format!("could not create {}: {error}", agents_dir.display()))?;
+        let plist_path = agents_dir.join("dev.openwork.daemon.plist");
+        let content = format!(
+            "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n<plist version=\"1.0\">\n<dict>\n  <key>Label</key>\n  <string>dev.openwork.daemon</string>\n  <key>ProgramArguments</key>\n  <array>\n    <string>{}</string>\n    <string>service</string>\n    <string>run</string>\n  </array>\n  <key>RunAtLoad</key>\n  <true/>\n  <key>KeepAlive</key>\n  <true/>\n</dict>\n</plist>\n",
+            exe_display
+        );
+        std::fs::write(&plist_path, content)
+            .map_err(|error| format!("could not write {}: {error}", plist_path.display()))?;
+        let _ = std::process::Command::new("launchctl")
+            .args(["load", plist_path.to_str().unwrap_or("")])
+            .status();
+        out_line("Installed the OpenWork daemon (launchd LaunchAgent).".to_owned());
+        out_line(format_args!("  plist: {}", plist_path.display()));
+        return Ok(0);
+    }
+    #[cfg(target_os = "windows")]
+    {
+        // Registry Run key + scheduled task attempt.
+        let _ = std::process::Command::new("reg")
+            .args([
+                "add",
+                "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run",
+                "/v",
+                "OpenWorkDaemon",
+                "/t",
+                "REG_SZ",
+                "/d",
+                &format!("\"{}\" service run", exe_display),
+                "/f",
+            ])
+            .status();
+        let _ = std::process::Command::new("schtasks")
+            .args([
+                "/create",
+                "/tn",
+                "OpenWorkDaemon",
+                "/tr",
+                &format!("\"{}\" service run", exe_display),
+                "/sc",
+                "onlogon",
+                "/rl",
+                "limited",
+                "/f",
+            ])
+            .status();
+        out_line("Installed the OpenWork daemon (autostart + scheduled task).".to_owned());
+        return Ok(0);
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
+    {
+        Err(user_error(
+            "service",
+            "this platform is not supported",
+            "install the service manually",
+        ))
+    }
+}
+
+#[allow(clippy::needless_return)]
+fn service_uninstall() -> Result<i32, String> {
+    #[cfg(target_os = "linux")]
+    {
+        let home = dirs_home().ok_or_else(|| "could not find the home directory".to_owned())?;
+        let unit_path = home
+            .join(".config")
+            .join("systemd")
+            .join("user")
+            .join("openwork-daemon.service");
+        let _ = std::process::Command::new("systemctl")
+            .args(["--user", "disable", "--now", "openwork-daemon.service"])
+            .status();
+        let _ = std::fs::remove_file(&unit_path);
+        let _ = std::fs::remove_file(
+            home.join(".config")
+                .join("autostart")
+                .join("openwork-daemon.desktop"),
+        );
+        let _ = std::fs::remove_file(
+            home.join(".local")
+                .join("bin")
+                .join("openwork-daemon-watchdog.sh"),
+        );
+        let _ = std::process::Command::new("systemctl")
+            .args(["--user", "daemon-reload"])
+            .status();
+        out_line("Uninstalled the OpenWork daemon.".to_owned());
+        return Ok(0);
+    }
+    #[cfg(target_os = "macos")]
+    {
+        let home = dirs_home().ok_or_else(|| "could not find the home directory".to_owned())?;
+        let plist_path = home
+            .join("Library")
+            .join("LaunchAgents")
+            .join("dev.openwork.daemon.plist");
+        let _ = std::process::Command::new("launchctl")
+            .args(["unload", plist_path.to_str().unwrap_or("")])
+            .status();
+        let _ = std::fs::remove_file(&plist_path);
+        out_line("Uninstalled the OpenWork daemon.".to_owned());
+        return Ok(0);
+    }
+    #[cfg(target_os = "windows")]
+    {
+        let _ = std::process::Command::new("reg")
+            .args([
+                "delete",
+                "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run",
+                "/v",
+                "OpenWorkDaemon",
+                "/f",
+            ])
+            .status();
+        let _ = std::process::Command::new("schtasks")
+            .args(["/delete", "/tn", "OpenWorkDaemon", "/f"])
+            .status();
+        out_line("Uninstalled the OpenWork daemon.".to_owned());
+        return Ok(0);
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
+    {
+        Err(user_error(
+            "service",
+            "this platform is not supported",
+            "uninstall the service manually",
+        ))
+    }
+}
+
+#[allow(clippy::needless_return)]
+fn service_start() -> Result<i32, String> {
+    #[cfg(target_os = "linux")]
+    {
+        let ok = std::process::Command::new("systemctl")
+            .args(["--user", "start", "openwork-daemon.service"])
+            .status()
+            .map(|s| s.success())
+            .unwrap_or(false);
+        if ok {
+            out_line("Started the OpenWork daemon.".to_owned());
+            return Ok(0);
+        }
+    }
+    #[cfg(target_os = "macos")]
+    {
+        let home = dirs_home().ok_or_else(|| "could not find the home directory".to_owned())?;
+        let plist_path = home
+            .join("Library")
+            .join("LaunchAgents")
+            .join("dev.openwork.daemon.plist");
+        let _ = std::process::Command::new("launchctl")
+            .args(["load", plist_path.to_str().unwrap_or("")])
+            .status();
+        out_line("Started the OpenWork daemon.".to_owned());
+        return Ok(0);
+    }
+    // fallback: spawn daemon directly
+    let exe = std::env::current_exe()
+        .map_err(|error| format!("could not find the ow binary: {error}"))?;
+    let _ = std::process::Command::new(&exe)
+        .args(["service", "run"])
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn();
+    out_line("Started the OpenWork daemon.".to_owned());
+    Ok(0)
+}
+
+#[allow(clippy::needless_return)]
+fn service_stop() -> Result<i32, String> {
+    #[cfg(target_os = "linux")]
+    {
+        let ok = std::process::Command::new("systemctl")
+            .args(["--user", "stop", "openwork-daemon.service"])
+            .status()
+            .map(|s| s.success())
+            .unwrap_or(false);
+        if ok {
+            out_line("Stopped the OpenWork daemon.".to_owned());
+            return Ok(0);
+        }
+    }
+    #[cfg(target_os = "macos")]
+    {
+        let home = dirs_home().ok_or_else(|| "could not find the home directory".to_owned())?;
+        let plist_path = home
+            .join("Library")
+            .join("LaunchAgents")
+            .join("dev.openwork.daemon.plist");
+        let _ = std::process::Command::new("launchctl")
+            .args(["unload", plist_path.to_str().unwrap_or("")])
+            .status();
+        out_line("Stopped the OpenWork daemon.".to_owned());
+        return Ok(0);
+    }
+    // fallback: kill pid
+    if let Some((pid, _)) = read_pid_file() {
+        if process_alive(pid) {
+            #[cfg(unix)]
+            {
+                let _ = std::process::Command::new("kill")
+                    .arg(pid.to_string())
+                    .status();
+            }
+        }
+    }
+    if let Some(path) = daemon_pid_path() {
+        let _ = std::fs::remove_file(path);
+    }
+    let _ = std::fs::remove_file(daemon_socket_path());
+    out_line("Stopped the OpenWork daemon.".to_owned());
+    Ok(0)
+}
+
+fn service_restart() -> Result<i32, String> {
+    let _ = service_stop();
+    service_start()
+}
+
+fn service_status() -> Result<i32, String> {
+    let (pid, started) = match read_pid_file() {
+        Some(v) => v,
+        None => {
+            out_line("OpenWork daemon: inactive".to_owned());
+            out_line(format_args!("  socket: {}", daemon_socket_path().display()));
+            return Ok(0);
+        }
+    };
+    let active = process_alive(pid);
+    out_line(format!(
+        "OpenWork daemon: {}",
+        if active {
+            "active"
+        } else {
+            "inactive (stale pid)"
+        }
+    ));
+    out_line(format_args!("  pid:    {}", pid));
+    if started > 0 {
+        out_line(format_args!("  since:  {} (unix time)", started));
+    }
+    out_line(format_args!("  socket: {}", daemon_socket_path().display()));
+    let last = daemon_last_error();
+    if !last.is_empty() {
+        out_line(format_args!("  last error: {}", last));
+    }
+    Ok(0)
+}
+
+fn service_command(sub: &str, _args: &[String]) -> Result<i32, String> {
+    match sub {
+        "install" => service_install(),
+        "uninstall" => service_uninstall(),
+        "start" => service_start(),
+        "stop" => service_stop(),
+        "restart" => service_restart(),
+        "status" => service_status(),
+        "run" => service_run(),
+        other => Err(user_error(
+            "service",
+            &format!("unknown subcommand `{other}`"),
+            "use install, uninstall, start, stop, restart, status or run",
+        )),
+    }
+}
+
+fn connect_and_send(path: &str) -> Result<(), String> {
+    // try unix socket
+    #[cfg(unix)]
+    {
+        use std::io::{BufRead, BufReader, Write};
+        use std::os::unix::net::UnixStream;
+        let sock = daemon_socket_path();
+        if let Ok(mut stream) = UnixStream::connect(&sock) {
+            let _ = writeln!(stream, "{}", path);
+            let _ = stream.flush();
+            let mut reader = BufReader::new(&stream);
+            let mut ack = String::new();
+            let _ = reader.read_line(&mut ack);
+            return Ok(());
+        }
+    }
+    #[cfg(not(unix))]
+    {
+        // TCP fallback
+        use std::io::{BufRead, BufReader, Write};
+        use std::net::TcpStream;
+        let run_dir = daemon_run_dir().unwrap_or_default();
+        let port_file = run_dir.join("daemon.port");
+        if let Ok(port_text) = std::fs::read_to_string(&port_file) {
+            if let Ok(port) = port_text.trim().parse::<u16>() {
+                if let Ok(mut stream) = TcpStream::connect(("127.0.0.1", port)) {
+                    let _ = writeln!(stream, "{}", path);
+                    let _ = stream.flush();
+                    let mut reader = BufReader::new(&stream);
+                    let mut ack = String::new();
+                    let _ = reader.read_line(&mut ack);
+                    return Ok(());
+                }
+            }
+        }
+    }
+    Err("daemon not reachable".to_owned())
+}
+
+fn wait_for_socket(timeout_ms: u64) -> bool {
+    let start = std::time::Instant::now();
+    while start.elapsed().as_millis() < timeout_ms as u128 {
+        #[cfg(unix)]
+        {
+            let sock = daemon_socket_path();
+            if std::os::unix::net::UnixStream::connect(&sock).is_ok() {
+                return true;
+            }
+        }
+        #[cfg(not(unix))]
+        {
+            let run_dir = daemon_run_dir().unwrap_or_default();
+            let port_file = run_dir.join("daemon.port");
+            if port_file.is_file() {
+                return true;
+            }
+        }
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+    false
+}
+
+fn open_command(path: &str, _args: &[String]) -> Result<i32, String> {
+    let file = std::path::Path::new(path);
+    if !file.is_file() {
+        return Err(user_error(
+            "open",
+            &format!("could not find {}", path),
+            "check the path and try again",
+        ));
+    }
+    // try daemon
+    if connect_and_send(path).is_ok() {
+        out_line(format_args!("Opened {} via the OpenWork daemon.", path));
+        return Ok(0);
+    }
+    // start daemon then retry
+    let exe = std::env::current_exe()
+        .map_err(|error| format!("could not find the ow binary: {error}"))?;
+    let _ = std::process::Command::new(&exe)
+        .args(["service", "run"])
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn();
+    if wait_for_socket(5000) && connect_and_send(path).is_ok() {
+        out_line(format_args!("Opened {} via the OpenWork daemon.", path));
+        return Ok(0);
+    }
+    // fallback: run directly
+    out_line(format_args!(
+        "Daemon unavailable; running {} directly.",
+        path
+    ));
+    run_command(&[path.to_owned()])
 }
 
 /// Print a progress or diagnostic line on standard error.
@@ -7141,6 +7861,22 @@ fn print_command_help(command: &str) {
              Read ~/.openwork/config.toml. Keys: default_language, jobs, color (auto, always, never).\n\
              Missing file is not an error. Unknown key is an error.\n"
         }
+        "service" => {
+            "ow service <install|uninstall|start|stop|restart|status|run>\n\
+             \n\
+             Manage the OpenWork background daemon. `run` keeps the daemon in the\n\
+             foreground; the other subcommands install or control the OS service.\n\
+             \n\
+             Examples:\n\
+             ow service install\n\
+             ow service status\n"
+        }
+        "open" => {
+            "ow open <file.ow>\n\
+             \n\
+             Open an .ow app through the background daemon when it is running, or\n\
+             start the daemon and then open it. Falls back to a direct run.\n"
+        }
         "clean" => {
             "ow clean [--dry-run]\n\
              \n\
@@ -7192,6 +7928,8 @@ USAGE:\n\
   ow doctor [--json] [--lang <language>] Check every language tool, version and install steps\n\
   ow register                           Install the .ow file association for the current user\n\
   ow unregister                         Remove the .ow file association\n\
+  ow service <subcommand>               Manage the background daemon (install, uninstall, start, stop, restart, status, run)\n\
+  ow open <file.ow>                     Open an .ow app through the daemon\n\
   ow --version                          Show version\n\
   ow --help                             Show this help\n\
 \n\

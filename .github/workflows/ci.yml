@@ -1109,6 +1109,49 @@ jobs:
           "$RUNNER_TEMP/curl-prefix/bin/ow" --version
           "$RUNNER_TEMP/curl-prefix/bin/ow" run "$GITHUB_WORKSPACE/examples/hello.ow"
 
+  # -------------------------------------------------------- Daemon smoke ---
+  daemon-smoke:
+    name: Daemon smoke test (Linux)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        shell: bash
+        run: |
+          git clone --depth 1 "https://github.com/${GITHUB_REPOSITORY}.git" .
+          git fetch --depth 1 origin "${GITHUB_REF}"
+          git checkout --force FETCH_HEAD
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: daemon-smoke
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go/go.mod
+          cache: false
+      - name: Build ow
+        run: cargo build --package openwork-runner
+      - name: Smoke test the daemon
+        shell: bash
+        run: |
+          set -eu
+          OW="$GITHUB_WORKSPACE/target/debug/ow"
+          TMPHOME=$(mktemp -d)
+          printf 'print "daemon smoke ok"\n' > "$TMPHOME/smoke.ow"
+          env -u XDG_RUNTIME_DIR HOME="$TMPHOME" "$OW" service install
+          env -u XDG_RUNTIME_DIR HOME="$TMPHOME" "$OW" service start
+          for i in $(seq 1 50); do
+            [ -S "$TMPHOME/.openwork/run/daemon.sock" ] && break
+            sleep 0.1
+          done
+          test -S "$TMPHOME/.openwork/run/daemon.sock"
+          env -u XDG_RUNTIME_DIR HOME="$TMPHOME" "$OW" open "$TMPHOME/smoke.ow"
+          sleep 1
+          grep -q "daemon smoke ok" "$TMPHOME/.openwork/logs/last-run.stdout.log"
+          env -u XDG_RUNTIME_DIR HOME="$TMPHOME" "$OW" service status
+          env -u XDG_RUNTIME_DIR HOME="$TMPHOME" "$OW" service stop
+          rm -rf "$TMPHOME"
+
   # -------------------------------------------------------------- Summary ---
   ci:
     name: CI
@@ -1135,6 +1178,7 @@ jobs:
       - security
       - release-build
       - setup
+      - daemon-smoke
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
