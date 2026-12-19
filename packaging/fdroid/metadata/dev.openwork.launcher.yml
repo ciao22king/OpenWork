@@ -14,9 +14,9 @@ RepoType: git
 Repo: https://github.com/ciao22king/OpenWork.git
 
 Builds:
-  - versionName: 0.0.3
-    versionCode: 3
-    commit: 58d87059e53aa8b2fa4f1d1ed3a0ebd2412a11a20edc1af13c942e43a6a12ab5
+  - versionName: 0.0.4
+    versionCode: 4
+    commit: f2b03beab3e1f5a8eee5de6fdbc47bead78e88660c9e11c6081ba36c84ed657e
     subdir: launcher/src-tauri/gen/android
     ndk: 29.0.14206865
     gradle:
@@ -30,8 +30,8 @@ Builds:
 AutoUpdateMode: Version
 UpdateCheckMode: Tags
 UpdateCheckData: launcher/src-tauri/gen/android/app/build.gradle.kts|versionCode\s*=\s*(\d+)|.|versionName\s*=\s*"([^"]+)"
-CurrentVersion: "0.0.3"
-CurrentVersionCode: 3
+CurrentVersion: "0.0.4"
+CurrentVersionCode: 4
 
 MaintainerNotes: |
   The F-Droid build runs from launcher/src-tauri/gen/android (subdir) and

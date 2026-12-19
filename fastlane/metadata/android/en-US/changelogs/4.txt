@@ -1,0 +1,7 @@
+OpenWork Launcher 0.0.4
+
+- New first-run onboarding with exact install commands for each system and a guided environment check.
+- Clearer error messages with copyable technical details.
+- Terminal command history and visible keyboard focus.
+- Store and project flows improved; background service status in Settings.
+- The F-Droid build still does not update itself; updates come from F-Droid.

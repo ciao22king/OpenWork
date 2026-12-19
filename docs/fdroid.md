@@ -93,13 +93,13 @@ and fdroiddata run in `prebuild`.
 
 - `fastlane/metadata/android/en-US/` and `it-IT/`: `title.txt`,
   `short_description.txt`, `full_description.txt`,
-  `changelogs/3.txt` (versionCode 3 for 0.0.3), `images/icon.png` and
+  `changelogs/4.txt` (versionCode 4 for 0.0.4), `images/icon.png` and
   `images/phoneScreenshots/*.png` (1080x1920 screenshots of the Launcher
   UI).
 - `packaging/fdroid/metadata/dev.openwork.launcher.yml`: the file to copy
   into `fdroid/fdroiddata`. It sets `Categories`, `License: Apache-2.0`,
-  `SourceCode`, `IssueTracker`, `Repo`, `Builds` (versionName 0.0.3,
-  versionCode 3, pinned commit, `subdir: launcher/src-tauri/gen/android`,
+  `SourceCode`, `IssueTracker`, `Repo`, `Builds` (versionName 0.0.4,
+  versionCode 4, pinned commit, `subdir: launcher/src-tauri/gen/android`,
   `ndk: 29.0.14206865`, `gradle: [fdroid]`, `prebuild`, `sudo`),
   `AutoUpdateMode: Version`, `UpdateCheckMode: Tags`, `UpdateCheckData`
   (reads `versionCode` and `versionName` from `app/build.gradle.kts` at each
@@ -133,7 +133,7 @@ as the Android release job, runs `scripts/fdroid-prebuild.sh`, builds
 `assembleFdroidRelease`, and checks the APK with `aapt2`, `unzip` and
 `apksigner`:
 
-- package `dev.openwork.launcher`, versionCode 3, versionName 0.0.3,
+- package `dev.openwork.launcher`, versionCode 4, versionName 0.0.4,
   minSdk 24, targetSdk 37;
 - no `REQUEST_INSTALL_PACKAGES` permission, no update `FileProvider`, the
   `INTERNET` permission is present;
