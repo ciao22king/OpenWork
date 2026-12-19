@@ -1,6 +1,6 @@
 [package]
 name = "openwork-runner"
-version = "0.0.3"
+version = "0.0.4"
 edition = "2021"
 rust-version = "1.75"
 description = "The OpenWork command-line application runner"
@@ -11,4 +11,4 @@ name = "ow"
 path = "src/main.rs"
 
 [dependencies]
-openwork-framework = { path = "../framework", version = "0.0.3" }
+openwork-framework = { path = "../framework", version = "0.0.4" }

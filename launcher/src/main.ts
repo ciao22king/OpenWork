@@ -117,6 +117,8 @@ let autoUpdateStarted = false;
 
 // Terminal
 let terminalCommand = "";
+let terminalHistory: string[] = [];
+let terminalHistoryIndex = -1;
 let terminalBusy = false;
 let terminalRoot = false;
 
@@ -2836,6 +2838,8 @@ async function runTerminal(): Promise<void> {
   if (terminalBusy) return;
   const command = terminalCommand.trim();
   if (!command) return;
+  if (terminalHistory[terminalHistory.length - 1] !== command) terminalHistory.push(command);
+  terminalHistoryIndex = terminalHistory.length;
   const taskId = makeTask("terminal");
   const useRoot = terminalRoot && Boolean(status?.android);
   terminalBusy = true;
@@ -3323,6 +3327,34 @@ function handleKeydown(event: KeyboardEvent): void {
   if (mod && key === ",") {
     event.preventDefault();
     void navigate("settings");
+    return;
+  }
+  if (document.activeElement?.id === "terminal-input" && key === "ArrowUp") {
+    event.preventDefault();
+    if (terminalHistory.length === 0) return;
+    if (terminalHistoryIndex > 0) terminalHistoryIndex -= 1;
+    terminalCommand = terminalHistory[terminalHistoryIndex] ?? "";
+    renderApp();
+    window.setTimeout(() => {
+      const input = document.getElementById("terminal-input") as HTMLInputElement | null;
+      if (input) { input.value = terminalCommand; input.setSelectionRange(input.value.length, input.value.length); }
+    }, 0);
+    return;
+  }
+  if (document.activeElement?.id === "terminal-input" && key === "ArrowDown") {
+    event.preventDefault();
+    if (terminalHistoryIndex < terminalHistory.length - 1) {
+      terminalHistoryIndex += 1;
+      terminalCommand = terminalHistory[terminalHistoryIndex] ?? "";
+    } else {
+      terminalHistoryIndex = terminalHistory.length;
+      terminalCommand = "";
+    }
+    renderApp();
+    window.setTimeout(() => {
+      const input = document.getElementById("terminal-input") as HTMLInputElement | null;
+      if (input) { input.value = terminalCommand; input.setSelectionRange(input.value.length, input.value.length); }
+    }, 0);
     return;
   }
   if (mod && key === "enter" && document.activeElement?.id === "terminal-input") {
