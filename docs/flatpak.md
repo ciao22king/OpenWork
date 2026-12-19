@@ -112,9 +112,13 @@ The submission follows the current Flathub process:
 
 1. Fork `flathub/flathub` (all branches, not only `master`).
 2. Check out the `new-pr` branch and create a branch for the app.
-3. Copy `io.github.ciao22king.OpenWork.yml`, `cargo-sources.json`,
-   `node-sources.json` and `flathub.json` from
-   `packaging/flatpak/` to the root of the fork.
+3. Copy `io.github.ciao22king.OpenWork.yml`,
+   `io.github.ciao22king.OpenWork.metainfo.xml`,
+   `io.github.ciao22king.OpenWork.desktop`,
+   `io.github.ciao22king.OpenWork.svg`, `cargo-sources.json`,
+   `node-sources.json` and `flathub.json` from `packaging/flatpak/` to
+   the root of the fork. The manifest reads the MetaInfo, desktop and
+   icon files from its own folder.
 4. Push the branch and open a pull request against the **`new-pr`** base
    branch with the title `Add io.github.ciao22king.OpenWork`.
 5. Describe the app id, the upstream repository, the Apache-2.0 license,

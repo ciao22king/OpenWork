@@ -56,9 +56,13 @@ Both scripts come from
 1. Fork `flathub/flathub` (keep all branches) and check out the `new-pr`
    branch.
 2. Create a branch, for example `io.github.ciao22king.OpenWork`.
-3. Copy these files to the root of the fork:
-   `io.github.ciao22king.OpenWork.yml`, `cargo-sources.json`,
-   `node-sources.json` and `flathub.json`.
+3. Copy these seven files to the root of the fork:
+   `io.github.ciao22king.OpenWork.yml`,
+   `io.github.ciao22king.OpenWork.metainfo.xml`,
+   `io.github.ciao22king.OpenWork.desktop`,
+   `io.github.ciao22king.OpenWork.svg`, `cargo-sources.json`,
+   `node-sources.json` and `flathub.json`. The manifest reads the
+   MetaInfo, desktop and icon files from its own folder.
 4. Commit, push, and open a pull request against the `new-pr` base branch
    (not `master`) with the title
    `Add io.github.ciao22king.OpenWork`.
