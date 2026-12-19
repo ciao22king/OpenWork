@@ -150,6 +150,7 @@ function mockSystemStatus(defaultLanguage: string): Promise<SystemStatus> {
   return Promise.resolve({
     platform: "linux",
     android: false,
+    flatpak: false,
     root: true,
     rootState: "not-needed",
     rootSuPath: null,

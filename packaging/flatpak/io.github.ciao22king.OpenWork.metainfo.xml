@@ -1,0 +1,60 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>io.github.ciao22king.OpenWork</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>Apache-2.0</project_license>
+  <name>OpenWork Launcher</name>
+  <summary>Build and run OpenWork projects</summary>
+  <developer id="io.github.ciao22king">
+    <name>OpenWork</name>
+  </developer>
+  <description>
+    <p>OpenWork Launcher validates, compiles and runs OpenWork projects, manages packages and installs the OpenWork ow command-line tool and its framework.</p>
+    <ul>
+      <li>Open, inspect, compile and run .ow apps and projects in nineteen programming languages.</li>
+      <li>Install and remove OpenWork packages with a click and read the log of every step.</li>
+      <li>Check the installed app, the ow CLI and the latest release in the Settings Updates card.</li>
+      <li>On Linux Flatpak, run the ow CLI and your language tools from the host.</li>
+    </ul>
+  </description>
+  <launchable type="desktop-id">io.github.ciao22king.OpenWork.desktop</launchable>
+  <url type="homepage">https://github.com/ciao22king/OpenWork</url>
+  <url type="bugtracker">https://github.com/ciao22king/OpenWork/issues</url>
+  <url type="vcs-browser">https://github.com/ciao22king/OpenWork</url>
+  <screenshots>
+    <screenshot type="default">
+      <image>https://raw.githubusercontent.com/ciao22king/OpenWork/main/docs/screenshots/launcher-compile.png</image>
+      <caption>Compile a project and read the build log</caption>
+    </screenshot>
+    <screenshot>
+      <image>https://raw.githubusercontent.com/ciao22king/OpenWork/main/docs/screenshots/launcher-packages.png</image>
+      <caption>Browse and install OpenWork packages</caption>
+    </screenshot>
+    <screenshot>
+      <image>https://raw.githubusercontent.com/ciao22king/OpenWork/main/docs/screenshots/launcher-settings.png</image>
+      <caption>Check versions and updates in Settings</caption>
+    </screenshot>
+  </screenshots>
+  <branding>
+    <color type="primary" scheme_preference="light">#C26245</color>
+    <color type="primary" scheme_preference="dark">#A34B32</color>
+  </branding>
+  <content_rating type="oars-1.1"/>
+  <requires>
+    <control>keyboard</control>
+    <control>pointing</control>
+    <display_length compare="ge">360</display_length>
+  </requires>
+  <releases>
+    <release version="0.0.3" date="2026-12-19">
+      <description>
+        <p>Adds automatic updates in the Launcher and exact package hints for missing tools on each system.</p>
+      </description>
+    </release>
+    <release version="0.0.2" date="2026-12-18">
+      <description>
+        <p>Second public release with CLI binaries for every platform, Android Launcher APKs and desktop packages.</p>
+      </description>
+    </release>
+  </releases>
+</component>

@@ -70,6 +70,7 @@ struct FrameworkInfo {
 struct SystemStatus {
     platform: String,
     android: bool,
+    flatpak: bool,
     root: bool,
     root_state: String,
     root_su_path: Option<String>,
@@ -124,6 +125,83 @@ struct PackageInfo {
 
 fn is_android() -> bool {
     cfg!(target_os = "android")
+}
+
+fn detect_flatpak(flatpak_info_exists: bool, flatpak_id: Option<&str>) -> bool {
+    flatpak_info_exists
+        || flatpak_id
+            .map(|value| !value.trim().is_empty())
+            .unwrap_or(false)
+}
+
+fn is_flatpak() -> bool {
+    if !cfg!(target_os = "linux") {
+        return false;
+    }
+    let flatpak_id = env::var("FLATPAK_ID").ok();
+    detect_flatpak(Path::new("/.flatpak-info").is_file(), flatpak_id.as_deref())
+}
+
+fn flatpak_spawn_program() -> Result<String, String> {
+    if let Some(path) = find_in_path("flatpak-spawn") {
+        return Ok(path.display().to_string());
+    }
+    let fallback = PathBuf::from("/usr/bin/flatpak-spawn");
+    if executable_file(&fallback) {
+        return Ok(fallback.display().to_string());
+    }
+    Err(
+        "flatpak-spawn was not found inside the Flatpak sandbox. Install the Flatpak with Flatpak's runtime (flatpak-spawn is provided by Flatpak) and try again."
+            .to_string(),
+    )
+}
+
+fn flatpak_spawn_args(
+    program: &str,
+    args: &[String],
+    cwd: Option<&Path>,
+    colors: bool,
+) -> Vec<String> {
+    let mut out = vec!["--host".to_string()];
+    if let Some(dir) = cwd {
+        out.push(format!("--directory={}", dir.display()));
+    }
+    if colors {
+        out.push("--unset-env=NO_COLOR".to_string());
+        out.push("--env=CLICOLOR_FORCE=1".to_string());
+    } else {
+        out.push("--env=NO_COLOR=1".to_string());
+        out.push("--unset-env=CLICOLOR_FORCE".to_string());
+    }
+    out.push(program.to_string());
+    out.extend(args.iter().cloned());
+    out
+}
+
+fn flatpak_host_error(detail: &str) -> String {
+    format!(
+        "OpenWork Launcher cannot run commands on the host from this Flatpak sandbox ({detail}). Allow the org.freedesktop.Flatpak permission for io.github.ciao22king.OpenWork (for example in Flatseal: Session Bus -> org.freedesktop.Flatpak), then try again."
+    )
+}
+
+fn flatpak_host_check(spawn: &str) -> Result<(), String> {
+    let output = Command::new(spawn)
+        .args(["--host", "true"])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .output()
+        .map_err(|error| flatpak_host_error(&error.to_string()))?;
+    if output.status.success() {
+        return Ok(());
+    }
+    let detail = String::from_utf8_lossy(&output.stderr).trim().to_string();
+    let detail = if detail.is_empty() {
+        "flatpak-spawn --host failed".to_string()
+    } else {
+        detail
+    };
+    Err(flatpak_host_error(&detail))
 }
 
 fn home_dir(app: &AppHandle) -> Option<PathBuf> {
@@ -290,6 +368,19 @@ fn install_cli(app: &AppHandle, task_id: &str) -> Result<(), String> {
     let dest = cli_install_path(app)?;
     let url = format!("https://github.com/ciao22king/OpenWork/releases/latest/download/{asset}");
     download_to(app, task_id, &url, &dest)?;
+    if is_flatpak() {
+        let root = check_root_inner().root;
+        match run_capture(&dest, &["--version".to_string()], false, root) {
+            Some(text) => {
+                let version = text.lines().next().unwrap_or("").trim().to_string();
+                if !version.is_empty() {
+                    emit_line(app, task_id, "stdout", version);
+                }
+            }
+            None => return Err("The downloaded CLI did not run on the host.".to_string()),
+        }
+        return Ok(());
+    }
     match Command::new(&dest)
         .arg("--version")
         .stdin(Stdio::null())
@@ -555,7 +646,22 @@ fn root_shell_line(program: &str, args: &[String], cwd: Option<&Path>, colors: b
     )
 }
 
-fn shell_command(command: &str, cwd: Option<&Path>) -> Command {
+fn shell_command(command: &str, cwd: Option<&Path>) -> Result<Command, String> {
+    if is_flatpak() {
+        let spawn = flatpak_spawn_program()?;
+        flatpak_host_check(&spawn)?;
+        let mut cmd = Command::new(&spawn);
+        let mut args = vec!["--host".to_string()];
+        if let Some(dir) = cwd {
+            args.push(format!("--directory={}", dir.display()));
+        }
+        args.push("sh".to_string());
+        args.push("-c".to_string());
+        args.push(command.to_string());
+        cmd.args(args);
+        cmd.env("NO_COLOR", "1");
+        return Ok(cmd);
+    }
     #[cfg(target_os = "windows")]
     let mut cmd = {
         let mut cmd = Command::new("cmd");
@@ -572,7 +678,7 @@ fn shell_command(command: &str, cwd: Option<&Path>) -> Command {
         cmd.current_dir(dir);
     }
     cmd.env("NO_COLOR", "1");
-    cmd
+    Ok(cmd)
 }
 
 fn build_command(
@@ -583,6 +689,14 @@ fn build_command(
     root: bool,
     colors: bool,
 ) -> Result<Command, String> {
+    if is_flatpak() {
+        let spawn = flatpak_spawn_program()?;
+        flatpak_host_check(&spawn)?;
+        let mut cmd = Command::new(spawn);
+        cmd.args(flatpak_spawn_args(program, args, cwd, colors));
+        cmd.stdin(Stdio::null());
+        return Ok(cmd);
+    }
     if android && root {
         let su = find_su().ok_or_else(|| {
             "Root is not available. Install Magisk or another su manager, or run without root."
@@ -610,6 +724,20 @@ fn build_command(
 }
 
 fn run_capture(program: &str, args: &[String], android: bool, root: bool) -> Option<String> {
+    if is_flatpak() {
+        let spawn = flatpak_spawn_program().ok()?;
+        flatpak_host_check(&spawn).ok()?;
+        let output = Command::new(spawn)
+            .args(flatpak_spawn_args(program, args, None, false))
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .output()
+            .ok()?;
+        let mut text = String::from_utf8_lossy(&output.stdout).into_owned();
+        text.push_str(&String::from_utf8_lossy(&output.stderr));
+        return Some(text);
+    }
     if android {
         if let Ok(output) = Command::new(program)
             .args(args)
@@ -706,12 +834,32 @@ fn request_root_inner() -> RootStatus {
     root_status_for_platform(is_android(), true)
 }
 
+fn host_command_path(name: &str) -> Option<String> {
+    let text = run_capture(
+        "sh",
+        &["-c".to_string(), format!("command -v {}", quote(name))],
+        false,
+        false,
+    )?;
+    let first = text.lines().next().unwrap_or("").trim().to_string();
+    if first.starts_with('/') {
+        Some(first)
+    } else {
+        None
+    }
+}
+
 fn resolve_ow(app: &AppHandle, configured: &str, android: bool, root: bool) -> Option<String> {
     let configured = configured.trim();
     if !configured.is_empty() {
         let path = Path::new(configured);
         if path.is_file() {
             return Some(configured.to_string());
+        }
+        if is_flatpak() {
+            if let Some(found) = host_command_path(configured) {
+                return Some(found);
+            }
         }
         if !android {
             if let Some(found) = find_in_path(configured) {
@@ -759,6 +907,11 @@ fn resolve_ow(app: &AppHandle, configured: &str, android: bool, root: bool) -> O
     for candidate in candidates {
         if candidate.is_file() {
             return Some(candidate.to_string_lossy().into_owned());
+        }
+    }
+    if is_flatpak() {
+        if let Some(found) = host_command_path("ow") {
+            return Some(found);
         }
     }
     if android && root {
@@ -1078,6 +1231,7 @@ fn install_kind_for(
     windows: bool,
     macos: bool,
     linux: bool,
+    flatpak: bool,
     appimage: bool,
     exe: &str,
 ) -> String {
@@ -1091,6 +1245,9 @@ fn install_kind_for(
         return "dmg".to_string();
     }
     if linux {
+        if flatpak {
+            return "flatpak".to_string();
+        }
         if appimage || exe.ends_with(".AppImage") {
             return "appimage".to_string();
         }
@@ -1114,6 +1271,7 @@ fn detect_install_kind() -> String {
         cfg!(target_os = "windows"),
         cfg!(target_os = "macos"),
         cfg!(target_os = "linux"),
+        is_flatpak(),
         appimage,
         &exe,
     )
@@ -1127,6 +1285,7 @@ fn update_action_hint(kind: &str) -> String {
         "windows" => "The new setup .exe runs and updates OpenWork Launcher. Follow the installer if it asks.".to_string(),
         "dmg" => "The new .dmg is downloaded and the app is copied to Applications. macOS may ask for your password or permission.".to_string(),
         "apk" => "The new APK is downloaded and the Android installer opens. Tap Install; if Android asks, allow OpenWork Launcher to install unknown apps.".to_string(),
+        "flatpak" => "OpenWork Launcher is updated by Flathub. The ow CLI and the bundled framework are updated from here.".to_string(),
         _ => "Download the new release from GitHub and install it.".to_string(),
     }
 }
@@ -1183,11 +1342,19 @@ fn update_status_from_release(
     let cli_newer = cli_version
         .map(|version| version_is_newer(&release.version, version))
         .unwrap_or(false);
-    let app_update_available = app_newer && (kind == "binary" || app_asset.is_some());
+    // A Flatpak app never replaces itself: Flathub updates OpenWork Launcher,
+    // while the ow CLI and the framework are updated from the app.
+    let app_update_available =
+        kind != "flatpak" && app_newer && (kind == "binary" || app_asset.is_some());
     let cli_update_available = cli_newer && cli_asset.is_some();
     let available = app_update_available || cli_update_available;
     let message = if available {
         format!("OpenWork {} is available.", release.version)
+    } else if kind == "flatpak" && app_newer {
+        format!(
+            "OpenWork {} is available. Update OpenWork Launcher from Flathub; the ow CLI and the framework can be updated here.",
+            release.version
+        )
     } else if app_newer && kind != "binary" {
         format!(
             "OpenWork {} is available, but this release has no installer for this system. Download it from GitHub.",
@@ -1686,7 +1853,7 @@ fn install_update_inner(app: &AppHandle, task_id: &str) -> UpdateResult {
     let mut cli_updated = false;
     let mut needs_confirmation = false;
     let mut failed = false;
-    if status.app_update_available && kind != "binary" {
+    if status.app_update_available && kind != "binary" && kind != "flatpak" {
         let outcome = install_app_outcome(app, task_id, &status, &kind);
         app_updated = outcome.updated;
         needs_confirmation = outcome.needs_confirmation;
@@ -1933,6 +2100,7 @@ async fn system_status(
     Ok(SystemStatus {
         platform: env::consts::OS.to_string(),
         android,
+        flatpak: is_flatpak(),
         root,
         root_state: root_status.state,
         root_su_path: root_status.su_path,
@@ -2351,7 +2519,13 @@ async fn run_shell(
     let cwd_path = cwd
         .filter(|value| !value.trim().is_empty())
         .map(PathBuf::from)
-        .or_else(|| if android { home_dir(&app) } else { None });
+        .or_else(|| {
+            if android || is_flatpak() {
+                home_dir(&app)
+            } else {
+                None
+            }
+        });
     let cmd = if use_root && android {
         let su = find_su().ok_or_else(|| {
             "Root is not available. Install Magisk or another su manager, or run the command without root.".to_string()
@@ -2371,7 +2545,7 @@ async fn run_shell(
         cmd.stdin(Stdio::null());
         cmd
     } else {
-        shell_command(trimmed, cwd_path.as_deref())
+        shell_command(trimmed, cwd_path.as_deref())?
     };
     stream_command(&app, &task_id, cmd)
 }
@@ -2470,6 +2644,20 @@ fn runtime_spec(language: &str) -> Result<(String, Vec<String>), String> {
     let packages = apt_packages(&language).ok_or_else(|| {
         format!("Automatic install is not available for {language} on this system.")
     })?;
+    if is_flatpak() {
+        // Inside the Flatpak sandbox no system package can be installed. Run
+        // the host package manager through flatpak-spawn, with the password
+        // prompt handled by pkexec or sudo on the host.
+        let install = format!(
+            "env DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends {}",
+            packages.join(" ")
+        );
+        let script = format!(
+            "if command -v pkexec >/dev/null 2>&1; then exec pkexec {install}; elif command -v sudo >/dev/null 2>&1; then exec sudo -n {install}; else echo 'No pkexec or sudo was found on the host. Install these tools on the host: apt-get install {}' >&2; exit 1; fi",
+            packages.join(" ")
+        );
+        return Ok(("sh".to_string(), vec!["-c".to_string(), script]));
+    }
     let mut args: Vec<String> = vec![
         "env".to_string(),
         "DEBIAN_FRONTEND=noninteractive".to_string(),
@@ -2611,10 +2799,10 @@ pub fn run() {
 #[cfg(test)]
 mod tests {
     use super::{
-        executable_file, find_su_in, install_kind_for, parse_release_json, parse_root_identity,
-        parse_version, quote, root_detail_for, root_probe_inner, root_shell_line, select_app_asset,
-        shell_line, update_status_from_release, version_from_ow_output, version_is_newer,
-        ReleaseAsset,
+        detect_flatpak, executable_file, find_su_in, flatpak_spawn_args, install_kind_for,
+        parse_release_json, parse_root_identity, parse_version, quote, root_detail_for,
+        root_probe_inner, root_shell_line, select_app_asset, shell_line,
+        update_status_from_release, version_from_ow_output, version_is_newer, ReleaseAsset,
     };
     use std::path::Path;
 
@@ -2785,8 +2973,17 @@ mod tests {
             Some("https://example/dmg")
         );
         assert!(select_app_asset(&assets, "binary").is_none());
+        assert!(select_app_asset(&assets, "flatpak").is_none());
         assert_eq!(
-            install_kind_for(false, false, false, true, true, "/opt/OpenWork.AppImage"),
+            install_kind_for(
+                false,
+                false,
+                false,
+                true,
+                false,
+                true,
+                "/opt/OpenWork.AppImage"
+            ),
             "appimage"
         );
         assert_eq!(
@@ -2796,13 +2993,114 @@ mod tests {
                 false,
                 true,
                 false,
+                false,
                 "/usr/bin/openwork-launcher"
             ),
             "deb"
         );
         assert_eq!(
-            install_kind_for(true, false, false, false, false, "/data/app/lib.so"),
+            install_kind_for(
+                false,
+                false,
+                false,
+                true,
+                true,
+                false,
+                "/app/bin/openwork-launcher"
+            ),
+            "flatpak"
+        );
+        assert_eq!(
+            install_kind_for(true, false, false, false, false, false, "/data/app/lib.so"),
             "apk"
+        );
+    }
+
+    #[test]
+    fn flatpak_is_detected_from_the_info_file_or_the_app_id() {
+        assert!(detect_flatpak(true, None));
+        assert!(detect_flatpak(false, Some("io.github.ciao22king.OpenWork")));
+        assert!(detect_flatpak(true, Some("")));
+        assert!(!detect_flatpak(false, None));
+        assert!(!detect_flatpak(false, Some("")));
+        assert!(!detect_flatpak(false, Some("   ")));
+    }
+
+    #[test]
+    fn flatpak_spawn_arguments_run_on_the_host_with_directory_and_colors() {
+        let args = vec!["run".to_string(), "my app.ow".to_string()];
+        assert_eq!(
+            flatpak_spawn_args("ow", &args, Some(Path::new("/home/user/My App")), false),
+            vec![
+                "--host",
+                "--directory=/home/user/My App",
+                "--env=NO_COLOR=1",
+                "--unset-env=CLICOLOR_FORCE",
+                "ow",
+                "run",
+                "my app.ow"
+            ]
+        );
+        assert_eq!(
+            flatpak_spawn_args("ow", &["--version".to_string()], None, true),
+            vec![
+                "--host",
+                "--unset-env=NO_COLOR",
+                "--env=CLICOLOR_FORCE=1",
+                "ow",
+                "--version"
+            ]
+        );
+    }
+
+    #[test]
+    fn flatpak_never_updates_itself_but_updates_the_cli() {
+        let release = super::LatestRelease {
+            tag: "v0.0.4".to_string(),
+            version: "0.0.4".to_string(),
+            html_url: "https://github.com/ciao22king/OpenWork/releases/tag/v0.0.4".to_string(),
+            published_at: "2026-12-20T10:00:00Z".to_string(),
+            body: String::new(),
+            prerelease: false,
+            assets: vec![
+                ReleaseAsset {
+                    name: "ow-linux-x64".to_string(),
+                    url: "https://example/ow".to_string(),
+                    size: 10,
+                },
+                ReleaseAsset {
+                    name: "OpenWork.Launcher_0.0.4_amd64.deb".to_string(),
+                    url: "https://example/deb".to_string(),
+                    size: 10,
+                },
+            ],
+        };
+        let app_only = update_status_from_release(
+            Some(&release),
+            "0.0.3",
+            Some("0.0.4"),
+            "flatpak",
+            Some("ow-linux-x64"),
+        );
+        assert!(!app_only.app_update_available);
+        assert!(!app_only.cli_update_available);
+        assert!(!app_only.available);
+        assert!(app_only.message.contains("Flathub"));
+        assert!(app_only.asset_url.is_none());
+        let both = update_status_from_release(
+            Some(&release),
+            "0.0.3",
+            Some("0.0.3"),
+            "flatpak",
+            Some("ow-linux-x64"),
+        );
+        assert!(!both.app_update_available);
+        assert!(both.cli_update_available);
+        assert!(both.available);
+        assert_eq!(both.cli_asset_url.as_deref(), Some("https://example/ow"));
+        assert_eq!(
+            both.action_hint,
+            "OpenWork Launcher is updated by Flathub. The ow CLI and the bundled framework are updated from here."
         );
     }
 

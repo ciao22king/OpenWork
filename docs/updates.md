@@ -51,6 +51,19 @@ and replaces the running file through a temporary file and a rename. No
 password is needed when the AppImage is in your home folder; otherwise the
 Launcher tries `pkexec` or `sudo`. Open the AppImage again after the update.
 
+## Linux (Flatpak)
+
+The Launcher recognises Flatpak from `/.flatpak-info` or `FLATPAK_ID`. In
+Flatpak it never updates itself: `dpkg`, `pkexec` and the AppImage
+replacement are not used. OpenWork Launcher updates come from Flathub
+(or from your software center). The Settings Updates card still compares
+the installed Launcher, the `ow` CLI and the latest release. When a new
+release exists, the card says to update Launcher from Flathub and offers
+**Update ow CLI** when the CLI is older. The new `ow` binary and its
+bundled framework are installed in `~/.local/bin/ow` on the host, which
+the Launcher reaches through `--filesystem=host`. Automatic updates in
+Flatpak only update the CLI and the framework.
+
 ## Linux (binary)
 
 When the Launcher runs as a plain binary (for example from a development

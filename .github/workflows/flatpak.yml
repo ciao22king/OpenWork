@@ -1,0 +1,81 @@
+name: Flatpak
+
+on:
+  push:
+    paths:
+      - "packaging/flatpak/**"
+      - "launcher/**"
+      - "docs/flatpak.md"
+      - "docs/screenshots/**"
+      - "LICENSE"
+      - "NOTICE"
+      - "THIRD_PARTY_NOTICES.md"
+      - ".github/workflows/flatpak.yml"
+  pull_request:
+    paths:
+      - "packaging/flatpak/**"
+      - "launcher/**"
+      - "docs/flatpak.md"
+      - "docs/screenshots/**"
+      - "LICENSE"
+      - "NOTICE"
+      - "THIRD_PARTY_NOTICES.md"
+      - ".github/workflows/flatpak.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: flatpak-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  MANIFEST: packaging/flatpak/io.github.ciao22king.OpenWork.yml
+  METAINFO: packaging/flatpak/io.github.ciao22king.OpenWork.metainfo.xml
+  DESKTOP_FILE: packaging/flatpak/io.github.ciao22king.OpenWork.desktop
+
+jobs:
+  flatpak:
+    name: Flatpak build and lint
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      # This repository uses SHA-256 objects. Fetch by ref name, not by
+      # commit SHA, so the clone works on every runner.
+      - name: Checkout
+        shell: bash
+        run: |
+          git clone --depth 1 "https://github.com/${GITHUB_REPOSITORY}.git" .
+          git fetch --depth 1 origin "${GITHUB_REF}"
+          git checkout --force FETCH_HEAD
+      - name: Install Flatpak tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            flatpak flatpak-builder desktop-file-utils
+      - name: Add Flathub and install the builder
+        run: |
+          flatpak remote-add --if-not-exists --user flathub \
+            https://dl.flathub.org/repo/flathub.flatpakrepo
+          flatpak install --user -y flathub org.flatpak.Builder//stable
+      - name: Validate the desktop file
+        run: desktop-file-validate "$DESKTOP_FILE"
+      - name: Validate the MetaInfo file
+        run: |
+          flatpak run --command=flatpak-builder-lint org.flatpak.Builder \
+            appstream "$METAINFO"
+      - name: Lint the manifest
+        run: |
+          flatpak run --command=flatpak-builder-lint org.flatpak.Builder \
+            manifest "$MANIFEST"
+      - name: Build the Flatpak
+        run: |
+          flatpak run --command=flatpak-builder org.flatpak.Builder \
+            --user --force-clean --disable-rofiles-fuse \
+            --install-deps-from=flathub --repo=repo \
+            build-dir "$MANIFEST"
+      - name: Lint the built repository
+        run: |
+          flatpak run --command=flatpak-builder-lint org.flatpak.Builder \
+            repo repo

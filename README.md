@@ -157,6 +157,18 @@ By default `ow` goes in `~/.local/bin` on Linux and macOS, and in
 `%LOCALAPPDATA%\Programs\OpenWork` on Windows. Set `OW_PREFIX` to change the
 folder, and `OW_REF` to pick a branch or tag when the script downloads the source.
 
+### Flatpak (Linux)
+
+OpenWork Launcher is also packaged as a Flatpak, `io.github.ciao22king.OpenWork`,
+built from source with the manifest in [`packaging/flatpak/`](packaging/flatpak)
+and submitted to Flathub. Inside Flatpak the Launcher runs `ow`, the language
+tools and the host package manager with `flatpak-spawn --host`, and updates
+only the `ow` CLI and the framework; the Launcher itself is updated by
+Flathub. See [docs/flatpak.md](docs/flatpak.md) for the permissions, the
+build steps and the submission process. The Flatpak workflow
+`.github/workflows/flatpak.yml` validates the metadata and builds the
+Flatpak in CI.
+
 ## Android (Termux and Launcher APK)
 
 OpenWork runs on Android with the prebuilt `ow-android-aarch64` binary. In

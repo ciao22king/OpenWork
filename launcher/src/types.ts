@@ -32,6 +32,7 @@ export interface LanguageInfo {
 export interface SystemStatus {
   platform: string;
   android: boolean;
+  flatpak: boolean;
   root: boolean;
   rootState: string;
   rootSuPath: string | null;

@@ -1,0 +1,67 @@
+id: io.github.ciao22king.OpenWork
+runtime: org.gnome.Platform
+runtime-version: '51'
+sdk: org.gnome.Sdk
+command: openwork-launcher
+separate-locales: false
+
+sdk-extensions:
+  - org.freedesktop.Sdk.Extension.rust-stable
+  - org.freedesktop.Sdk.Extension.node22
+
+build-options:
+  append-path: /usr/lib/sdk/rust-stable/bin:/usr/lib/sdk/node22/bin
+  env:
+    CARGO_HOME: /run/build/openwork-launcher/cargo
+    CARGO_NET_OFFLINE: 'true'
+    XDG_CACHE_HOME: /run/build/openwork-launcher/flatpak-node/cache
+    npm_config_cache: /run/build/openwork-launcher/flatpak-node/npm-cache
+    npm_config_offline: 'true'
+    npm_config_nodedir: /usr/lib/sdk/node22
+
+# Every permission below is needed for the Launcher to work as an IDE for
+# OpenWork projects. See packaging/flatpak/README.md for the full reasons.
+finish-args:
+  # Window: Wayland, with X11 fallback for desktops without Wayland.
+  - --socket=wayland
+  - --socket=fallback-x11
+  # Shared memory for X11; without it fallback-x11 draws very slowly.
+  - --share=ipc
+  # GPU rendering for the WebKitGTK window.
+  - --device=dri
+  # Network: GitHub release check, ow CLI download, package installs.
+  - --share=network
+  # Read and write the user's projects anywhere they are, and ~/.local/bin
+  # where ow is installed on the host. The host package manager is not
+  # sandboxed, so the files it reads and writes must be visible here too.
+  - --filesystem=host
+  # Run ow, the language tools and the host package manager outside the
+  # sandbox with flatpak-spawn --host. Flathub grants this to development
+  # tools; the Launcher does not install system packages inside the sandbox.
+  - --talk-name=org.freedesktop.Flatpak
+
+modules:
+  - name: openwork-launcher
+    buildsystem: simple
+    build-commands:
+      - cd launcher && npm ci --offline --no-audit --no-fund
+      - cd launcher && npm run build
+      - cd launcher/src-tauri && cargo build --release --offline
+      - install -Dm755 launcher/src-tauri/target/release/openwork-launcher /app/bin/openwork-launcher
+      - install -Dm644 io.github.ciao22king.OpenWork.desktop /app/share/applications/io.github.ciao22king.OpenWork.desktop
+      - install -Dm644 io.github.ciao22king.OpenWork.metainfo.xml /app/share/metainfo/io.github.ciao22king.OpenWork.metainfo.xml
+      - install -Dm644 io.github.ciao22king.OpenWork.svg /app/share/icons/hicolor/scalable/apps/io.github.ciao22king.OpenWork.svg
+      - mkdir -p /app/share/licenses/io.github.ciao22king.OpenWork
+      - install -m644 LICENSE NOTICE THIRD_PARTY_NOTICES.md /app/share/licenses/io.github.ciao22king.OpenWork/
+    sources:
+      - type: git
+        url: https://github.com/ciao22king/OpenWork.git
+        commit: 87dceec136c363a87bf12615feee6a8c9d0cdddcee9589b20ee041223c4e7a25
+      - type: file
+        path: io.github.ciao22king.OpenWork.desktop
+      - type: file
+        path: io.github.ciao22king.OpenWork.metainfo.xml
+      - type: file
+        path: io.github.ciao22king.OpenWork.svg
+      - cargo-sources.json
+      - node-sources.json

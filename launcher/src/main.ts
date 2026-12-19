@@ -721,6 +721,11 @@ function updatePlatformNote(kind: string): string {
         "Android (APK): the new APK is downloaded and the Android installer opens. Tap Install; if Android asks, allow OpenWork Launcher to install unknown apps. The ow CLI is included in the new APK.",
         "Android (APK): il nuovo APK viene scaricato e si apre l'installatore Android. Tocca Installa; se Android chiede, consenti a OpenWork Launcher di installare app sconosciute. La CLI ow e' inclusa nel nuovo APK.",
       );
+    case "flatpak":
+      return t(
+        "Flatpak: OpenWork Launcher updates come from Flathub. The ow CLI and the bundled framework are updated from here.",
+        "Flatpak: gli aggiornamenti di OpenWork Launcher arrivano da Flathub. La CLI ow e il framework incluso si aggiornano da qui.",
+      );
     default:
       return t(
         "OpenWork downloads the matching release file for this system and installs it.",
@@ -756,11 +761,13 @@ function updatesCardHtml(): string {
     updateStatus?.installKind ??
     (status?.android
       ? "apk"
-      : status?.platform === "windows"
-        ? "windows"
-        : status?.platform === "macos"
-          ? "dmg"
-          : "deb");
+      : status?.flatpak
+        ? "flatpak"
+        : status?.platform === "windows"
+          ? "windows"
+          : status?.platform === "macos"
+            ? "dmg"
+            : "deb");
   const updateLabel = updateStatus?.appUpdateAvailable
     ? t(`Update to v${latestVersion}`, `Aggiorna a v${latestVersion}`)
     : t("Update ow CLI", "Aggiorna CLI ow");

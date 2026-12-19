@@ -42,6 +42,11 @@ these files to the `OpenWork v0.0.3` GitHub Release:
 - `openwork-launcher-<version>-aarch64-release.apk`
 - the desktop packages: `.deb`, `.AppImage`, `.exe`, `.dmg`
 
+The Launcher is also packaged as a Flatpak, `io.github.ciao22king.OpenWork`,
+with the manifest in [`packaging/flatpak/`](../packaging/flatpak). See
+[docs/flatpak.md](../docs/flatpak.md) for the build steps, the permissions
+and the update rules inside Flatpak.
+
 The CLI binaries from `.github/workflows/release.yml` use stable unzipped
 names: `ow-linux-x64`, `ow-windows-x64.exe`, `ow-macos-x64`,
 `ow-macos-arm64` and `ow-android-aarch64`. Pushes to `main` upload workflow
