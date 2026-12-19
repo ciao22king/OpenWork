@@ -65,13 +65,12 @@ Install Flatpak and the Flathub builder:
 flatpak install flathub org.flatpak.Builder
 ```
 
-Build and install the app for the current user:
+Build the app with the Flathub builder wrapper, which installs the runtime
+and the SDK extensions from Flathub and creates the `repo/` folder:
 
 ```sh
-flatpak-builder --user --force-clean --disable-rofiles-fuse \
-  --install-deps-from=flathub --repo=repo \
-  build-dir packaging/flatpak/io.github.ciao22king.OpenWork.yml
-flatpak build-export repo build-dir
+flatpak run --command=flathub-build org.flatpak.Builder \
+  packaging/flatpak/io.github.ciao22king.OpenWork.yml
 flatpak --user install --reinstall repo io.github.ciao22king.OpenWork
 ```
 
