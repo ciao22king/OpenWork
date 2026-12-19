@@ -16,7 +16,7 @@ Repo: https://github.com/ciao22king/OpenWork.git
 Builds:
   - versionName: 0.0.4
     versionCode: 4
-    commit: bf82fb3a653a965ef30c3b67736e6ad66e2c4c3aa60bf7bfd026df6b5ab5d428
+    commit: 6d23327eac0fcc7bcf9ff09ec5a9211a74521e05db04784158bfc26176482808
     subdir: launcher/src-tauri/gen/android
     ndk: 29.0.14206865
     gradle:
