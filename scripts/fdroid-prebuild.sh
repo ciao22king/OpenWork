@@ -160,6 +160,8 @@ ar="$TOOLCHAIN/llvm-ar"
   CC="$cc" \
   AR="$ar" \
   CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$cc" \
+  TAURI_ANDROID_PROJECT_PATH="$ANDROID_DIR" \
+  TAURI_ANDROID_PACKAGE_UNESCAPED="dev.openwork.launcher" \
     cargo build --lib --release --target aarch64-linux-android
 )
 
