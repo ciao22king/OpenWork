@@ -178,6 +178,9 @@ index in [`docs/store/index.json`](docs/store/index.json), with an offline
 fallback to the local packages. See [docs/launcher.md](docs/launcher.md) for
 the views, the actions, the Store and the list of example projects.
 
+A browser preview of the Launcher (simulated actions) is published at
+<https://ciao22king.github.io/OpenWork/> via GitHub Pages.
+
 ## Android (Termux and Launcher APK)
 
 OpenWork runs on Android with the prebuilt `ow-android-aarch64` binary. In

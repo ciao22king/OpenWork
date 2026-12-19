@@ -1,6 +1,8 @@
 /target
 /sample.ow
 /dist
+/launcher/dist/
+/launcher/dist-web/
 /coverage.json
 /lcov.info
 /coverage.out

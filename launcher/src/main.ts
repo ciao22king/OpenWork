@@ -1,5 +1,5 @@
 import "./styles.css";
-import { api, initBridge, onDragDrop, onLog } from "./bridge";
+import { api, initBridge, isTauri, onDragDrop, onLog } from "./bridge";
 import { LANGUAGES, languageLabel, setUiLang, t } from "./i18n";
 import {
   brandMark,
@@ -591,6 +591,7 @@ function sidebarHtml(): string {
       <div class="brand-text">
         <div class="brand-name">OpenWork</div>
         <div class="brand-sub">${t("Launcher", "Launcher")}</div>
+        ${!isTauri ? `<span class="preview-badge" title="${escapeAttr(t("Web preview: actions are simulated in the browser.", "Anteprima web: le azioni sono simulate nel browser."))}">${t("Web preview", "Anteprima web")} · ${t("simulated", "simulate")}</span>` : ""}
       </div>
       <button class="icon-btn sidebar-close" data-action="close-sidebar" aria-label="${escapeAttr(t("Close menu", "Chiudi menu"))}">${icon("x")}</button>
     </div>
@@ -613,6 +614,7 @@ function mobileBarHtml(): string {
     <div class="mobile-brand">
       <span class="mobile-brand-mark">${brandMark()}</span>
       <span class="mobile-title">OpenWork Launcher</span>
+      ${!isTauri ? `<span class="preview-badge small">${t("Preview", "Anteprima")}</span>` : ""}
     </div>
     <div class="mobile-actions">
       <button class="icon-btn" data-action="open-palette" aria-label="${escapeAttr(t("Search", "Cerca"))}">${icon("search")}</button>

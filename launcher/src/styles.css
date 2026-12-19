@@ -1679,6 +1679,26 @@ kbd {
   color: var(--ink-muted);
 }
 
+.preview-badge {
+  display: inline-block;
+  margin-top: 6px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  background: var(--honey-soft, rgba(211, 145, 60, 0.16));
+  color: var(--honey, #D3913C);
+  border: 1px solid var(--honey, #D3913C);
+}
+
+.preview-badge.small {
+  margin-top: 0;
+  font-size: 9px;
+  padding: 1px 6px;
+}
+
 .store-grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(255px, 1fr));
