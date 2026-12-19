@@ -1,0 +1,10 @@
+[
+  {"question": "What does the .ow extension contain?", "answer": "An OpenWork wrapper with a project entry, language and certificate."},
+  {"question": "Which command validates an .ow app?", "answer": "ow check app.ow"},
+  {"question": "Which command creates a Python project?", "answer": "ow new demo --lang python"},
+  {"question": "Which command shows available language tools?", "answer": "ow languages"},
+  {"question": "Which command checks every language tool and install hint?", "answer": "ow doctor"},
+  {"question": "Where does ow install packages?", "answer": "In ~/.openwork/packages/<name>."},
+  {"question": "What license does OpenWork use?", "answer": "Apache-2.0."},
+  {"question": "Which command removes a package?", "answer": "ow uninstall <name>"}
+]

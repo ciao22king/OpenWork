@@ -64,7 +64,6 @@ export async function onDragDrop(handlers: {
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
-// The browser preview shows Linux Mint commands, like a Mint desktop would.
 const MOCK_LANGUAGES: Array<[string, string, boolean, string]> = [
   ["Python", "python3", true, ""],
   ["JavaScript", "node", true, ""],
@@ -92,23 +91,33 @@ const mockDirs: Record<string, string[]> = {
   "/home/demo/Documents": [],
   "/home/demo/OpenWork": ["framework", "packages", "runner", "scripts"],
   "/home/demo/OpenWork/framework": ["src"],
-  "/home/demo/OpenWork/packages": ["clock", "hello", "json", "tree"],
-  "/home/demo/OpenWork/packages/clock": [],
-  "/home/demo/OpenWork/packages/hello": [],
-  "/home/demo/OpenWork/packages/json": [],
-  "/home/demo/OpenWork/packages/tree": [],
+  "/home/demo/OpenWork/packages": [
+    "chiptune",
+    "clock",
+    "csv-insights",
+    "flashcards",
+    "fractal",
+    "hello",
+    "json",
+    "maze",
+    "pixel-board",
+    "rust-gui",
+    "snippet-vault",
+    "textkit",
+    "tree",
+  ],
   "/home/demo/OpenWork/runner": ["src"],
   "/home/demo/OpenWork/scripts": [],
-  "/home/demo/Projects": ["broken-demo", "clock-demo", "hello-demo", "json-demo", "tree-demo"],
+  "/home/demo/Projects": ["broken-demo", "clock-demo", "hello-demo", "maze-demo", "note-board"],
   "/home/demo/Projects/hello-demo": ["src"],
   "/home/demo/Projects/hello-demo/src": [],
   "/home/demo/Projects/clock-demo": [],
-  "/home/demo/Projects/json-demo": [],
-  "/home/demo/Projects/tree-demo": [],
+  "/home/demo/Projects/maze-demo": ["maze.py"],
+  "/home/demo/Projects/note-board": ["src", "README.md"],
   "/home/demo/Projects/broken-demo": [],
 };
 
-const mockInstalled = new Set<string>(["clock"]);
+const mockInstalled = new Set<string>(["clock", "hello"]);
 
 function emitMock(taskId: string, stream: "stdout" | "stderr", line: string): void {
   for (const handler of logHandlers) {
@@ -185,7 +194,7 @@ function mockListDirs(path: string): Promise<DirListing> {
   return Promise.resolve({
     path: start,
     parent,
-    entries: entries.map((name) => ({ name, path: `${start}/${name}` })),
+    entries: entries.filter((name) => !name.includes(".")).map((name) => ({ name, path: `${start}/${name}` })),
   });
 }
 
@@ -193,7 +202,7 @@ function mockInspectProject(path: string): Promise<ProjectInfo> {
   const trimmed = path.trim();
   if (trimmed.includes("broken")) {
     return Promise.reject(
-      "No OpenWork app or supported source files were found in this folder.",
+      "No OpenWork app or supported source files were found in this folder. Add main.py, main.c or another supported file, or pick another folder.",
     );
   }
   if (trimmed.endsWith(".ow")) {
@@ -214,7 +223,11 @@ function mockInspectProject(path: string): Promise<ProjectInfo> {
     ? "OpenWork"
     : name.includes("clock") || name.includes("json") || name.includes("tree")
       ? "Shell"
-      : "Python";
+      : name.includes("maze")
+        ? "Python"
+        : name.includes("note-board")
+          ? "TypeScript"
+          : "Python";
   if (language === "OpenWork") {
     const entry = `${trimmed}/hello.ow`;
     return Promise.resolve({
@@ -240,25 +253,230 @@ function mockInspectProject(path: string): Promise<ProjectInfo> {
   });
 }
 
+function mockListProjects(dir: string, projectsDir: string): Promise<ProjectInfo[]> {
+  const root = (dir || projectsDir || "/home/demo/Projects").replace(/\/$/, "");
+  const names = mockDirs[root] ?? [];
+  return Promise.all(
+    names.map((name) =>
+      mockInspectProject(`${root}/${name}`).catch(() => null),
+    ),
+  ).then((items) => items.filter((item): item is ProjectInfo => item !== null));
+}
+
+interface MockPackageSeed {
+  name: string;
+  displayName: string;
+  version: string;
+  description: string;
+  language: string;
+  category: string;
+  type: string;
+  kind: string;
+  tags: string[];
+  entry: string;
+  files: string[];
+  size: number;
+  author?: string;
+}
+
+const MOCK_CATALOG: MockPackageSeed[] = [
+  {
+    name: "hello",
+    displayName: "Hello OpenWork",
+    version: "1.1.0",
+    description: "Print a greeting from an OpenWork package.",
+    language: "OpenWork",
+    category: "Demo",
+    type: "demo",
+    kind: "cli",
+    tags: ["starter", "openwork", "demo"],
+    entry: "hello.ow",
+    files: ["hello.ow"],
+    size: 37,
+  },
+  {
+    name: "clock",
+    displayName: "Clock",
+    version: "1.0.0",
+    description: "Print the current date and time.",
+    language: "Shell",
+    category: "Utilities",
+    type: "cli",
+    kind: "cli",
+    tags: ["time", "date", "shell"],
+    entry: "clock.sh",
+    files: ["clock.sh"],
+    size: 49,
+  },
+  {
+    name: "json",
+    displayName: "JSON Pretty",
+    version: "1.0.0",
+    description: "Pretty-print a JSON file or stdin.",
+    language: "Shell",
+    category: "Development",
+    type: "cli",
+    kind: "cli",
+    tags: ["json", "format", "shell"],
+    entry: "json.sh",
+    files: ["json.sh"],
+    size: 577,
+  },
+  {
+    name: "tree",
+    displayName: "Folder Tree",
+    version: "1.0.0",
+    description: "Print the folder tree, skipping hidden folders.",
+    language: "Shell",
+    category: "Utilities",
+    type: "cli",
+    kind: "cli",
+    tags: ["files", "folders", "shell"],
+    entry: "tree.sh",
+    files: ["tree.sh"],
+    size: 74,
+  },
+  {
+    name: "rust-gui",
+    displayName: "OpenWork Atelier",
+    version: "1.0.0",
+    description: "OpenWork Atelier: a native Rust paint window with the OpenWork palette.",
+    language: "Rust",
+    category: "Graphics",
+    type: "gui",
+    kind: "gui",
+    tags: ["paint", "gui", "rust", "atelier"],
+    entry: "src/main.rs",
+    files: ["Cargo.toml", "Cargo.lock", "README.md", "src/main.rs"],
+    size: 48015,
+  },
+  {
+    name: "maze",
+    displayName: "Maze Runner",
+    version: "1.0.0",
+    description: "Generate a random maze with a depth-first carver, then solve it with breadth-first search.",
+    language: "Python",
+    category: "Games",
+    type: "cli",
+    kind: "cli",
+    tags: ["game", "puzzle", "maze", "algorithm"],
+    entry: "run.sh",
+    files: ["run.sh", "maze.py", "README.md"],
+    size: 3504,
+  },
+  {
+    name: "csv-insights",
+    displayName: "CSV Insights",
+    version: "1.0.0",
+    description: "Profile a CSV file: column types, ranges, averages, top values and a clean summary report.",
+    language: "Python",
+    category: "Utilities",
+    type: "cli",
+    kind: "cli",
+    tags: ["csv", "data", "report", "table"],
+    entry: "run.sh",
+    files: ["run.sh", "csv_insights.py", "sample.csv", "README.md"],
+    size: 3094,
+  },
+  {
+    name: "chiptune",
+    displayName: "Chiptune Forge",
+    version: "1.0.0",
+    description: "Synthesize a looping 8-bit melody into a WAV file with square waves and envelopes.",
+    language: "Python",
+    category: "Music",
+    type: "cli",
+    kind: "cli",
+    tags: ["music", "wav", "synth", "8-bit"],
+    entry: "run.sh",
+    files: ["run.sh", "chiptune.py", "README.md"],
+    size: 3140,
+  },
+  {
+    name: "flashcards",
+    displayName: "Flashcards",
+    version: "1.0.0",
+    description: "Study a deck of programming flashcards with shuffle mode, scoring and a final report.",
+    language: "Python",
+    category: "Education",
+    type: "cli",
+    kind: "cli",
+    tags: ["study", "quiz", "learn", "cards"],
+    entry: "run.sh",
+    files: ["run.sh", "flashcards.py", "cards.json", "README.md"],
+    size: 3018,
+  },
+  {
+    name: "snippet-vault",
+    displayName: "Snippet Vault",
+    version: "1.0.0",
+    description: "Save, search and print reusable code snippets in a local JSON vault.",
+    language: "Python",
+    category: "Development",
+    type: "cli",
+    kind: "cli",
+    tags: ["snippets", "developer", "notes", "search"],
+    entry: "run.sh",
+    files: ["run.sh", "snippet_vault.py", "README.md"],
+    size: 5587,
+  },
+  {
+    name: "fractal",
+    displayName: "Fractal Sketch",
+    version: "1.0.0",
+    description: "Render the Mandelbrot set as ASCII art in the terminal with zoom and palette options.",
+    language: "Python",
+    category: "Graphics",
+    type: "cli",
+    kind: "cli",
+    tags: ["fractal", "art", "math", "ascii"],
+    entry: "run.sh",
+    files: ["run.sh", "fractal.py", "README.md"],
+    size: 2583,
+  },
+  {
+    name: "textkit",
+    displayName: "TextKit Library",
+    version: "1.0.0",
+    description: "A small reusable Python text-analysis library with word counts, slugs, reading time and a demo.",
+    language: "Python",
+    category: "Development",
+    type: "library",
+    kind: "cli",
+    tags: ["library", "python", "text", "words"],
+    entry: "run.sh",
+    files: ["run.sh", "textkit.py", "demo.py", "README.md"],
+    size: 2617,
+  },
+  {
+    name: "pixel-board",
+    displayName: "Pixel Board",
+    version: "1.0.0",
+    description: "A local web canvas served by Node: draw with the OpenWork palette, undo and save a PNG.",
+    language: "JavaScript",
+    category: "Graphics",
+    type: "web",
+    kind: "cli",
+    tags: ["web", "canvas", "draw", "node"],
+    entry: "run.sh",
+    files: ["run.sh", "server.js", "README.md"],
+    size: 5388,
+  },
+];
+
 function mockListPackages(): Promise<PackageInfo[]> {
   const base = "/home/demo/OpenWork/packages";
-  const catalog: Array<[string, string, string, string]> = [
-    ["hello", "1.0.0", "Print a greeting from an OpenWork package.", "OpenWork"],
-    ["clock", "1.0.0", "Print the current date and time.", "Shell"],
-    ["json", "1.0.0", "Pretty-print a JSON file or stdin.", "Shell"],
-    ["tree", "1.0.0", "Print the folder tree, skipping hidden folders.", "Shell"],
-  ];
   return Promise.resolve(
-    catalog.map(([name, version, description, language]) => ({
-      name,
-      version,
-      description,
-      language,
-      sourcePath: `${base}/${name}`,
-      installed: mockInstalled.has(name),
-      installedPath: mockInstalled.has(name)
-        ? `/home/demo/.openwork/packages/${name}`
-        : null,
+    MOCK_CATALOG.map((item) => ({
+      ...item,
+      packageType: item.type,
+      author: item.author ?? "OpenWork",
+      license: "Apache-2.0",
+      homepage: "https://github.com/ciao22king/OpenWork",
+      screenshot: `store/screenshots/${item.name}.svg`,
+      sourcePath: `${base}/${item.name}`,
+      installed: mockInstalled.has(item.name),
+      installedPath: mockInstalled.has(item.name) ? `/home/demo/.openwork/packages/${item.name}` : null,
     })),
   );
 }
@@ -274,6 +492,15 @@ async function mockRunOw(args: RunOwArgs): Promise<CommandResult> {
       [140, "stderr", "ow: compile: expected main.py, main.c or another supported file"],
     ]);
     return { code: 1, success: false };
+  }
+  if (args.command === "new") {
+    const target = args.args[0] ?? "project";
+    await mockStreamLines(args.taskId, [
+      [140, "stdout", `Creating ${target}...`],
+      [160, "stdout", "Project files written."],
+      [140, "stdout", `Next: open ${target} and press Build.`],
+    ]);
+    return { code: 0, success: true };
   }
   if (args.command === "compile") {
     await mockStreamLines(args.taskId, [
@@ -298,6 +525,18 @@ async function mockRunOw(args: RunOwArgs): Promise<CommandResult> {
     ]);
     return { code: 0, success: true };
   }
+  if (args.command === "info") {
+    await mockStreamLines(args.taskId, [
+      [140, "stdout", `name: ${args.args[0] ?? "demo.ow"}`],
+      [140, "stdout", "language: Python"],
+      [140, "stdout", "sha256: 9f3a...c1d2"],
+    ]);
+    return { code: 0, success: true };
+  }
+  if (args.command === "fmt") {
+    await mockStreamLines(args.taskId, [[120, "stdout", "Formatted."]]);
+    return { code: 0, success: true };
+  }
   if (args.command === "run") {
     await mockStreamLines(args.taskId, [
       [160, "stdout", "Hello from OpenWork!"],
@@ -306,15 +545,54 @@ async function mockRunOw(args: RunOwArgs): Promise<CommandResult> {
     return { code: 0, success: true };
   }
   if (args.command === "install") {
-    const name = args.args[0] ?? "package";
+    const upgrade = args.args[0] === "--upgrade";
+    const name = upgrade ? args.args[1] ?? "package" : args.args[0] ?? "package";
     await mockStreamLines(args.taskId, [
       [160, "stdout", `fetching manifest for \`${name}\`...`],
       [200, "stdout", `downloading \`${name}\`...`],
-      [200, "stdout", `installed \`${name}\` 1.0.0 to /home/demo/.openwork/packages/${name}`],
-      [200, "stdout", `running \`${name}\`...`],
+      [200, "stdout", `installed \`${name}\` to /home/demo/.openwork/packages/${name}`],
       [160, "stdout", "Done."],
     ]);
     mockInstalled.add(name);
+    return { code: 0, success: true };
+  }
+  if (args.command === "uninstall") {
+    const name = args.args[0] ?? "package";
+    mockInstalled.delete(name);
+    await mockStreamLines(args.taskId, [
+      [160, "stdout", `removing \`${name}\`...`],
+      [160, "stdout", `removed \`${name}\`.`],
+    ]);
+    return { code: 0, success: true };
+  }
+  if (args.command === "launch") {
+    const name = args.args[0] ?? "package";
+    await mockStreamLines(args.taskId, [
+      [160, "stdout", `running \`${name}\`...`],
+      [200, "stdout", "Done."],
+    ]);
+    return { code: 0, success: true };
+  }
+  if (args.command === "doctor") {
+    await mockStreamLines(args.taskId, [
+      [140, "stdout", "OpenWork doctor"],
+      [160, "stdout", "OK   Python    python3"],
+      [160, "stdout", "OK   JavaScript node"],
+      [160, "stdout", "MISS Ruby     sudo apt install ruby"],
+      [160, "stdout", "17 tools found, 2 missing."],
+    ]);
+    return { code: 0, success: true };
+  }
+  if (args.command === "register") {
+    await mockStreamLines(args.taskId, [[160, "stdout", "Registered .ow file association."]]);
+    return { code: 0, success: true };
+  }
+  if (args.command === "update-check") {
+    await mockStreamLines(args.taskId, [[160, "stdout", "OpenWork is up to date (0.0.3)."]]);
+    return { code: 0, success: true };
+  }
+  if (args.command === "clean") {
+    await mockStreamLines(args.taskId, [[160, "stdout", "No stale build folders."]]);
     return { code: 0, success: true };
   }
   await mockStreamLines(args.taskId, [[120, "stdout", "ok"]]);
@@ -331,9 +609,10 @@ async function mockRunInstall(args: RunInstallArgs): Promise<CommandResult> {
     ]);
     return { code: 0, success: true };
   }
+  const language = args.language ?? args.defaultLanguage;
   if (args.component === "runtime") {
     await mockStreamLines(args.taskId, [
-      [200, "stdout", `Preparing the runtime for ${args.defaultLanguage}...`],
+      [200, "stdout", `Preparing the runtime for ${language}...`],
       [400, "stdout", "Reading package lists... Done"],
       [300, "stdout", "Tool installed."],
     ]);
@@ -345,7 +624,6 @@ async function mockRunInstall(args: RunInstallArgs): Promise<CommandResult> {
   ]);
   return { code: 0, success: true };
 }
-
 
 function mockCheckUpdates(): Promise<UpdateStatus> {
   return Promise.resolve({
@@ -387,6 +665,7 @@ async function mockInstallUpdate(taskId: string): Promise<UpdateResult> {
     detail: "Version 0.0.3 is the latest release.",
   };
 }
+
 export const api = {
   loadState(): Promise<string> {
     return isTauri ? invoke<string>("load_state") : mockLoadState();
@@ -429,6 +708,11 @@ export const api = {
       ? invoke<ProjectInfo>("inspect_project", { path })
       : mockInspectProject(path);
   },
+  listProjects(dir: string, projectsDir: string): Promise<ProjectInfo[]> {
+    return isTauri
+      ? invoke<ProjectInfo[]>("list_projects", { dir, projectsDir })
+      : mockListProjects(dir, projectsDir);
+  },
   listPackages(): Promise<PackageInfo[]> {
     return isTauri ? invoke<PackageInfo[]>("list_packages") : mockListPackages();
   },
@@ -465,6 +749,7 @@ export const api = {
       component: args.component,
       defaultLanguage: args.defaultLanguage,
       colors: args.colors,
+      language: args.language ?? null,
     });
   },
   checkUpdates(): Promise<UpdateStatus> {

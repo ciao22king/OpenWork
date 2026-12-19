@@ -1,9 +1,12 @@
 # OpenWork Launcher
 
-A desktop and Android app for OpenWork. It validates, compiles and runs
-projects with `ow`, lists and installs the repository packages, keeps a
-history of recent projects and installs the CLI, the runtime and the
-framework without a terminal.
+A desktop and Android app for OpenWork. Version 2 has a warm new look, a
+first-run tour, a button for every `ow` action and a full **Store** with
+categories, search, filters and rich project cards. It validates, compiles
+and runs projects with `ow`, installs packages, keeps recent projects,
+favorites and an activity log, and installs the CLI, the runtime and the
+framework without a terminal. See [docs/launcher.md](../docs/launcher.md) for
+the views, the actions, the Store and the example projects.
 
 ## Run locally
 
@@ -120,7 +123,7 @@ for the user steps.
 Installing a GUI package with `ow install` (for example `ow install rust-gui`)
 creates a desktop icon and an application menu entry on Linux, Windows and
 macOS, with the OpenWork palette. The icon runs `ow launch <name>`, and
-`ow uninstall <name>` removes it. The Launcher Packages page uses the same
+`ow uninstall <name>` removes it. The Launcher Store uses the same
 `ow install` flow, so the log shows where the icon was created. See
 [docs/gui.md](../docs/gui.md) for the paths on each system.
 

@@ -122,6 +122,18 @@ struct PackageInfo {
     source_path: Option<String>,
     installed: bool,
     installed_path: Option<String>,
+    author: String,
+    kind: String,
+    category: String,
+    tags: Vec<String>,
+    license: String,
+    homepage: String,
+    display_name: String,
+    entry: String,
+    files: Vec<String>,
+    size: u64,
+    package_type: String,
+    screenshot: String,
 }
 
 fn is_android() -> bool {
@@ -997,6 +1009,134 @@ fn parse_toml_fields(text: &str) -> HashMap<String, String> {
     map
 }
 
+fn split_list(value: &str) -> Vec<String> {
+    value
+        .split(',')
+        .map(|item| item.trim().trim_matches('"').to_string())
+        .filter(|item| !item.is_empty())
+        .collect()
+}
+
+fn dir_size(path: &Path, budget: &mut u64) -> u64 {
+    if *budget == 0 {
+        return 0;
+    }
+    let Ok(reader) = fs::read_dir(path) else {
+        return 0;
+    };
+    let mut total = 0u64;
+    for entry in reader.flatten() {
+        if *budget == 0 {
+            break;
+        }
+        let entry_path = entry.path();
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if matches!(name.as_str(), "target" | ".git" | "node_modules") {
+            continue;
+        }
+        let Ok(meta) = fs::symlink_metadata(&entry_path) else {
+            continue;
+        };
+        if meta.file_type().is_symlink() {
+            continue;
+        }
+        if meta.is_dir() {
+            total += dir_size(&entry_path, budget);
+        } else {
+            let size = meta.len();
+            total += size;
+            *budget = budget.saturating_sub(size);
+        }
+    }
+    total
+}
+
+fn package_from_fields(
+    dir: Option<&Path>,
+    fallback_name: &str,
+    fields: &HashMap<String, String>,
+    installed_root: Option<&Path>,
+) -> PackageInfo {
+    let name = fields
+        .get("name")
+        .cloned()
+        .unwrap_or_else(|| fallback_name.to_string());
+    let entry_file = fields.get("entry").cloned().unwrap_or_default();
+    let installed_path = installed_root
+        .map(|root| root.join(&name))
+        .filter(|path| path.join("package.toml").is_file());
+    let mut file_list = split_list(fields.get("files").map(String::as_str).unwrap_or(""));
+    if file_list.is_empty() && !entry_file.is_empty() {
+        file_list.push(entry_file.clone());
+    }
+    let mut size = 0u64;
+    if let Some(dir) = dir {
+        let mut budget: u64 = 20 * 1024 * 1024;
+        let manifest = dir.join("package.toml");
+        size += fs::metadata(&manifest).map(|meta| meta.len()).unwrap_or(0);
+        for file in &file_list {
+            let path = dir.join(file);
+            if let Ok(meta) = fs::metadata(&path) {
+                if meta.is_file() {
+                    size += meta.len();
+                    budget = budget.saturating_sub(meta.len());
+                } else if meta.is_dir() {
+                    size += dir_size(&path, &mut budget);
+                }
+            }
+        }
+    }
+    let kind = fields
+        .get("kind")
+        .cloned()
+        .unwrap_or_else(|| "cli".to_string());
+    let category = fields
+        .get("category")
+        .cloned()
+        .unwrap_or_else(|| "Utilities".to_string());
+    let language = fields
+        .get("language")
+        .cloned()
+        .unwrap_or_else(|| language_from_entry(&entry_file));
+    let package_type = fields.get("type").cloned().unwrap_or_else(|| {
+        if kind == "gui" {
+            "gui".to_string()
+        } else {
+            "cli".to_string()
+        }
+    });
+    PackageInfo {
+        language,
+        version: fields.get("version").cloned().unwrap_or_default(),
+        description: fields.get("description").cloned().unwrap_or_default(),
+        source_path: dir.map(|path| path.display().to_string()),
+        installed: installed_path.is_some(),
+        installed_path: installed_path.map(|path| path.display().to_string()),
+        author: fields
+            .get("author")
+            .cloned()
+            .unwrap_or_else(|| "OpenWork".to_string()),
+        kind,
+        category,
+        tags: split_list(fields.get("tags").map(String::as_str).unwrap_or("")),
+        license: fields
+            .get("license")
+            .cloned()
+            .unwrap_or_else(|| "Apache-2.0".to_string()),
+        homepage: fields.get("homepage").cloned().unwrap_or_default(),
+        display_name: fields
+            .get("display_name")
+            .cloned()
+            .unwrap_or_else(|| name.clone()),
+        entry: entry_file,
+        files: file_list,
+        size,
+        package_type,
+        screenshot: fields.get("screenshot").cloned().unwrap_or_default(),
+        name,
+    }
+}
+
 fn language_from_entry(entry: &str) -> String {
     let extension = Path::new(entry)
         .extension()
@@ -1676,7 +1816,7 @@ fn install_app_outcome(
     }
     match kind {
         "deb" => {
-            let args = vec![
+            let args = [
                 "dpkg".to_string(),
                 "-i".to_string(),
                 dest.display().to_string(),
@@ -2453,24 +2593,13 @@ async fn list_packages(app: AppHandle) -> Result<Vec<PackageInfo>, String> {
                     continue;
                 };
                 let fields = parse_toml_fields(&text);
-                let name = fields
-                    .get("name")
-                    .cloned()
-                    .unwrap_or_else(|| entry.file_name().to_string_lossy().into_owned());
-                let entry_file = fields.get("entry").cloned().unwrap_or_default();
-                let installed_path = installed_root
-                    .as_ref()
-                    .map(|root| root.join(&name))
-                    .filter(|path| path.join("package.toml").is_file());
-                packages.push(PackageInfo {
-                    language: language_from_entry(&entry_file),
-                    version: fields.get("version").cloned().unwrap_or_default(),
-                    description: fields.get("description").cloned().unwrap_or_default(),
-                    source_path: Some(dir.display().to_string()),
-                    installed: installed_path.is_some(),
-                    installed_path: installed_path.map(|path| path.display().to_string()),
-                    name,
-                });
+                let fallback = entry.file_name().to_string_lossy().into_owned();
+                packages.push(package_from_fields(
+                    Some(&dir),
+                    &fallback,
+                    &fields,
+                    installed_root.as_deref(),
+                ));
             }
         }
     }
@@ -2502,19 +2631,18 @@ async fn list_packages(app: AppHandle) -> Result<Vec<PackageInfo>, String> {
             ),
         ];
         for (name, version, description, entry_file) in catalog {
-            let installed_path = installed_root
-                .as_ref()
-                .map(|root| root.join(name))
-                .filter(|path| path.join("package.toml").is_file());
-            packages.push(PackageInfo {
-                name: name.to_string(),
-                version: version.to_string(),
-                description: description.to_string(),
-                language: catalog_language(entry_file),
-                source_path: None,
-                installed: installed_path.is_some(),
-                installed_path: installed_path.map(|path| path.display().to_string()),
-            });
+            let mut fields: HashMap<String, String> = HashMap::new();
+            fields.insert("name".to_string(), name.to_string());
+            fields.insert("version".to_string(), version.to_string());
+            fields.insert("description".to_string(), description.to_string());
+            fields.insert("entry".to_string(), entry_file.to_string());
+            fields.insert("language".to_string(), catalog_language(entry_file));
+            packages.push(package_from_fields(
+                None,
+                name,
+                &fields,
+                installed_root.as_deref(),
+            ));
         }
     }
     packages.sort_by(|a, b| a.name.cmp(&b.name));
@@ -2522,6 +2650,57 @@ async fn list_packages(app: AppHandle) -> Result<Vec<PackageInfo>, String> {
 }
 
 #[tauri::command]
+async fn list_projects(
+    app: AppHandle,
+    dir: String,
+    projects_dir: String,
+) -> Result<Vec<ProjectInfo>, String> {
+    let trimmed = dir.trim();
+    let root = if !trimmed.is_empty() {
+        PathBuf::from(trimmed)
+    } else if !projects_dir.trim().is_empty() {
+        PathBuf::from(projects_dir.trim())
+    } else if let Some(home) = home_dir(&app) {
+        home
+    } else {
+        return Err("Choose a projects folder in Settings.".to_string());
+    };
+    if !root.is_dir() {
+        return Err(format!("Not a folder: {}", root.display()));
+    }
+    let mut candidates: Vec<PathBuf> = Vec::new();
+    let reader = fs::read_dir(&root)
+        .map_err(|error| format!("Could not read {}: {error}", root.display()))?;
+    for entry in reader.flatten() {
+        let path = entry.path();
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if name.starts_with('.') {
+            continue;
+        }
+        let is_ow = path.is_file()
+            && path
+                .extension()
+                .map(|ext| ext.eq_ignore_ascii_case("ow"))
+                .unwrap_or(false);
+        if path.is_dir() || is_ow {
+            candidates.push(path);
+        }
+    }
+    candidates.sort_by_key(|path| {
+        path.file_name()
+            .map(|name| name.to_string_lossy().to_lowercase())
+    });
+    let mut projects: Vec<ProjectInfo> = Vec::new();
+    for path in candidates.into_iter().take(80) {
+        if let Ok(info) = inspect_project(app.clone(), path.display().to_string()).await {
+            projects.push(info);
+        }
+    }
+    Ok(projects)
+}
+
+#[tauri::command]
+#[allow(clippy::too_many_arguments)]
 async fn run_ow(
     app: AppHandle,
     task_id: String,
@@ -2756,9 +2935,14 @@ async fn run_install(
     component: String,
     default_language: String,
     colors: bool,
+    language: Option<String>,
 ) -> Result<CommandResult, String> {
     let android = is_android();
     let root = check_root_inner().root;
+    let default_language = language
+        .map(|value| value.trim().to_string())
+        .filter(|value| !value.is_empty())
+        .unwrap_or(default_language);
 
     match component.as_str() {
         "cli" => {
@@ -2853,6 +3037,7 @@ pub fn run() {
             system_status,
             list_dirs,
             inspect_project,
+            list_projects,
             list_packages,
             run_ow,
             run_shell,
@@ -2868,10 +3053,12 @@ pub fn run() {
 mod tests {
     use super::{
         detect_flatpak, executable_file, find_su_in, flatpak_spawn_args, install_kind_for,
-        parse_release_json, parse_root_identity, parse_version, quote, root_detail_for,
-        root_probe_inner, root_shell_line, select_app_asset, shell_line,
-        update_status_from_release, version_from_ow_output, version_is_newer, ReleaseAsset,
+        package_from_fields, parse_release_json, parse_root_identity, parse_toml_fields,
+        parse_version, quote, root_detail_for, root_probe_inner, root_shell_line, select_app_asset,
+        shell_line, split_list, update_status_from_release, version_from_ow_output,
+        version_is_newer, ReleaseAsset,
     };
+    use std::collections::HashMap;
     use std::path::Path;
 
     #[test]
@@ -2910,10 +3097,13 @@ mod tests {
         {
             use std::os::unix::fs::PermissionsExt;
             std::fs::set_permissions(&fake_su, std::fs::Permissions::from_mode(0o644)).unwrap();
-            assert!(find_su_in(&[fake_su.clone()]).is_none());
+            assert!(find_su_in(std::slice::from_ref(&fake_su)).is_none());
             std::fs::set_permissions(&fake_su, std::fs::Permissions::from_mode(0o755)).unwrap();
         }
-        assert_eq!(find_su_in(&[fake_su.clone()]), Some(fake_su.clone()));
+        assert_eq!(
+            find_su_in(std::slice::from_ref(&fake_su)),
+            Some(fake_su.clone())
+        );
         let status = root_probe_inner(true, Some(fake_su), false);
         assert_eq!(status.state, "available");
         assert!(!status.root);
@@ -3158,6 +3348,36 @@ mod tests {
         );
         assert!(!current.available);
         assert!(current.message.contains("update together from F-Droid"));
+    }
+
+    #[test]
+    fn package_metadata_defaults_and_lists_are_parsed() {
+        assert_eq!(
+            split_list("games, puzzle, , cli "),
+            vec!["games", "puzzle", "cli"]
+        );
+        assert!(split_list("").is_empty());
+        let text = "name = \"maze\"\nversion = \"1.0.0\"\ndescription = \"Solve a maze.\"\nauthor = \"OpenWork\"\nentry = \"maze.py\"\nlicense = \"Apache-2.0\"\ncategory = \"Games\"\nkind = \"cli\"\ntags = \"games, python\"\nfiles = \"maze.py,README.md\"";
+        let fields = parse_toml_fields(text);
+        let package = package_from_fields(None, "maze", &fields, None);
+        assert_eq!(package.name, "maze");
+        assert_eq!(package.language, "Python");
+        assert_eq!(package.category, "Games");
+        assert_eq!(package.tags, vec!["games", "python"]);
+        assert_eq!(package.files, vec!["maze.py", "README.md"]);
+        assert_eq!(package.license, "Apache-2.0");
+        assert_eq!(package.display_name, "maze");
+        assert_eq!(package.package_type, "cli");
+        assert!(!package.installed);
+
+        let minimal: HashMap<String, String> = [("entry".to_string(), "hello.ow".to_string())]
+            .into_iter()
+            .collect();
+        let fallback = package_from_fields(None, "hello", &minimal, None);
+        assert_eq!(fallback.category, "Utilities");
+        assert_eq!(fallback.kind, "cli");
+        assert_eq!(fallback.author, "OpenWork");
+        assert_eq!(fallback.files, vec!["hello.ow"]);
     }
 
     #[test]

@@ -4,16 +4,17 @@
   <metadata_license>CC0-1.0</metadata_license>
   <project_license>Apache-2.0</project_license>
   <name>OpenWork Launcher</name>
-  <summary>Build and run OpenWork projects</summary>
+  <summary>Build, run and discover OpenWork projects</summary>
   <developer id="io.github.ciao22king">
     <name>OpenWork</name>
   </developer>
   <description>
-    <p>OpenWork Launcher validates, compiles and runs OpenWork projects, manages packages and installs the OpenWork ow command-line tool and its framework.</p>
+    <p>OpenWork Launcher builds and runs OpenWork projects, discovers apps in the Store and installs the OpenWork ow command-line tool and its framework. Every ow command has a button, so you can work without the terminal.</p>
     <ul>
-      <li>Open, inspect, compile and run .ow apps and projects in nineteen programming languages.</li>
-      <li>Install and remove OpenWork packages with a click and read the log of every step.</li>
-      <li>Check the installed app, the ow CLI and the latest release in the Settings Updates card.</li>
+      <li>Create a project from a template or open a folder, then check, compile, run and package it with one click.</li>
+      <li>Browse the Store by category, search and filters. Read the files, dependencies and commands of each app before you install it.</li>
+      <li>Check the environment and read the exact install command for every missing tool on your system.</li>
+      <li>Follow recent projects, favorites and the activity log, in a light or dark warm theme.</li>
       <li>On Linux Flatpak, run the ow CLI and your language tools from the host.</li>
     </ul>
   </description>
@@ -23,21 +24,25 @@
   <url type="vcs-browser">https://github.com/ciao22king/OpenWork</url>
   <screenshots>
     <screenshot type="default">
-      <image>https://raw.githubusercontent.com/ciao22king/OpenWork/c6cd33fc53be3efafd5b512c5d29146c50e48d4fd55613f5e4e4ff12c1287c20/docs/screenshots/launcher-compile.png</image>
-      <caption>Compile a project and read the build log</caption>
+      <image>https://raw.githubusercontent.com/ciao22king/OpenWork/main/docs/screenshots/launcher-home.png</image>
+      <caption>Home with quick actions, environment status and recent projects</caption>
     </screenshot>
     <screenshot>
-      <image>https://raw.githubusercontent.com/ciao22king/OpenWork/c6cd33fc53be3efafd5b512c5d29146c50e48d4fd55613f5e4e4ff12c1287c20/docs/screenshots/launcher-packages.png</image>
-      <caption>Browse and install OpenWork packages</caption>
+      <image>https://raw.githubusercontent.com/ciao22king/OpenWork/main/docs/screenshots/launcher-store.png</image>
+      <caption>Browse the Store by category and install an app</caption>
     </screenshot>
     <screenshot>
-      <image>https://raw.githubusercontent.com/ciao22king/OpenWork/c6cd33fc53be3efafd5b512c5d29146c50e48d4fd55613f5e4e4ff12c1287c20/docs/screenshots/launcher-settings.png</image>
-      <caption>Check versions and updates in Settings</caption>
+      <image>https://raw.githubusercontent.com/ciao22king/OpenWork/main/docs/screenshots/launcher-build.png</image>
+      <caption>Check, build and run a project with a readable log</caption>
+    </screenshot>
+    <screenshot>
+      <image>https://raw.githubusercontent.com/ciao22king/OpenWork/main/docs/screenshots/launcher-settings.png</image>
+      <caption>Manage tools, theme and projects folder in Settings</caption>
     </screenshot>
   </screenshots>
   <branding>
-    <color type="primary" scheme_preference="light">#C26245</color>
-    <color type="primary" scheme_preference="dark">#A34B32</color>
+    <color type="primary" scheme_preference="light">#B4553A</color>
+    <color type="primary" scheme_preference="dark">#CC6A4D</color>
   </branding>
   <content_rating type="oars-1.1"/>
   <requires>

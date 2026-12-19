@@ -1,0 +1,371 @@
+{
+  "schema": 1,
+  "updated": "2026-12-19",
+  "categories": [
+    "Games",
+    "Utilities",
+    "Graphics",
+    "Music",
+    "Education",
+    "Development",
+    "Demo"
+  ],
+  "packages": [
+    {
+      "name": "chiptune",
+      "displayName": "Chiptune Forge",
+      "version": "1.0.0",
+      "description": "Synthesize a looping 8-bit melody into a WAV file with square waves and envelopes.",
+      "author": "OpenWork",
+      "language": "Python",
+      "kind": "cli",
+      "type": "cli",
+      "category": "Music",
+      "tags": [
+        "music",
+        "wav",
+        "synth",
+        "8-bit"
+      ],
+      "license": "Apache-2.0",
+      "homepage": "https://github.com/ciao22king/OpenWork",
+      "entry": "run.sh",
+      "files": [
+        "run.sh",
+        "chiptune.py",
+        "README.md"
+      ],
+      "size": 3140,
+      "screenshot": "store/screenshots/chiptune.svg",
+      "sourcePath": "packages/chiptune"
+    },
+    {
+      "name": "clock",
+      "displayName": "Clock",
+      "version": "1.0.0",
+      "description": "Print the current date and time.",
+      "author": "OpenWork",
+      "language": "Shell",
+      "kind": "cli",
+      "type": "cli",
+      "category": "Utilities",
+      "tags": [
+        "time",
+        "date",
+        "shell"
+      ],
+      "license": "Apache-2.0",
+      "homepage": "https://github.com/ciao22king/OpenWork",
+      "entry": "clock.sh",
+      "files": [
+        "clock.sh"
+      ],
+      "size": 49,
+      "screenshot": "store/screenshots/clock.svg",
+      "sourcePath": "packages/clock"
+    },
+    {
+      "name": "csv-insights",
+      "displayName": "CSV Insights",
+      "version": "1.0.0",
+      "description": "Profile a CSV file: column types, ranges, averages, top values and a clean summary report.",
+      "author": "OpenWork",
+      "language": "Python",
+      "kind": "cli",
+      "type": "cli",
+      "category": "Utilities",
+      "tags": [
+        "csv",
+        "data",
+        "report",
+        "table"
+      ],
+      "license": "Apache-2.0",
+      "homepage": "https://github.com/ciao22king/OpenWork",
+      "entry": "run.sh",
+      "files": [
+        "run.sh",
+        "csv_insights.py",
+        "sample.csv",
+        "README.md"
+      ],
+      "size": 3094,
+      "screenshot": "store/screenshots/csv-insights.svg",
+      "sourcePath": "packages/csv-insights"
+    },
+    {
+      "name": "flashcards",
+      "displayName": "Flashcards",
+      "version": "1.0.0",
+      "description": "Study a deck of programming flashcards with shuffle mode, scoring and a final report.",
+      "author": "OpenWork",
+      "language": "Python",
+      "kind": "cli",
+      "type": "cli",
+      "category": "Education",
+      "tags": [
+        "study",
+        "quiz",
+        "learn",
+        "cards"
+      ],
+      "license": "Apache-2.0",
+      "homepage": "https://github.com/ciao22king/OpenWork",
+      "entry": "run.sh",
+      "files": [
+        "run.sh",
+        "flashcards.py",
+        "cards.json",
+        "README.md"
+      ],
+      "size": 3018,
+      "screenshot": "store/screenshots/flashcards.svg",
+      "sourcePath": "packages/flashcards"
+    },
+    {
+      "name": "fractal",
+      "displayName": "Fractal Sketch",
+      "version": "1.0.0",
+      "description": "Render the Mandelbrot set as ASCII art in the terminal with zoom and palette options.",
+      "author": "OpenWork",
+      "language": "Python",
+      "kind": "cli",
+      "type": "cli",
+      "category": "Graphics",
+      "tags": [
+        "fractal",
+        "art",
+        "math",
+        "ascii"
+      ],
+      "license": "Apache-2.0",
+      "homepage": "https://github.com/ciao22king/OpenWork",
+      "entry": "run.sh",
+      "files": [
+        "run.sh",
+        "fractal.py",
+        "README.md"
+      ],
+      "size": 2583,
+      "screenshot": "store/screenshots/fractal.svg",
+      "sourcePath": "packages/fractal"
+    },
+    {
+      "name": "hello",
+      "displayName": "Hello OpenWork",
+      "version": "1.1.0",
+      "description": "Print a greeting from an OpenWork package.",
+      "author": "OpenWork",
+      "language": "OpenWork",
+      "kind": "cli",
+      "type": "demo",
+      "category": "Demo",
+      "tags": [
+        "starter",
+        "openwork",
+        "demo"
+      ],
+      "license": "Apache-2.0",
+      "homepage": "https://github.com/ciao22king/OpenWork",
+      "entry": "hello.ow",
+      "files": [
+        "hello.ow"
+      ],
+      "size": 37,
+      "screenshot": "store/screenshots/hello.svg",
+      "sourcePath": "packages/hello"
+    },
+    {
+      "name": "json",
+      "displayName": "JSON Pretty",
+      "version": "1.0.0",
+      "description": "Pretty-print a JSON file or stdin.",
+      "author": "OpenWork",
+      "language": "Shell",
+      "kind": "cli",
+      "type": "cli",
+      "category": "Development",
+      "tags": [
+        "json",
+        "format",
+        "shell"
+      ],
+      "license": "Apache-2.0",
+      "homepage": "https://github.com/ciao22king/OpenWork",
+      "entry": "json.sh",
+      "files": [
+        "json.sh"
+      ],
+      "size": 577,
+      "screenshot": "store/screenshots/json.svg",
+      "sourcePath": "packages/json"
+    },
+    {
+      "name": "maze",
+      "displayName": "Maze Runner",
+      "version": "1.0.0",
+      "description": "Generate a random maze with a depth-first carver, then solve it with breadth-first search.",
+      "author": "OpenWork",
+      "language": "Python",
+      "kind": "cli",
+      "type": "cli",
+      "category": "Games",
+      "tags": [
+        "game",
+        "puzzle",
+        "maze",
+        "algorithm"
+      ],
+      "license": "Apache-2.0",
+      "homepage": "https://github.com/ciao22king/OpenWork",
+      "entry": "run.sh",
+      "files": [
+        "run.sh",
+        "maze.py",
+        "README.md"
+      ],
+      "size": 3504,
+      "screenshot": "store/screenshots/maze.svg",
+      "sourcePath": "packages/maze"
+    },
+    {
+      "name": "pixel-board",
+      "displayName": "Pixel Board",
+      "version": "1.0.0",
+      "description": "A local web canvas served by Node: draw with the OpenWork palette, undo and save a PNG.",
+      "author": "OpenWork",
+      "language": "JavaScript",
+      "kind": "cli",
+      "type": "web",
+      "category": "Graphics",
+      "tags": [
+        "web",
+        "canvas",
+        "draw",
+        "node"
+      ],
+      "license": "Apache-2.0",
+      "homepage": "https://github.com/ciao22king/OpenWork",
+      "entry": "run.sh",
+      "files": [
+        "run.sh",
+        "server.js",
+        "README.md"
+      ],
+      "size": 5388,
+      "screenshot": "store/screenshots/pixel-board.svg",
+      "sourcePath": "packages/pixel-board"
+    },
+    {
+      "name": "rust-gui",
+      "displayName": "OpenWork Atelier",
+      "version": "1.0.0",
+      "description": "OpenWork Atelier: a native Rust paint window with the OpenWork palette.",
+      "author": "OpenWork",
+      "language": "Rust",
+      "kind": "gui",
+      "type": "gui",
+      "category": "Graphics",
+      "tags": [
+        "paint",
+        "gui",
+        "rust",
+        "atelier"
+      ],
+      "license": "Apache-2.0",
+      "homepage": "https://github.com/ciao22king/OpenWork",
+      "entry": "src/main.rs",
+      "files": [
+        "Cargo.toml",
+        "Cargo.lock",
+        "README.md",
+        "src/main.rs"
+      ],
+      "size": 48015,
+      "screenshot": "store/screenshots/rust-gui.svg",
+      "sourcePath": "packages/rust-gui"
+    },
+    {
+      "name": "snippet-vault",
+      "displayName": "Snippet Vault",
+      "version": "1.0.0",
+      "description": "Save, search and print reusable code snippets in a local JSON vault.",
+      "author": "OpenWork",
+      "language": "Python",
+      "kind": "cli",
+      "type": "cli",
+      "category": "Development",
+      "tags": [
+        "snippets",
+        "developer",
+        "notes",
+        "search"
+      ],
+      "license": "Apache-2.0",
+      "homepage": "https://github.com/ciao22king/OpenWork",
+      "entry": "run.sh",
+      "files": [
+        "run.sh",
+        "snippet_vault.py",
+        "README.md"
+      ],
+      "size": 5587,
+      "screenshot": "store/screenshots/snippet-vault.svg",
+      "sourcePath": "packages/snippet-vault"
+    },
+    {
+      "name": "textkit",
+      "displayName": "TextKit Library",
+      "version": "1.0.0",
+      "description": "A small reusable Python text-analysis library with word counts, slugs, reading time and a demo.",
+      "author": "OpenWork",
+      "language": "Python",
+      "kind": "cli",
+      "type": "library",
+      "category": "Development",
+      "tags": [
+        "library",
+        "python",
+        "text",
+        "words"
+      ],
+      "license": "Apache-2.0",
+      "homepage": "https://github.com/ciao22king/OpenWork",
+      "entry": "run.sh",
+      "files": [
+        "run.sh",
+        "textkit.py",
+        "demo.py",
+        "README.md"
+      ],
+      "size": 2617,
+      "screenshot": "store/screenshots/textkit.svg",
+      "sourcePath": "packages/textkit"
+    },
+    {
+      "name": "tree",
+      "displayName": "Folder Tree",
+      "version": "1.0.0",
+      "description": "Print the folder tree, skipping hidden folders.",
+      "author": "OpenWork",
+      "language": "Shell",
+      "kind": "cli",
+      "type": "cli",
+      "category": "Utilities",
+      "tags": [
+        "files",
+        "folders",
+        "shell"
+      ],
+      "license": "Apache-2.0",
+      "homepage": "https://github.com/ciao22king/OpenWork",
+      "entry": "tree.sh",
+      "files": [
+        "tree.sh"
+      ],
+      "size": 74,
+      "screenshot": "store/screenshots/tree.svg",
+      "sourcePath": "packages/tree"
+    }
+  ]
+}

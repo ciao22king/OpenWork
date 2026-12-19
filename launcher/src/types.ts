@@ -1,4 +1,17 @@
-export type View = "compile" | "packages" | "recents" | "terminal" | "settings";
+export type View =
+  | "home"
+  | "store"
+  | "projects"
+  | "workspace"
+  | "installed"
+  | "environment"
+  | "favorites"
+  | "activity"
+  | "updates"
+  | "terminal"
+  | "settings"
+  | "help";
+
 export type Theme = "light" | "dark";
 export type UiLang = "en" | "it";
 
@@ -11,6 +24,15 @@ export interface RecentItem {
   action: string;
 }
 
+export interface ActivityItem {
+  id: string;
+  timestamp: number;
+  kind: "build" | "run" | "package" | "tool" | "system" | "update" | "terminal" | "project";
+  title: string;
+  detail: string;
+  ok: boolean;
+}
+
 export interface LauncherState {
   theme: Theme;
   language: UiLang;
@@ -20,6 +42,9 @@ export interface LauncherState {
   coloredLogs: boolean;
   autoUpdate: boolean;
   recents: RecentItem[];
+  favorites: string[];
+  activity: ActivityItem[];
+  onboardingDone: boolean;
 }
 
 export interface LanguageInfo {
@@ -94,6 +119,45 @@ export interface PackageInfo {
   sourcePath: string | null;
   installed: boolean;
   installedPath: string | null;
+  author: string;
+  kind: string;
+  category: string;
+  tags: string[];
+  license: string;
+  homepage: string;
+  displayName: string;
+  entry: string;
+  files: string[];
+  size: number;
+  packageType: string;
+  screenshot: string;
+}
+
+export interface StoreIndexPackage {
+  name: string;
+  displayName: string;
+  version: string;
+  description: string;
+  author: string;
+  language: string;
+  kind: string;
+  type: string;
+  category: string;
+  tags: string[];
+  license: string;
+  homepage: string;
+  entry: string;
+  files: string[];
+  size: number;
+  screenshot: string;
+  sourcePath: string;
+}
+
+export interface StoreIndex {
+  schema: number;
+  updated: string;
+  categories: string[];
+  packages: StoreIndexPackage[];
 }
 
 export interface CommandResult {
@@ -129,6 +193,7 @@ export interface RunInstallArgs {
   component: string;
   defaultLanguage: string;
   colors: boolean;
+  language?: string;
 }
 
 export interface LogLine {

@@ -1,11 +1,11 @@
 [Desktop Entry]
 Name=OpenWork Launcher
-Comment=Build and run OpenWork projects
+Comment=Build, run and discover OpenWork projects
 Exec=openwork-launcher
 Icon=io.github.ciao22king.OpenWork
 Terminal=false
 Type=Application
 Categories=Development;Utility;
-Keywords=OpenWork;ow;compile;run;build;packages;
+Keywords=OpenWork;ow;launcher;store;compile;run;build;apps;
 StartupNotify=true
 StartupWMClass=openwork-launcher

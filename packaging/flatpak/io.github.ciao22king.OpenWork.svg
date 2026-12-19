@@ -1,19 +1,26 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
   <defs>
     <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0" stop-color="#C26245"/>
-      <stop offset="1" stop-color="#A34B32"/>
+      <stop offset="0" stop-color="#C96A4B"/>
+      <stop offset="0.55" stop-color="#B4553A"/>
+      <stop offset="1" stop-color="#96422D"/>
     </linearGradient>
     <linearGradient id="honey" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0" stop-color="#E3A24F"/>
+      <stop offset="0" stop-color="#EDB25F"/>
       <stop offset="1" stop-color="#D3913C"/>
     </linearGradient>
+    <radialGradient id="glow" cx="0.22" cy="0.16" r="0.7">
+      <stop offset="0" stop-color="#FFFFFF" stop-opacity="0.24"/>
+      <stop offset="0.6" stop-color="#FFFFFF" stop-opacity="0"/>
+    </radialGradient>
   </defs>
-  <rect x="52" y="52" width="920" height="920" rx="218" fill="#FBF7F2"/>
-  <rect x="92" y="92" width="840" height="840" rx="196" fill="url(#bg)"/>
-  <path d="M512 268a244 244 0 1 0 172 417" fill="none" stroke="#FBF7F2" stroke-width="74" stroke-linecap="round"/>
-  <circle cx="706" cy="318" r="76" fill="url(#honey)"/>
-  <circle cx="726" cy="298" r="24" fill="#FBF7F2" opacity=".85"/>
-  <path d="M344 512l112 112 224-238" fill="none" stroke="#FBF7F2" stroke-width="74" stroke-linecap="round" stroke-linejoin="round"/>
-  <circle cx="282" cy="744" r="40" fill="#8FA67F"/>
+  <rect x="48" y="48" width="928" height="928" rx="224" fill="#FBF7F2"/>
+  <rect x="88" y="88" width="848" height="848" rx="196" fill="url(#bg)"/>
+  <rect x="88" y="88" width="848" height="848" rx="196" fill="url(#glow)"/>
+  <rect x="88" y="88" width="848" height="848" rx="196" fill="none" stroke="#FFFFFF" stroke-opacity="0.16" stroke-width="10"/>
+  <path d="M704 388A282 282 0 1 0 712 612" fill="none" stroke="#FBF7F2" stroke-width="94" stroke-linecap="round"/>
+  <path d="M728 206c13 91 66 144 157 157-91 13-144 66-157 157-13-91-66-144-157-157 91-13 144-66 157-157Z" fill="url(#honey)"/>
+  <path d="M728 276c5 35 25 55 60 60-35 5-55 25-60 60-5-35-25-55-60-60 35-5 55-25 60-60Z" fill="#FBF7F2" opacity="0.3"/>
+  <circle cx="286" cy="722" r="58" fill="#6C8C62"/>
+  <circle cx="286" cy="722" r="58" fill="none" stroke="#FBF7F2" stroke-opacity="0.18" stroke-width="8"/>
 </svg>

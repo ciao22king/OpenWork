@@ -169,6 +169,15 @@ build steps and the submission process. The Flatpak workflow
 `.github/workflows/flatpak.yml` validates the metadata and builds the
 Flatpak in CI.
 
+### Launcher v2 and Store
+
+OpenWork Launcher v2 has a warm new look, a first-run tour, a button for
+every `ow` action and a full **Store** with categories, search, filters and
+rich project cards. The Store reads the repository packages and the online
+index in [`docs/store/index.json`](docs/store/index.json), with an offline
+fallback to the local packages. See [docs/launcher.md](docs/launcher.md) for
+the views, the actions, the Store and the list of example projects.
+
 ## Android (Termux and Launcher APK)
 
 OpenWork runs on Android with the prebuilt `ow-android-aarch64` binary. In
