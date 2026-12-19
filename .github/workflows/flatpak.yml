@@ -64,8 +64,8 @@ jobs:
           set +e
           out=$(flatpak install --user -y --arch=x86_64 flathub \
             org.gnome.Platform//51 org.gnome.Sdk//51 \
-            org.freedesktop.Sdk.Extension.rust-stable//51 \
-            org.freedesktop.Sdk.Extension.node22//51 2>&1)
+            org.freedesktop.Sdk.Extension.rust-stable//26.08 \
+            org.freedesktop.Sdk.Extension.node22//26.08 2>&1)
           rc=$?
           printf '%s\n' "$out" | tail -20
           if [ "$rc" -ne 0 ]; then
