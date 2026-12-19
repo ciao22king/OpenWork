@@ -19,8 +19,11 @@ Files:
 The manifest uses `org.gnome.Platform` 51 (with WebKitGTK 4.1), the
 `org.freedesktop.Sdk.Extension.rust-stable` and
 `org.freedesktop.Sdk.Extension.node22` SDK extensions. The Flatpak build
-compiles OpenWork Launcher from source at a pinned commit of
-`ciao22king/OpenWork`; no prebuilt OpenWork binary is downloaded.
+compiles OpenWork Launcher from the source tarball of a pinned commit of
+`ciao22king/OpenWork` (with a SHA-256 checksum); no prebuilt OpenWork
+binary is downloaded. The archive source is used because the repository
+uses SHA-256 Git objects, which flatpak-builder's git source cannot
+fetch.
 
 ## Permissions
 

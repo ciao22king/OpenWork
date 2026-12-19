@@ -107,7 +107,13 @@ that changes the packaging or the Launcher.
 1. Bump the version in `launcher/package.json`,
    `launcher/src-tauri/Cargo.toml`, `launcher/src-tauri/tauri.conf.json`
    and the metainfo `releases` entry.
-2. Set the manifest `type: git` `commit` to the new commit on `main`.
+2. Point the manifest `type: archive` source to the new commit on `main`:
+   set the `url` to
+   `https://github.com/ciao22king/OpenWork/archive/<commit>.tar.gz` and
+   the `sha256` to the checksum of that tarball (`curl -L <url> |
+   sha256sum`). The manifest uses an archive and not `type: git` because
+   the repository uses SHA-256 Git objects, which flatpak-builder's git
+   source cannot fetch.
 3. Regenerate the vendored sources when `Cargo.lock` or
    `package-lock.json` changed (see
    [`packaging/flatpak/README.md`](../packaging/flatpak/README.md)).

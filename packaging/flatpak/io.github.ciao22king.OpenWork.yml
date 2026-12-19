@@ -54,9 +54,12 @@ modules:
       - mkdir -p /app/share/licenses/io.github.ciao22king.OpenWork
       - install -m644 LICENSE NOTICE THIRD_PARTY_NOTICES.md /app/share/licenses/io.github.ciao22king.OpenWork/
     sources:
-      - type: git
-        url: https://github.com/ciao22king/OpenWork.git
-        commit: eae9f7a0e304b9deb7786e99ee711472bf97df8bcecddfd570b9e370651f851a
+      # Tarball of commit b145b158b1e6fed179e3728620e813eb78eb61138f308f68179afd25909bc767 on main.
+      # The repository uses SHA-256 Git objects, which flatpak-builder's git
+      # source cannot fetch, so the manifest uses a pinned archive instead.
+      - type: archive
+        url: https://github.com/ciao22king/OpenWork/archive/b145b158b1e6fed179e3728620e813eb78eb61138f308f68179afd25909bc767.tar.gz
+        sha256: 437a1d30ee7c30381458d9328f0a7b8da14cf8001976ad5d01292f1e33ab826b
       - type: file
         path: io.github.ciao22king.OpenWork.desktop
       - type: file
