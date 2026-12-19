@@ -72,14 +72,18 @@ flatpak install --user flathub \
   org.freedesktop.Sdk.Extension.node22//26.08
 ```
 
-On Debian or Ubuntu, install `flatpak-builder` from the distribution.
-Build the app from the repository root; the build installs the binary in
-`build-dir` and exports it to `repo/`:
+Use `flatpak-builder` 1.4.6 or newer, because the build passes
+`--compose-url-policy=full` and `--mirror-screenshots-url` to mirror the
+screenshots to Flathub, as the Flathub builders do. Debian and Ubuntu
+24.04 ship an older version, so build flatpak-builder 1.4.12 from source
+there (the CI workflow does this). Build the app from the repository root;
+the build installs the binary in `build-dir` and exports it to `repo/`:
 
 ```sh
 flatpak-builder --user --force-clean --disable-rofiles-fuse \
   --install-deps-from=flathub \
   --mirror-screenshots-url=https://dl.flathub.org/media \
+  --compose-url-policy=full \
   --repo=repo build-dir packaging/flatpak/io.github.ciao22king.OpenWork.yml
 flatpak --user install --reinstall repo io.github.ciao22king.OpenWork
 ```

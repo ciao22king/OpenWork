@@ -54,6 +54,32 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
             flatpak flatpak-builder desktop-file-utils
+      - name: Build a recent flatpak-builder
+        run: |
+          set +e
+          out=$({
+            sudo apt-get install -y --no-install-recommends \
+              build-essential meson ninja-build pkg-config gettext \
+              libglib2.0-dev libjson-glib-dev libcurl4-openssl-dev \
+              libelf-dev libxml2-dev libostree-dev libyaml-dev \
+              debugedit appstream &&
+            curl -fsSL \
+              https://github.com/flatpak/flatpak-builder/archive/refs/tags/1.4.12.tar.gz \
+              -o /tmp/flatpak-builder.tar.gz &&
+            tar -xzf /tmp/flatpak-builder.tar.gz -C /tmp &&
+            meson setup /tmp/flatpak-builder-build \
+              /tmp/flatpak-builder-1.4.12 -Dtests=false -Ddocs=disabled &&
+            ninja -C /tmp/flatpak-builder-build &&
+            sudo ninja -C /tmp/flatpak-builder-build install &&
+            flatpak-builder --version
+          } 2>&1)
+          rc=$?
+          printf '%s\n' "$out" | tail -40
+          if [ "$rc" -ne 0 ]; then
+            msg=$(printf '%s' "$out" | tail -8 | tr '\n' '|' | cut -c1-1500)
+            echo "::error title=flatpak-builder build failed::$msg"
+            exit "$rc"
+          fi
       - name: Add Flathub and install the builder
         run: |
           flatpak remote-add --if-not-exists --user flathub \
@@ -89,6 +115,7 @@ jobs:
           out=$(flatpak-builder --user --force-clean --disable-rofiles-fuse \
             --install-deps-from=flathub \
             --mirror-screenshots-url=https://dl.flathub.org/media \
+            --compose-url-policy=full \
             --repo=repo build-dir "$MANIFEST" 2>&1)
           rc=$?
           printf '%s\n' "$out" | tail -40
