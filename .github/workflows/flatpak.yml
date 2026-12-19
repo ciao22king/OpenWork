@@ -71,7 +71,7 @@ jobs:
             manifest "$MANIFEST"
       - name: Build the Flatpak
         run: |
-          flatpak run --command=flatpak-builder org.flatpak.Builder \
+          flatpak run org.flatpak.Builder \
             --user --force-clean --disable-rofiles-fuse \
             --install-deps-from=flathub --repo=repo \
             build-dir "$MANIFEST"
