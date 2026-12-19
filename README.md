@@ -40,6 +40,36 @@ CI workflow runs it on Linux, macOS, and Windows.
 Go is needed only for the build. `runner/build.rs` builds the translator and
 links it into the `ow` binary, so `ow compile` works with no extra file.
 
+## Automatic updates
+
+OpenWork Launcher has an **Updates** card in **Settings** (bilingual English
+and Italian). It checks the latest stable release of
+`ciao22king/OpenWork`, compares the installed app and `ow` CLI versions, and
+shows if a new version is available. The **Update automatically** switch is
+on by default: the Launcher checks at startup in the background and installs
+a new release on its own. The update installs the right file for the system
+and the package format: `.deb` with `dpkg` on Linux Mint and Ubuntu,
+in-place replacement for an AppImage, the setup `.exe` on Windows, the `.dmg`
+copied to Applications on macOS, and the signed universal APK with the
+Android installer on Android. It also updates the `ow` CLI and the
+framework, which is bundled with `ow`. Without a network or without
+permission, the card shows the error and the manual step. See
+[docs/updates.md](docs/updates.md).
+
+## Missing tools and packages
+
+When a language tool is missing, `ow run`, `ow compile`, `ow check`,
+`ow doctor`, `ow languages`, `ow info` and the Launcher Settings list show the
+exact package for the running system instead of a generic install message.
+OpenWork detects Linux Mint, Ubuntu, Debian, Fedora, Arch, Alpine, Termux,
+macOS and Windows at runtime. For example, on Linux Mint a missing Python
+prints `sudo apt install python3`, PHP prints `sudo apt install php-cli` and a
+missing C compiler prints `sudo apt install build-essential`. On Fedora the
+same tools use `sudo dnf install ...`, on Arch `sudo pacman -S ...`, on
+Alpine `sudo apk add ...`, on Termux `pkg install ...`, on macOS
+`brew install ...` and on Windows `winget install --id ... -e` (or `choco
+install ... -y`).
+
 ## CI
 
 Every push and every pull request runs `.github/workflows/ci.yml`. The job
@@ -213,24 +243,24 @@ file.
 
 Language | Startup file | What must be installed | Tested in CI
 --- | --- | ---
-Python | `main.py`, `__main__.py`, or the only `.py` file | Python 3 | yes
-JavaScript | `main.js`, `index.js`, `app.js`, or the only `.js` file | Node.js (`brew install node` or <https://nodejs.org/>) | yes
+Python | `main.py`, `__main__.py`, or the only `.py` file | Python 3 (`python3` on Debian/Ubuntu, `brew install python` on macOS, `pkg install python` on Termux, `winget install --id Python.Python.3.12 -e` on Windows) | yes
+JavaScript | `main.js`, `index.js`, `app.js`, or the only `.js` file | Node.js (`sudo apt install nodejs` on Debian/Ubuntu, `brew install node` on macOS, `pkg install nodejs` on Termux) | yes
 TypeScript | `main.ts`, `index.ts`, `app.ts`, or the only `.ts` file | Node.js + tsc (`npm install -g typescript`) | yes
-Ruby | `main.rb`, `app.rb`, or the only `.rb` file | Ruby (`brew install ruby`, `apt-get install ruby`, <https://www.ruby-lang.org/>) | yes
-Perl | `main.pl`, `app.pl`, or the only `.pl` file | Perl (`apt-get install perl`, `brew install perl`, <https://www.perl.org/>) | yes
-PHP | `main.php`, `index.php`, or the only `.php` file | PHP (`brew install php`, `apt-get install php-cli`, <https://www.php.net/downloads>) | yes
-Java | `Main.java` with `public static void main`, or the only `.java` with `main` | JDK (`brew install openjdk`, `apt-get install default-jdk`, <https://adoptium.net/>) | yes
+Ruby | `main.rb`, `app.rb`, or the only `.rb` file | Ruby (`sudo apt install ruby`, `brew install ruby`, `pkg install ruby`) | yes
+Perl | `main.pl`, `app.pl`, or the only `.pl` file | Perl (`sudo apt install perl`, `brew install perl`, `pkg install perl`) | yes
+PHP | `main.php`, `index.php`, or the only `.php` file | PHP (`sudo apt install php-cli`, `brew install php`, `pkg install php`) | yes
+Java | `Main.java` with `public static void main`, or the only `.java` with `main` | JDK (`sudo apt install default-jdk`, `brew install openjdk`, `pkg install openjdk-17`) | yes
 Kotlin | `Main.kt`, `main.kt`, or the only `.kt` file | Kotlin (`brew install kotlin`, SDKMAN, <https://kotlinlang.org/docs/command-line.html>) | yes (separate job)
-C# | a `.csproj` file (required) | .NET SDK (`brew install dotnet`, `apt-get install dotnet-sdk-8.0`, <https://dotnet.microsoft.com/download>) | yes
+C# | a `.csproj` file (required) | .NET SDK (`sudo apt install dotnet-sdk-8.0`, `brew install dotnet`, `winget install --id Microsoft.DotNet.SDK.8 -e`) | yes
 Swift | `main.swift`, or the only `.swift` file | Swift (Xcode Command Line Tools on macOS, <https://swift.org/install/> on Linux) | yes (macOS, separate Linux job)
 Dart | `main.dart`, `bin/main.dart`, or the only `.dart` file | Dart (<https://dart.dev/get-dart>) | yes (separate job)
-Go | `main.go` with `package main`, or the only `.go` file | Go (`<https://go.dev/dl/>`) | yes
+Go | `main.go` with `package main`, or the only `.go` file | Go (`sudo apt install golang-go`, `brew install go`, `pkg install golang`) | yes
 C | `main.c`, or the only `.c` file | a C compiler (`cc`, or `CC`) | yes
 C++ | `main.cpp`, `main.cc`, `main.cxx`, or the only C++ source | a C++ compiler (`c++`, or `CXX`) | yes
 Rust | `Cargo.toml`, or the only `.rs` file | Rust (`rustup`, <https://rustup.rs/>) | yes
-Lua | `main.lua`, `init.lua`, or the only `.lua` file | Lua (`brew install lua`, `apt-get install lua5.4`, <https://www.lua.org/>) | yes
-R | `main.R`, `app.R`, or the only `.R`/`.r` file | R (`apt-get install r-base`, `brew install r`, <https://cran.r-project.org/>) | yes
-Elixir | `main.exs`, `app.exs`, or the only `.exs` file | Elixir (`apt-get install elixir`, `brew install elixir`, <https://elixir-lang.org/install.html>) | yes
+Lua | `main.lua`, `init.lua`, or the only `.lua` file | Lua (`sudo apt install lua5.4`, `brew install lua`, `pkg install lua54`) | yes
+R | `main.R`, `app.R`, or the only `.R`/`.r` file | R (`sudo apt install r-base-core`, `brew install r`, `pkg install r-base`) | yes
+Elixir | `main.exs`, `app.exs`, or the only `.exs` file | Elixir (`sudo apt install elixir`, `brew install elixir`, `pkg install elixir`) | yes
 Shell | `main.sh`, `run.sh`, or the only `.sh` file | Bash (usually already installed) | yes
 
 Swift packages (`Package.swift`) are not supported: OpenWork runs a single

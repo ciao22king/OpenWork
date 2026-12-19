@@ -23,7 +23,7 @@ for asset in ow-linux-x64 ow-macos-arm64 ow-macos-x64 ow-android-aarch64; do
   cat > "$release/$asset" <<SCRIPT
 #!/bin/sh
 case "\$1" in
-  --version) echo "ow 0.0.2 (build 1)" ;;
+  --version) echo "ow 0.0.3 (build 1)" ;;
   check|run) exit 0 ;;
   *) exit 0 ;;
 esac

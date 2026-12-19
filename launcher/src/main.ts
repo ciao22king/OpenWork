@@ -19,6 +19,8 @@ import type {
   StepState,
   SystemStatus,
   UiLang,
+  UpdateResult,
+  UpdateStatus,
   View,
 } from "./types";
 
@@ -32,6 +34,7 @@ const DEFAULT_STATE: LauncherState = {
   owPath: "",
   projectsDir: "",
   coloredLogs: true,
+  autoUpdate: true,
   recents: [],
 };
 
@@ -58,6 +61,12 @@ let packageResult: ResultBanner | null = null;
 let installLog: LogLine[] = [];
 let installBusy: string | null = null;
 let installResult: ResultBanner | null = null;
+
+let updateStatus: UpdateStatus | null = null;
+let updateBusy: "check" | "install" | null = null;
+let updateResult: UpdateResult | null = null;
+let updateError: string | null = null;
+let autoUpdateStarted = false;
 
 let terminalLog: LogLine[] = [];
 let terminalCommand = "";
@@ -345,7 +354,7 @@ function sidebarHtml(): string {
     </nav>
     <div class="sidebar-foot">
       ${sidebarStatusHtml()}
-      <div class="sidebar-credit">OpenWork Launcher <span>·</span> 0.0.2</div>
+      <div class="sidebar-credit">OpenWork Launcher <span>·</span> 0.0.3</div>
     </div>
   </aside>`;
 }
@@ -680,6 +689,135 @@ function recentsViewHtml(): string {
 
 // ---------------------------------------------------------------- settings ---
 
+function updatePlatformNote(kind: string): string {
+  switch (kind) {
+    case "deb":
+      return t(
+        "Linux Mint / Ubuntu (.deb): the new package is downloaded and installed with dpkg. Linux Mint asks for your password if needed, then you reopen OpenWork Launcher.",
+        "Linux Mint / Ubuntu (.deb): il nuovo pacchetto viene scaricato e installato con dpkg. Linux Mint chiede la password se serve, poi riapri OpenWork Launcher.",
+      );
+    case "appimage":
+      return t(
+        "Linux (.AppImage): the new AppImage replaces the running file. No password is needed when the file is in your home folder; reopen OpenWork Launcher after the update.",
+        "Linux (.AppImage): il nuovo AppImage sostituisce il file in uso. Non serve la password se il file e' nella tua cartella personale; riapri OpenWork Launcher dopo l'aggiornamento.",
+      );
+    case "binary":
+      return t(
+        "Linux (ow binary): the new ow CLI and the bundled framework are installed in your OpenWork bin folder.",
+        "Linux (binario ow): la nuova CLI ow e il framework incluso vengono installati nella cartella bin di OpenWork.",
+      );
+    case "windows":
+      return t(
+        "Windows (.exe): the new setup program runs and updates OpenWork Launcher. Follow the installer if it asks.",
+        "Windows (.exe): il nuovo programma di installazione aggiorna OpenWork Launcher. Segui le indicazioni se chiede conferma.",
+      );
+    case "dmg":
+      return t(
+        "macOS (.dmg): the new disk image is downloaded and OpenWork Launcher is copied to Applications. macOS may ask for your password.",
+        "macOS (.dmg): la nuova immagine disco viene scaricata e OpenWork Launcher viene copiato in Applicazioni. macOS puo' chiedere la password.",
+      );
+    case "apk":
+      return t(
+        "Android (APK): the new APK is downloaded and the Android installer opens. Tap Install; if Android asks, allow OpenWork Launcher to install unknown apps. The ow CLI is included in the new APK.",
+        "Android (APK): il nuovo APK viene scaricato e si apre l'installatore Android. Tocca Installa; se Android chiede, consenti a OpenWork Launcher di installare app sconosciute. La CLI ow e' inclusa nel nuovo APK.",
+      );
+    default:
+      return t(
+        "OpenWork downloads the matching release file for this system and installs it.",
+        "OpenWork scarica il file della release adatto a questo sistema e lo installa.",
+      );
+  }
+}
+
+function updatesCardHtml(): string {
+  const currentVersion = updateStatus?.currentVersion ?? "0.0.3";
+  const latestVersion = updateStatus?.latestVersion;
+  const checking = updateBusy === "check";
+  const installing = updateBusy === "install";
+  const statusState: "ok" | "warn" | "missing" | "neutral" = updateError
+    ? "missing"
+    : updateStatus?.available
+      ? "warn"
+      : updateStatus
+        ? "ok"
+        : "neutral";
+  const statusLabel = checking
+    ? t("Checking...", "Controllo...")
+    : installing
+      ? t("Updating...", "Aggiornamento...")
+      : updateError
+        ? t("Check failed", "Controllo non riuscito")
+        : updateStatus?.available
+          ? t("Update available", "Aggiornamento disponibile")
+          : updateStatus
+            ? t("Up to date", "Aggiornato")
+            : t("Not checked", "Non controllato");
+  const kind =
+    updateStatus?.installKind ??
+    (status?.android
+      ? "apk"
+      : status?.platform === "windows"
+        ? "windows"
+        : status?.platform === "macos"
+          ? "dmg"
+          : "deb");
+  const updateLabel = updateStatus?.appUpdateAvailable
+    ? t(`Update to v${latestVersion}`, `Aggiorna a v${latestVersion}`)
+    : t("Update ow CLI", "Aggiorna CLI ow");
+  const notes = updateStatus?.notes
+    ? `<details class="update-notes"><summary>${t("Release notes", "Note della release")}</summary><pre>${escapeHtml(updateStatus.notes)}</pre></details>`
+    : "";
+  const result = updateResult
+    ? `<div class="result-banner ${updateResult.success ? "ok" : "bad"}">
+        <div class="result-icon">${icon(updateResult.success ? "check" : "alert")}</div>
+        <div class="result-copy">
+          <strong>${escapeHtml(updateResult.message)}</strong>
+          <p>${escapeHtml(updateResult.detail)}</p>
+          ${updateResult.needsConfirmation ? `<p class="update-steps">${escapeHtml(updatePlatformNote(kind))}</p>` : ""}
+        </div>
+      </div>`
+    : "";
+  const error = updateError && !updateResult
+    ? `<div class="inline-error">${icon("alert")}<span>${escapeHtml(updateError)}</span></div>`
+    : "";
+  return `<section class="card settings-card wide update-card">
+    <header class="card-head">
+      <div class="card-icon">${icon("refresh")}</div>
+      <div><h2>${t("Updates", "Aggiornamenti")}</h2><p>${t("Check for a new OpenWork release and update the launcher, the ow CLI and the framework.", "Controlla una nuova release di OpenWork e aggiorna la app, la CLI ow e il framework.")}</p></div>
+    </header>
+    <div class="update-grid">
+      <div class="kv"><span>${t("Installed app", "App installata")}</span><code>v${escapeHtml(currentVersion)}</code></div>
+      <div class="kv"><span>${t("Installed CLI", "CLI installata")}</span><code>${escapeHtml(updateStatus?.cliVersion ?? status?.owVersion ?? "ow")}</code></div>
+      <div class="kv"><span>${t("Latest release", "Ultima release")}</span><code>${latestVersion ? `v${escapeHtml(latestVersion)}` : "—"}</code></div>
+      <div class="kv"><span>${t("Status", "Stato")}</span><span class="pill ${statusState}"><span class="dot"></span>${statusLabel}</span></div>
+    </div>
+    <div class="update-actions">
+      <button class="btn secondary" data-action="check-updates" ${updateBusy ? "disabled" : ""}>
+        ${checking ? `<span class="spinner"></span> ${t("Checking...", "Controllo...")}` : `${icon("refresh")} ${t("Check for updates", "Controlla aggiornamenti")}`}
+      </button>
+      ${
+        updateStatus?.available && !updateResult?.success
+          ? `<button class="btn primary" data-action="install-update" ${updateBusy ? "disabled" : ""}>
+              ${installing ? `<span class="spinner"></span> ${t("Updating...", "Aggiornamento...")}` : `${icon("install")} ${updateLabel}`}
+            </button>`
+          : ""
+      }
+      ${updateStatus?.releaseUrl ? `<a class="btn ghost" href="${escapeAttr(updateStatus.releaseUrl)}" target="_blank" rel="noreferrer">${icon("box")} GitHub</a>` : ""}
+    </div>
+    <div class="field-row">
+      <div class="field-label">${t("Update automatically", "Aggiorna automaticamente")}<span class="field-hint">${t("Check on startup and install a new release on its own when one is found.", "Controlla all'avvio e installa da solo una nuova release quando la trova.")}</span></div>
+      <label class="switch">
+        <input type="checkbox" data-setting="autoUpdate" ${state.autoUpdate ? "checked" : ""} aria-label="${escapeAttr(t("Update automatically", "Aggiorna automaticamente"))}">
+        <span class="switch-track"></span>
+      </label>
+    </div>
+    <p class="update-hint">${escapeHtml(updatePlatformNote(kind))}</p>
+    ${error}
+    ${result}
+    ${notes}
+  </section>`;
+}
+
 function installCardHtml(options: {
   component: string;
   iconName: string;
@@ -741,7 +879,7 @@ function settingsViewHtml(): string {
       : "";
 
   const frameworkSubtitle = frameworkOk
-    ? `<div class="kv"><span>${t("Version","Versione")}</span><code>${escapeHtml(status?.framework.version ?? "0.0.2")}</code></div>
+    ? `<div class="kv"><span>${t("Version","Versione")}</span><code>${escapeHtml(status?.framework.version ?? "0.0.3")}</code></div>
        <div class="kv"><span>${t("Source","Sorgente")}</span><code>${escapeHtml(status?.framework.sourcePath ?? "framework/")}</code></div>`
     : `<div class="kv"><span>${t("Status","Stato")}</span><span>${t("The framework is bundled with the ow CLI.","Il framework è incluso nella CLI ow.")}</span></div>`;
 
@@ -789,6 +927,7 @@ function settingsViewHtml(): string {
     ${rootWarningHtml()}
     <div class="settings-grid">
       ${rootCard}
+      ${updatesCardHtml()}
       <section class="card settings-card">
         <header class="card-head">
           <div class="card-icon">${icon("sun")}</div>
@@ -1339,6 +1478,62 @@ async function runInstall(component: string): Promise<void> {
   }
 }
 
+
+async function checkUpdates(auto = false): Promise<void> {
+  if (updateBusy) return;
+  updateBusy = "check";
+  updateError = null;
+  if (!auto) updateResult = null;
+  renderApp();
+  try {
+    const result = await api.checkUpdates();
+    updateStatus = result;
+    if (result.error) updateError = result.error;
+  } catch (error) {
+    updateError = errorText(error);
+  }
+  updateBusy = null;
+  renderApp();
+  if (auto && state.autoUpdate && updateStatus?.available) {
+    await installUpdate(true);
+  }
+}
+
+async function installUpdate(auto = false): Promise<void> {
+  if (updateBusy) return;
+  const taskId = `update-${Date.now()}`;
+  updateBusy = "install";
+  updateError = null;
+  updateResult = null;
+  renderApp();
+  try {
+    const result = await api.installUpdate(taskId);
+    updateResult = result;
+    if (!result.success) updateError = result.detail;
+    else if (!auto) showToast(result.message);
+    await refreshStatus(false);
+    if (result.success && !result.needsConfirmation) {
+      updateStatus = await api.checkUpdates();
+      if (updateStatus?.error) updateError = updateStatus.error;
+    }
+  } catch (error) {
+    const message = errorText(error);
+    updateError = message;
+    updateResult = {
+      success: false,
+      installedVersion: null,
+      appUpdated: false,
+      cliUpdated: false,
+      frameworkUpdated: false,
+      needsConfirmation: false,
+      message: t("Update failed", "Aggiornamento non riuscito"),
+      detail: message,
+    };
+  }
+  updateBusy = null;
+  renderApp();
+}
+
 async function requestRootAccess(): Promise<void> {
   try {
     const result = await api.requestRoot();
@@ -1508,6 +1703,12 @@ function handleClick(event: MouseEvent): void {
     case "refresh-status":
       void refreshStatus();
       break;
+    case "check-updates":
+      void checkUpdates(false);
+      break;
+    case "install-update":
+      void installUpdate(false);
+      break;
     case "request-root":
       void requestRootAccess();
       break;
@@ -1578,6 +1779,11 @@ function handleChange(event: Event): void {
   } else if (setting === "coloredLogs") {
     state.coloredLogs = (el as HTMLInputElement).checked;
     persist();
+  } else if (setting === "autoUpdate") {
+    state.autoUpdate = (el as HTMLInputElement).checked;
+    persist();
+    if (state.autoUpdate) void checkUpdates(true);
+    else renderApp();
   }
 }
 
@@ -1632,6 +1838,7 @@ async function init(): Promise<void> {
         recents: Array.isArray(parsed.recents) ? parsed.recents : [],
         theme: parsed.theme === "dark" ? "dark" : "light",
         language: parsed.language === "it" ? "it" : "en",
+        autoUpdate: parsed.autoUpdate !== false,
       };
     }
   } catch {
@@ -1656,6 +1863,11 @@ async function init(): Promise<void> {
   await refreshStatus(false);
   await refreshPackages(false);
   renderApp();
+
+  if (state.autoUpdate && !autoUpdateStarted) {
+    autoUpdateStarted = true;
+    void checkUpdates(true);
+  }
 
   void onDragDrop({
     enter: () => {

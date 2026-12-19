@@ -2332,3 +2332,59 @@ code,
     transition-duration: 0.001ms !important;
   }
 }
+
+/* --------------------------------------------------------------- updates --- */
+
+.update-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+  gap: 10px;
+  margin-bottom: 14px;
+}
+
+.update-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-bottom: 14px;
+}
+
+.update-hint {
+  margin-top: 10px;
+  color: var(--ink-2);
+  font-size: 13px;
+}
+
+.update-card .result-banner {
+  margin-top: 12px;
+}
+
+.update-notes {
+  margin-top: 12px;
+  font-size: 13px;
+  color: var(--ink-2);
+}
+
+.update-notes summary {
+  cursor: pointer;
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.update-notes pre {
+  margin: 8px 0 0;
+  padding: 10px 12px;
+  max-height: 180px;
+  overflow: auto;
+  white-space: pre-wrap;
+  background: var(--surface-2);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  font-family: var(--font-mono);
+  font-size: 12px;
+}
+
+.update-steps {
+  margin-top: 6px;
+  color: var(--ink-2);
+}

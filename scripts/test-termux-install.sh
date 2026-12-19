@@ -25,7 +25,7 @@ write_release() {
   cat > "$release/ow-android-$arch" <<SCRIPT
 #!/bin/sh
 case "\$1" in
-  --version) echo "ow 0.0.2 ($marker)" ;;
+  --version) echo "ow 0.0.3 ($marker)" ;;
   *) exit 0 ;;
 esac
 SCRIPT

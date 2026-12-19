@@ -1,5 +1,65 @@
 # Changelog
 
+## 0.0.3 - 2026-12-19
+
+OpenWork 0.0.3 adds automatic updates in the Launcher and exact package
+hints for missing tools on each system. It ships the signed Android Launcher
+APK for version 0.0.3 (versionCode 3), the desktop packages and the CLI
+binaries.
+
+### Added in 0.0.3
+
+- **Updates in Settings**: the Launcher checks
+  `github.com/ciao22king/OpenWork/releases/latest`, compares the installed
+  version with the latest stable `vX.Y.Z` release, and shows if a new version
+  is available. The **Check for updates** button checks again at any time.
+- **Automatic update**: the **Update automatically** switch is on by default.
+  On startup the Launcher checks in the background and installs a new release
+  without extra clicks. The switch is saved with the other Launcher settings.
+- **Install by package format**: Linux Mint and Ubuntu install the `.deb`
+  with `dpkg` (with a password prompt when needed), an AppImage is replaced in
+  place, Windows runs the setup `.exe`, macOS copies the app from the `.dmg`
+  to Applications, and Android downloads the signed universal APK and opens
+  the Android installer. If Android asks for permission, the app explains
+  what to allow and what to tap.
+- **CLI and framework update**: the same check updates the prebuilt `ow`
+  binary for the current system and architecture. The framework is bundled
+  with `ow`, so it is updated at the same time. On Android the CLI and
+  framework are bundled in the new APK.
+- **Clear fallback**: when the network is down, GitHub is unreachable or the
+  user has no permission, the Settings card shows the error and, when the
+  update file was saved, the exact command or step to finish.
+- **Exact package hints for missing tools**: `ow run`, `ow compile`,
+  `ow check`, `ow info`, `ow doctor` and `ow languages` now detect the system
+  at runtime (`/etc/os-release` for Linux Mint, Ubuntu, Debian, Fedora, Arch
+  and Alpine, plus Termux, macOS and Windows) and show the exact command, for
+  example `sudo apt install python3` on Linux Mint, `sudo dnf install
+  python3` on Fedora, `sudo pacman -S python` on Arch, `sudo apk add python3`
+  on Alpine, `pkg install python` on Termux, `brew install python` on macOS
+  and `winget install --id Python.Python.3.12 -e` on Windows. The Launcher
+  Settings language list and its browser preview use the same system-aware
+  hints; the fixed `apt-get install ...` strings are gone.
+- `docs/updates.md` documents the update flow, the permissions and the manual
+  fallback for each system.
+
+### Version and packaging for 0.0.3
+
+- `ow`, the Go translator, the framework, the Launcher desktop app, and the
+  Android Launcher use version 0.0.3; the Android Launcher uses versionCode 3.
+- The Android APK uses the same release keystore, `minSdk 24`,
+  `targetSdk 37`, and the bundled `ow` and translator libraries for all four
+  ABIs.
+- The winget and Scoop manifests point to version 0.0.3 and the direct
+  `ow-windows-x64.exe` release asset.
+- The release assets keep the same names with version 0.0.3:
+  `openwork-launcher-0.0.3-universal-release.apk`,
+  `openwork-launcher-0.0.3-aarch64-release.apk`, `ow-linux-x64`,
+  `ow-windows-x64.exe`, `ow-macos-x64`, `ow-macos-arm64`,
+  `ow-android-aarch64`, `OpenWork.Launcher_0.0.3_amd64.deb`,
+  `OpenWork.Launcher_0.0.3_amd64.AppImage`,
+  `OpenWork.Launcher_0.0.3_x64-setup.exe` and
+  `OpenWork.Launcher_0.0.3_aarch64.dmg`. No zip is published.
+
 ## 0.0.2 - 2026-12-18
 
 OpenWork 0.0.2 is the second public release. It ships the signed Android

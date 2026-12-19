@@ -18,6 +18,7 @@ export interface LauncherState {
   owPath: string;
   projectsDir: string;
   coloredLogs: boolean;
+  autoUpdate: boolean;
   recents: RecentItem[];
 }
 
@@ -141,5 +142,37 @@ export interface StepState {
 export interface ResultBanner {
   ok: boolean;
   title: string;
+  detail: string;
+}
+
+export interface UpdateStatus {
+  currentVersion: string;
+  cliVersion: string | null;
+  latestVersion: string | null;
+  available: boolean;
+  appUpdateAvailable: boolean;
+  cliUpdateAvailable: boolean;
+  releaseUrl: string | null;
+  publishedAt: string | null;
+  notes: string | null;
+  assetName: string | null;
+  assetUrl: string | null;
+  assetSize: number | null;
+  cliAssetName: string | null;
+  cliAssetUrl: string | null;
+  installKind: string;
+  actionHint: string;
+  message: string;
+  error: string | null;
+}
+
+export interface UpdateResult {
+  success: boolean;
+  installedVersion: string | null;
+  appUpdated: boolean;
+  cliUpdated: boolean;
+  frameworkUpdated: boolean;
+  needsConfirmation: boolean;
+  message: string;
   detail: string;
 }

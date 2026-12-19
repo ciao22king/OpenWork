@@ -35,8 +35,8 @@ signed release APKs in an APK per ABI and a universal APK, and checks the
 signature, `minSdk`, `targetSdk`, version and debuggable flag with
 `apksigner` and `aapt2`.
 
-When a tag `v*` is pushed (for example `v0.0.2`), the Launcher workflow adds
-these files to the `OpenWork v0.0.2` GitHub Release:
+When a tag `v*` is pushed (for example `v0.0.3`), the Launcher workflow adds
+these files to the `OpenWork v0.0.3` GitHub Release:
 
 - `openwork-launcher-<version>-universal-release.apk`
 - `openwork-launcher-<version>-aarch64-release.apk`

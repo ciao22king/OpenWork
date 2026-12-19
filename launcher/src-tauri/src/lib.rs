@@ -870,6 +870,896 @@ fn catalog_language(entry: &str) -> String {
     language_from_entry(entry)
 }
 
+// ------------------------------------------------------------- updates ---
+
+const APP_VERSION: &str = env!("CARGO_PKG_VERSION");
+const GITHUB_LATEST_RELEASE: &str =
+    "https://api.github.com/repos/ciao22king/OpenWork/releases/latest";
+
+#[derive(Serialize, Clone, Debug, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+struct UpdateStatus {
+    current_version: String,
+    cli_version: Option<String>,
+    latest_version: Option<String>,
+    available: bool,
+    app_update_available: bool,
+    cli_update_available: bool,
+    release_url: Option<String>,
+    published_at: Option<String>,
+    notes: Option<String>,
+    asset_name: Option<String>,
+    asset_url: Option<String>,
+    asset_size: Option<u64>,
+    cli_asset_name: Option<String>,
+    cli_asset_url: Option<String>,
+    install_kind: String,
+    action_hint: String,
+    message: String,
+    error: Option<String>,
+}
+
+#[derive(Serialize, Clone, Debug, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+struct UpdateResult {
+    success: bool,
+    installed_version: Option<String>,
+    app_updated: bool,
+    cli_updated: bool,
+    framework_updated: bool,
+    needs_confirmation: bool,
+    message: String,
+    detail: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct ReleaseAsset {
+    name: String,
+    url: String,
+    size: u64,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct LatestRelease {
+    tag: String,
+    version: String,
+    html_url: String,
+    published_at: String,
+    body: String,
+    prerelease: bool,
+    assets: Vec<ReleaseAsset>,
+}
+
+fn parse_version(text: &str) -> Option<(u64, u64, u64)> {
+    let text = text.trim().trim_start_matches('v');
+    let core = text.split(['-', '+']).next()?;
+    let parts: Vec<&str> = core.split('.').collect();
+    if parts.len() != 3 {
+        return None;
+    }
+    let major = parts[0].parse::<u64>().ok()?;
+    let minor = parts[1].parse::<u64>().ok()?;
+    let patch = parts[2].parse::<u64>().ok()?;
+    Some((major, minor, patch))
+}
+
+fn version_is_newer(latest: &str, current: &str) -> bool {
+    match (parse_version(latest), parse_version(current)) {
+        (Some(newer), Some(older)) => newer > older,
+        _ => false,
+    }
+}
+
+fn version_from_ow_output(text: &str) -> Option<String> {
+    let first = text.lines().next().unwrap_or("").trim();
+    let token = first.split_whitespace().nth(1)?;
+    let version = token.trim_start_matches('v');
+    parse_version(version).map(|_| version.to_string())
+}
+
+fn parse_release_json(value: &serde_json::Value) -> Option<LatestRelease> {
+    let tag = value.get("tag_name")?.as_str()?.trim().to_string();
+    let version = tag.trim_start_matches('v').to_string();
+    parse_version(&version)?;
+    let prerelease = value
+        .get("prerelease")
+        .and_then(|item| item.as_bool())
+        .unwrap_or(false)
+        || value
+            .get("draft")
+            .and_then(|item| item.as_bool())
+            .unwrap_or(false);
+    let html_url = value
+        .get("html_url")
+        .and_then(|item| item.as_str())
+        .unwrap_or("")
+        .to_string();
+    let published_at = value
+        .get("published_at")
+        .and_then(|item| item.as_str())
+        .unwrap_or("")
+        .to_string();
+    let body = value
+        .get("body")
+        .and_then(|item| item.as_str())
+        .unwrap_or("")
+        .to_string();
+    let mut assets = Vec::new();
+    if let Some(items) = value.get("assets").and_then(|item| item.as_array()) {
+        for item in items {
+            let Some(name) = item.get("name").and_then(|v| v.as_str()) else {
+                continue;
+            };
+            let Some(url) = item.get("browser_download_url").and_then(|v| v.as_str()) else {
+                continue;
+            };
+            let size = item.get("size").and_then(|v| v.as_u64()).unwrap_or(0);
+            assets.push(ReleaseAsset {
+                name: name.to_string(),
+                url: url.to_string(),
+                size,
+            });
+        }
+    }
+    Some(LatestRelease {
+        tag,
+        version,
+        html_url,
+        published_at,
+        body,
+        prerelease,
+        assets,
+    })
+}
+
+fn select_app_asset<'a>(assets: &'a [ReleaseAsset], kind: &str) -> Option<&'a ReleaseAsset> {
+    let matches = |name: &str| -> bool {
+        match kind {
+            "apk" => {
+                name.starts_with("openwork-launcher-") && name.ends_with("-universal-release.apk")
+            }
+            "windows" => name.ends_with("-setup.exe"),
+            "dmg" => name.ends_with(".dmg"),
+            "appimage" => name.ends_with(".AppImage"),
+            "deb" => name.ends_with(".deb"),
+            _ => false,
+        }
+    };
+    assets.iter().find(|asset| matches(&asset.name))
+}
+
+fn cli_asset_for_platform(
+    android: bool,
+    windows: bool,
+    macos: bool,
+    linux: bool,
+    arch: &str,
+) -> Option<&'static str> {
+    if android {
+        return match arch {
+            "aarch64" => Some("ow-android-aarch64"),
+            _ => None,
+        };
+    }
+    if windows {
+        return match arch {
+            "x86_64" => Some("ow-windows-x64.exe"),
+            _ => None,
+        };
+    }
+    if macos {
+        return match arch {
+            "x86_64" => Some("ow-macos-x64"),
+            "aarch64" => Some("ow-macos-arm64"),
+            _ => None,
+        };
+    }
+    if linux {
+        return match arch {
+            "x86_64" => Some("ow-linux-x64"),
+            _ => None,
+        };
+    }
+    None
+}
+
+fn current_cli_asset_name() -> Option<&'static str> {
+    cli_asset_for_platform(
+        cfg!(target_os = "android"),
+        cfg!(target_os = "windows"),
+        cfg!(target_os = "macos"),
+        cfg!(target_os = "linux"),
+        env::consts::ARCH,
+    )
+}
+
+fn install_kind_for(
+    android: bool,
+    windows: bool,
+    macos: bool,
+    linux: bool,
+    appimage: bool,
+    exe: &str,
+) -> String {
+    if android {
+        return "apk".to_string();
+    }
+    if windows {
+        return "windows".to_string();
+    }
+    if macos {
+        return "dmg".to_string();
+    }
+    if linux {
+        if appimage || exe.ends_with(".AppImage") {
+            return "appimage".to_string();
+        }
+        if exe.starts_with("/usr/") || exe.starts_with("/opt/") {
+            return "deb".to_string();
+        }
+        return "binary".to_string();
+    }
+    "unknown".to_string()
+}
+
+fn detect_install_kind() -> String {
+    let exe = env::current_exe()
+        .map(|path| path.display().to_string())
+        .unwrap_or_default();
+    let appimage = env::var("APPIMAGE")
+        .map(|value| !value.trim().is_empty())
+        .unwrap_or(false);
+    install_kind_for(
+        cfg!(target_os = "android"),
+        cfg!(target_os = "windows"),
+        cfg!(target_os = "macos"),
+        cfg!(target_os = "linux"),
+        appimage,
+        &exe,
+    )
+}
+
+fn update_action_hint(kind: &str) -> String {
+    match kind {
+        "deb" => "The new .deb package is downloaded and installed. Linux Mint may ask for your password.".to_string(),
+        "appimage" => "The new AppImage replaces the OpenWork Launcher file. No password is needed when the file is in your home folder.".to_string(),
+        "binary" => "The new ow CLI binary is downloaded to your OpenWork bin folder and copied over the current one when it is writable.".to_string(),
+        "windows" => "The new setup .exe runs and updates OpenWork Launcher. Follow the installer if it asks.".to_string(),
+        "dmg" => "The new .dmg is downloaded and the app is copied to Applications. macOS may ask for your password or permission.".to_string(),
+        "apk" => "The new APK is downloaded and the Android installer opens. Tap Install; if Android asks, allow OpenWork Launcher to install unknown apps.".to_string(),
+        _ => "Download the new release from GitHub and install it.".to_string(),
+    }
+}
+
+fn update_status_error(current: &str, kind: &str, message: String) -> UpdateStatus {
+    UpdateStatus {
+        current_version: current.to_string(),
+        cli_version: None,
+        latest_version: None,
+        available: false,
+        app_update_available: false,
+        cli_update_available: false,
+        release_url: None,
+        published_at: None,
+        notes: None,
+        asset_name: None,
+        asset_url: None,
+        asset_size: None,
+        cli_asset_name: None,
+        cli_asset_url: None,
+        install_kind: kind.to_string(),
+        action_hint: update_action_hint(kind),
+        message: message.clone(),
+        error: Some(message),
+    }
+}
+
+fn update_status_from_release(
+    release: Option<&LatestRelease>,
+    current: &str,
+    cli_version: Option<&str>,
+    kind: &str,
+    cli_asset: Option<&str>,
+) -> UpdateStatus {
+    let Some(release) = release else {
+        return update_status_error(
+            current,
+            kind,
+            "No stable release was found on GitHub.".to_string(),
+        );
+    };
+    if release.prerelease {
+        return update_status_error(
+            current,
+            kind,
+            "The latest release is a pre-release. OpenWork only installs stable releases."
+                .to_string(),
+        );
+    }
+    let app_asset = select_app_asset(&release.assets, kind);
+    let cli_asset =
+        cli_asset.and_then(|name| release.assets.iter().find(|asset| asset.name == name));
+    let app_newer = version_is_newer(&release.version, current);
+    let cli_newer = cli_version
+        .map(|version| version_is_newer(&release.version, version))
+        .unwrap_or(false);
+    let app_update_available = app_newer && (kind == "binary" || app_asset.is_some());
+    let cli_update_available = cli_newer && cli_asset.is_some();
+    let available = app_update_available || cli_update_available;
+    let message = if available {
+        format!("OpenWork {} is available.", release.version)
+    } else if app_newer && kind != "binary" {
+        format!(
+            "OpenWork {} is available, but this release has no installer for this system. Download it from GitHub.",
+            release.version
+        )
+    } else {
+        "OpenWork is up to date.".to_string()
+    };
+    UpdateStatus {
+        current_version: current.to_string(),
+        cli_version: cli_version.map(|value| value.to_string()),
+        latest_version: Some(release.version.clone()),
+        available,
+        app_update_available,
+        cli_update_available,
+        release_url: if release.html_url.is_empty() {
+            None
+        } else {
+            Some(release.html_url.clone())
+        },
+        published_at: if release.published_at.is_empty() {
+            None
+        } else {
+            Some(release.published_at.clone())
+        },
+        notes: if release.body.is_empty() {
+            None
+        } else {
+            Some(release.body.clone())
+        },
+        asset_name: app_asset.map(|asset| asset.name.clone()),
+        asset_url: app_asset.map(|asset| asset.url.clone()),
+        asset_size: app_asset.map(|asset| asset.size),
+        cli_asset_name: cli_asset.map(|asset| asset.name.clone()),
+        cli_asset_url: cli_asset.map(|asset| asset.url.clone()),
+        install_kind: kind.to_string(),
+        action_hint: update_action_hint(kind),
+        message,
+        error: None,
+    }
+}
+
+fn fetch_latest_release() -> Result<LatestRelease, String> {
+    let agent = ureq::AgentBuilder::new()
+        .timeout(std::time::Duration::from_secs(20))
+        .build();
+    let response = agent
+        .get(GITHUB_LATEST_RELEASE)
+        .set("User-Agent", &format!("OpenWork-Launcher/{APP_VERSION}"))
+        .set("Accept", "application/vnd.github+json")
+        .call()
+        .map_err(|error| format!("Could not reach GitHub: {error}"))?;
+    if response.status() != 200 {
+        return Err(format!(
+            "GitHub returned HTTP {} while checking for updates.",
+            response.status()
+        ));
+    }
+    let text = response
+        .into_string()
+        .map_err(|error| format!("Could not read the GitHub response: {error}"))?;
+    let value: serde_json::Value = serde_json::from_str(&text)
+        .map_err(|error| format!("GitHub sent an invalid response: {error}"))?;
+    parse_release_json(&value)
+        .ok_or_else(|| "GitHub did not return a stable vX.Y.Z release.".to_string())
+}
+
+fn cli_version_now(app: &AppHandle) -> Option<String> {
+    let android = is_android();
+    let root = check_root_inner().root;
+    let ow = resolve_ow(app, "", android, root)?;
+    let text = run_capture(&ow, &["--version".to_string()], android, root)?;
+    version_from_ow_output(&text)
+}
+
+fn check_updates_inner(app: &AppHandle) -> UpdateStatus {
+    let kind = detect_install_kind();
+    let cli_version = cli_version_now(app);
+    match fetch_latest_release() {
+        Ok(release) => update_status_from_release(
+            Some(&release),
+            APP_VERSION,
+            cli_version.as_deref(),
+            &kind,
+            current_cli_asset_name(),
+        ),
+        Err(error) => update_status_error(APP_VERSION, &kind, error),
+    }
+}
+
+fn run_elevated(program: &str, args: &[String]) -> Result<(), String> {
+    if let Some(pkexec) = find_in_path("pkexec") {
+        let status = Command::new(pkexec)
+            .arg(program)
+            .args(args)
+            .status()
+            .map_err(|error| format!("Could not run pkexec: {error}"))?;
+        if status.success() {
+            return Ok(());
+        }
+        return Err(format!(
+            "{program} exited with code {}",
+            status.code().unwrap_or(1)
+        ));
+    }
+    if find_in_path("sudo").is_some() {
+        let status = Command::new("sudo")
+            .arg("-n")
+            .arg(program)
+            .args(args)
+            .status()
+            .map_err(|error| format!("Could not run sudo: {error}"))?;
+        if status.success() {
+            return Ok(());
+        }
+        return Err(format!(
+            "{program} needs administrator permission. Run `sudo {program} {}` in a terminal.",
+            args.join(" ")
+        ));
+    }
+    Err(format!(
+        "No graphical or passwordless elevation tool was found. Run `sudo {program} {}` in a terminal.",
+        args.join(" ")
+    ))
+}
+
+#[cfg(unix)]
+fn make_executable(path: &Path) -> Result<(), String> {
+    use std::os::unix::fs::PermissionsExt;
+    fs::set_permissions(path, fs::Permissions::from_mode(0o755))
+        .map_err(|error| format!("Could not make {} executable: {error}", path.display()))
+}
+
+#[cfg(not(unix))]
+fn make_executable(_path: &Path) -> Result<(), String> {
+    Ok(())
+}
+
+struct AppInstallOutcome {
+    updated: bool,
+    needs_confirmation: bool,
+    detail: String,
+}
+
+fn install_app_image(path: &Path, target: &Path) -> AppInstallOutcome {
+    let mut next = target.as_os_str().to_os_string();
+    next.push(".new");
+    let next = PathBuf::from(next);
+    let direct = fs::copy(path, &next)
+        .map_err(|error| format!("Could not copy the AppImage: {error}"))
+        .and_then(|_| make_executable(&next))
+        .and_then(|_| {
+            fs::rename(&next, target)
+                .map_err(|error| format!("Could not replace {}: {error}", target.display()))
+        });
+    match direct {
+        Ok(()) => AppInstallOutcome {
+            updated: true,
+            needs_confirmation: false,
+            detail: format!("OpenWork Launcher was replaced at {}.", target.display()),
+        },
+        Err(_) => {
+            let _ = fs::remove_file(&next);
+            let args = vec![
+                "install".to_string(),
+                "-m".to_string(),
+                "755".to_string(),
+                path.display().to_string(),
+                target.display().to_string(),
+            ];
+            match run_elevated("install", &args) {
+                Ok(()) => AppInstallOutcome {
+                    updated: true,
+                    needs_confirmation: false,
+                    detail: format!("OpenWork Launcher was replaced at {}.", target.display()),
+                },
+                Err(error) => AppInstallOutcome {
+                    updated: false,
+                    needs_confirmation: true,
+                    detail: format!(
+                        "The AppImage was saved to {}. Replace the old file with it, or run: sudo install -m 755 {} {}. ({error})",
+                        path.display(),
+                        path.display(),
+                        target.display()
+                    ),
+                },
+            }
+        }
+    }
+}
+
+fn install_app_outcome(
+    app: &AppHandle,
+    task_id: &str,
+    status: &UpdateStatus,
+    kind: &str,
+) -> AppInstallOutcome {
+    let Some(url) = status.asset_url.as_deref() else {
+        return AppInstallOutcome {
+            updated: false,
+            needs_confirmation: false,
+            detail: "This release has no installer for this system.".to_string(),
+        };
+    };
+    let Some(name) = status.asset_name.as_deref() else {
+        return AppInstallOutcome {
+            updated: false,
+            needs_confirmation: false,
+            detail: "This release has no installer for this system.".to_string(),
+        };
+    };
+    let cache = app
+        .path()
+        .app_cache_dir()
+        .unwrap_or_else(|_| env::temp_dir().join("openwork-launcher"));
+    if kind == "apk" {
+        let _ = fs::create_dir_all(&cache);
+        let dest = cache.join(name);
+        if let Err(error) = download_to(app, task_id, url, &dest) {
+            return AppInstallOutcome {
+                updated: false,
+                needs_confirmation: false,
+                detail: error,
+            };
+        }
+        let uri = format!("content://dev.openwork.launcher.fileprovider/my_cache_images/{name}");
+        let output = Command::new("am")
+            .args([
+                "start",
+                "-a",
+                "android.intent.action.VIEW",
+                "-d",
+                &uri,
+                "-t",
+                "application/vnd.android.package-archive",
+                "--grant-read-uri-permission",
+            ])
+            .stdin(Stdio::null())
+            .output();
+        match output {
+            Ok(output) if output.status.success() => AppInstallOutcome {
+                updated: false,
+                needs_confirmation: true,
+                detail: "The Android installer is open. Tap Install to finish. If Android asks, allow OpenWork Launcher to install unknown apps, then tap Install again.".to_string(),
+            },
+            Ok(output) => AppInstallOutcome {
+                updated: false,
+                needs_confirmation: true,
+                detail: format!(
+                    "The APK was saved to {}. Open it from the Files app to install it, and allow unknown apps for OpenWork Launcher if Android asks. ({})",
+                    dest.display(),
+                    String::from_utf8_lossy(&output.stderr).trim()
+                ),
+            },
+            Err(error) => AppInstallOutcome {
+                updated: false,
+                needs_confirmation: true,
+                detail: format!(
+                    "The APK was saved to {}. Open it from the Files app to install it. Android said: {error}",
+                    dest.display()
+                ),
+            },
+        }
+    }
+    let folder = if kind == "dmg" {
+        cache.join(format!(
+            "update-{}",
+            status.latest_version.as_deref().unwrap_or("new")
+        ))
+    } else {
+        cache
+    };
+    let _ = fs::create_dir_all(&folder);
+    let dest = folder.join(name);
+    if let Err(error) = download_to(app, task_id, url, &dest) {
+        return AppInstallOutcome {
+            updated: false,
+            needs_confirmation: false,
+            detail: error,
+        };
+    }
+    match kind {
+        "deb" => {
+            let args = vec![
+                "dpkg".to_string(),
+                "-i".to_string(),
+                dest.display().to_string(),
+            ];
+            match run_elevated("dpkg", &args[1..]) {
+                Ok(()) => AppInstallOutcome {
+                    updated: true,
+                    needs_confirmation: false,
+                    detail:
+                        "The new .deb package is installed. Restart OpenWork Launcher to use it."
+                            .to_string(),
+                },
+                Err(error) => AppInstallOutcome {
+                    updated: false,
+                    needs_confirmation: true,
+                    detail: format!(
+                        "The package was saved to {}. Install it with: sudo dpkg -i {} ({error})",
+                        dest.display(),
+                        dest.display()
+                    ),
+                },
+            }
+        }
+        "appimage" => {
+            let target = env::var_os("APPIMAGE")
+                .map(PathBuf::from)
+                .or_else(|| env::current_exe().ok())
+                .unwrap_or_else(|| PathBuf::from("OpenWork.Launcher.AppImage"));
+            install_app_image(&dest, &target)
+        }
+        "windows" => {
+            let silent = Command::new(&dest).arg("/S").status();
+            match silent {
+                Ok(status) if status.success() => AppInstallOutcome {
+                    updated: true,
+                    needs_confirmation: false,
+                    detail: "The installer finished. Restart OpenWork Launcher to use it.".to_string(),
+                },
+                _ => match Command::new(&dest).spawn() {
+                    Ok(_) => AppInstallOutcome {
+                        updated: false,
+                        needs_confirmation: true,
+                        detail: "The OpenWork Launcher installer is open. Follow the steps, then open OpenWork Launcher again.".to_string(),
+                    },
+                    Err(error) => AppInstallOutcome {
+                        updated: false,
+                        needs_confirmation: true,
+                        detail: format!("The installer was saved to {}. Run it to update: {error}", dest.display()),
+                    },
+                },
+            }
+        }
+        "dmg" => {
+            let mount = env::temp_dir().join(format!("openwork-dmg-{}", std::process::id()));
+            let _ = fs::create_dir_all(&mount);
+            let attach = Command::new("hdiutil")
+                .args(["attach", "-nobrowse", "-noautoopen", "-mountpoint"])
+                .arg(&mount)
+                .arg(&dest)
+                .output();
+            if !matches!(&attach, Ok(output) if output.status.success()) {
+                let _ = Command::new("open").arg(&dest).spawn();
+                let _ = fs::remove_dir_all(&mount);
+                return AppInstallOutcome {
+                    updated: false,
+                    needs_confirmation: true,
+                    detail: format!(
+                        "The .dmg was saved to {}. Open it and drag OpenWork Launcher to Applications.",
+                        dest.display()
+                    ),
+                };
+            }
+            let source_app = fs::read_dir(&mount).ok().and_then(|reader| {
+                reader.flatten().map(|entry| entry.path()).find(|path| {
+                    path.extension()
+                        .map(|ext| ext.eq_ignore_ascii_case("app"))
+                        .unwrap_or(false)
+                })
+            });
+            let target_app = env::current_exe()
+                .ok()
+                .and_then(|exe| {
+                    exe.ancestors()
+                        .find(|path| {
+                            path.extension()
+                                .map(|ext| ext.eq_ignore_ascii_case("app"))
+                                .unwrap_or(false)
+                        })
+                        .map(Path::to_path_buf)
+                })
+                .unwrap_or_else(|| PathBuf::from("/Applications/OpenWork Launcher.app"));
+            let outcome = match source_app {
+                Some(source) => {
+                    let _ = fs::remove_dir_all(&target_app);
+                    let copy = Command::new("ditto").arg(&source).arg(&target_app).status();
+                    if matches!(&copy, Ok(status) if status.success()) {
+                        AppInstallOutcome {
+                            updated: true,
+                            needs_confirmation: false,
+                            detail: "OpenWork Launcher was updated in Applications. Open it again to use the new version.".to_string(),
+                        }
+                    } else {
+                        let script = format!(
+                            "do shell script \"rm -rf {} && cp -R {} {}\" with administrator privileges",
+                            quote(&target_app.display().to_string()),
+                            quote(&source.display().to_string()),
+                            quote(&target_app.display().to_string())
+                        );
+                        let elevated = Command::new("osascript").args(["-e", &script]).status();
+                        if matches!(&elevated, Ok(status) if status.success()) {
+                            AppInstallOutcome {
+                                updated: true,
+                                needs_confirmation: false,
+                                detail: "OpenWork Launcher was updated in Applications. Open it again to use the new version.".to_string(),
+                            }
+                        } else {
+                            let _ = Command::new("open").arg(&dest).spawn();
+                            AppInstallOutcome {
+                                updated: false,
+                                needs_confirmation: true,
+                                detail: "The .dmg was opened. Drag OpenWork Launcher to Applications, then open it again.".to_string(),
+                            }
+                        }
+                    }
+                }
+                None => AppInstallOutcome {
+                    updated: false,
+                    needs_confirmation: true,
+                    detail:
+                        "The .dmg was saved. Open it and drag OpenWork Launcher to Applications."
+                            .to_string(),
+                },
+            };
+            let _ = Command::new("hdiutil")
+                .args(["detach", "-quiet"])
+                .arg(&mount)
+                .status();
+            let _ = fs::remove_dir_all(&mount);
+            outcome
+        }
+        _ => AppInstallOutcome {
+            updated: false,
+            needs_confirmation: false,
+            detail: format!("Installing {} is not supported on this system.", kind),
+        },
+    }
+}
+
+fn install_update_cli(
+    app: &AppHandle,
+    task_id: &str,
+    status: &UpdateStatus,
+) -> Result<bool, String> {
+    if is_android() {
+        return Ok(false);
+    }
+    let Some(url) = status.cli_asset_url.as_deref() else {
+        return Ok(false);
+    };
+    let android = is_android();
+    let root = check_root_inner().root;
+    let default_dest = cli_install_path(app)?;
+    let existing = resolve_ow(app, "", android, root).map(PathBuf::from);
+    let mut candidates: Vec<PathBuf> = Vec::new();
+    if let Some(path) = existing {
+        if !path.display().to_string().contains("/usr/") {
+            candidates.push(path);
+        }
+    }
+    if !candidates.contains(&default_dest) {
+        candidates.push(default_dest);
+    }
+    let mut last_error = String::new();
+    for dest in candidates {
+        match download_to(app, task_id, url, &dest) {
+            Ok(()) => return Ok(true),
+            Err(error) => last_error = error,
+        }
+    }
+    Err(format!("Could not install the new ow CLI: {last_error}"))
+}
+
+fn install_update_inner(app: &AppHandle, task_id: &str) -> UpdateResult {
+    let status = check_updates_inner(app);
+    if let Some(error) = status.error.clone() {
+        return UpdateResult {
+            success: false,
+            installed_version: status.latest_version.clone(),
+            app_updated: false,
+            cli_updated: false,
+            framework_updated: false,
+            needs_confirmation: false,
+            message: "Could not check for updates.".to_string(),
+            detail: error,
+        };
+    }
+    if !status.available {
+        return UpdateResult {
+            success: true,
+            installed_version: status.latest_version.clone(),
+            app_updated: false,
+            cli_updated: false,
+            framework_updated: false,
+            needs_confirmation: false,
+            message: "OpenWork is up to date.".to_string(),
+            detail: format!("Version {} is the latest release.", status.current_version),
+        };
+    }
+    let kind = status.install_kind.clone();
+    let mut details: Vec<String> = Vec::new();
+    let mut app_updated = false;
+    let mut cli_updated = false;
+    let mut needs_confirmation = false;
+    let mut failed = false;
+    if status.app_update_available && kind != "binary" {
+        let outcome = install_app_outcome(app, task_id, &status, &kind);
+        app_updated = outcome.updated;
+        needs_confirmation = outcome.needs_confirmation;
+        if !outcome.updated && !outcome.needs_confirmation {
+            failed = true;
+        }
+        details.push(outcome.detail);
+    }
+    if status.cli_update_available {
+        match install_update_cli(app, task_id, &status) {
+            Ok(true) => {
+                cli_updated = true;
+                details.push("The ow CLI and the bundled framework were updated.".to_string());
+            }
+            Ok(false) => {
+                if kind == "apk" {
+                    cli_updated = app_updated;
+                    details.push("The ow CLI is bundled with the new APK.".to_string());
+                }
+            }
+            Err(error) => {
+                if status.app_update_available {
+                    details.push(error);
+                } else {
+                    failed = true;
+                    details.push(error);
+                }
+            }
+        }
+    } else if kind == "apk" && app_updated {
+        cli_updated = true;
+    }
+    let framework_updated = cli_updated || (kind == "apk" && app_updated);
+    let success = !failed;
+    let message = if needs_confirmation {
+        format!(
+            "OpenWork {} was downloaded. One more step is needed.",
+            status.latest_version.as_deref().unwrap_or("")
+        )
+    } else if success {
+        format!(
+            "OpenWork {} is installed.",
+            status.latest_version.as_deref().unwrap_or("")
+        )
+    } else {
+        "The update did not finish.".to_string()
+    };
+    UpdateResult {
+        success,
+        installed_version: status.latest_version.clone(),
+        app_updated,
+        cli_updated,
+        framework_updated,
+        needs_confirmation,
+        message,
+        detail: details.join(" "),
+    }
+}
+
+#[tauri::command]
+async fn check_updates(app: AppHandle) -> Result<UpdateStatus, String> {
+    tauri::async_runtime::spawn_blocking(move || check_updates_inner(&app))
+        .await
+        .map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+async fn install_update(app: AppHandle, task_id: String) -> Result<UpdateResult, String> {
+    tauri::async_runtime::spawn_blocking(move || install_update_inner(&app, &task_id))
+        .await
+        .map_err(|error| error.to_string())
+}
+
 #[tauri::command]
 async fn check_root() -> Result<RootStatus, String> {
     Ok(check_root_inner())
@@ -1710,7 +2600,9 @@ pub fn run() {
             list_packages,
             run_ow,
             run_shell,
-            run_install
+            run_install,
+            check_updates,
+            install_update
         ])
         .run(tauri::generate_context!())
         .expect("error while running OpenWork Launcher");
@@ -1719,8 +2611,10 @@ pub fn run() {
 #[cfg(test)]
 mod tests {
     use super::{
-        executable_file, find_su_in, parse_root_identity, quote, root_detail_for, root_probe_inner,
-        root_shell_line, shell_line,
+        executable_file, find_su_in, install_kind_for, parse_release_json, parse_root_identity,
+        parse_version, quote, root_detail_for, root_probe_inner, root_shell_line, select_app_asset,
+        shell_line, update_status_from_release, version_from_ow_output, version_is_newer,
+        ReleaseAsset,
     };
     use std::path::Path;
 
@@ -1820,5 +2714,159 @@ mod tests {
         }
         assert!(!executable_file(&directory));
         let _ = std::fs::remove_dir_all(&directory);
+    }
+    #[test]
+    fn version_comparison_handles_tags_and_prereleases() {
+        assert_eq!(parse_version("v0.0.3"), Some((0, 0, 3)));
+        assert_eq!(parse_version("1.2.10"), Some((1, 2, 10)));
+        assert_eq!(parse_version("not-a-version"), None);
+        assert!(version_is_newer("0.0.3", "0.0.2"));
+        assert!(version_is_newer("1.0.0", "0.9.9"));
+        assert!(!version_is_newer("0.0.3", "0.0.3"));
+        assert!(!version_is_newer("0.0.2", "0.0.3"));
+        assert_eq!(
+            version_from_ow_output("ow 0.0.2 (build 1)\n"),
+            Some("0.0.2".to_string())
+        );
+    }
+
+    #[test]
+    fn release_assets_match_the_install_format() {
+        let assets = vec![
+            ReleaseAsset {
+                name: "openwork-launcher-0.0.3-universal-release.apk".to_string(),
+                url: "https://example/apk".to_string(),
+                size: 10,
+            },
+            ReleaseAsset {
+                name: "openwork-launcher-0.0.3-aarch64-release.apk".to_string(),
+                url: "https://example/arm".to_string(),
+                size: 10,
+            },
+            ReleaseAsset {
+                name: "OpenWork.Launcher_0.0.3_amd64.deb".to_string(),
+                url: "https://example/deb".to_string(),
+                size: 10,
+            },
+            ReleaseAsset {
+                name: "OpenWork.Launcher_0.0.3_amd64.AppImage".to_string(),
+                url: "https://example/appimage".to_string(),
+                size: 10,
+            },
+            ReleaseAsset {
+                name: "OpenWork.Launcher_0.0.3_x64-setup.exe".to_string(),
+                url: "https://example/exe".to_string(),
+                size: 10,
+            },
+            ReleaseAsset {
+                name: "OpenWork.Launcher_0.0.3_aarch64.dmg".to_string(),
+                url: "https://example/dmg".to_string(),
+                size: 10,
+            },
+        ];
+        assert_eq!(
+            select_app_asset(&assets, "apk").map(|asset| asset.url.as_str()),
+            Some("https://example/apk")
+        );
+        assert_eq!(
+            select_app_asset(&assets, "deb").map(|asset| asset.url.as_str()),
+            Some("https://example/deb")
+        );
+        assert_eq!(
+            select_app_asset(&assets, "appimage").map(|asset| asset.url.as_str()),
+            Some("https://example/appimage")
+        );
+        assert_eq!(
+            select_app_asset(&assets, "windows").map(|asset| asset.url.as_str()),
+            Some("https://example/exe")
+        );
+        assert_eq!(
+            select_app_asset(&assets, "dmg").map(|asset| asset.url.as_str()),
+            Some("https://example/dmg")
+        );
+        assert!(select_app_asset(&assets, "binary").is_none());
+        assert_eq!(
+            install_kind_for(false, false, false, true, true, "/opt/OpenWork.AppImage"),
+            "appimage"
+        );
+        assert_eq!(
+            install_kind_for(
+                false,
+                false,
+                false,
+                true,
+                false,
+                "/usr/bin/openwork-launcher"
+            ),
+            "deb"
+        );
+        assert_eq!(
+            install_kind_for(true, false, false, false, false, "/data/app/lib.so"),
+            "apk"
+        );
+    }
+
+    #[test]
+    fn update_status_compares_app_and_cli_versions() {
+        let value: serde_json::Value = serde_json::from_str(
+            r#"{
+              "tag_name": "v0.0.3",
+              "html_url": "https://github.com/ciao22king/OpenWork/releases/tag/v0.0.3",
+              "published_at": "2026-12-19T10:00:00Z",
+              "body": "Fixes",
+              "prerelease": false,
+              "assets": [
+                {"name": "openwork-launcher-0.0.3-universal-release.apk", "browser_download_url": "https://example/apk", "size": 123},
+                {"name": "ow-android-aarch64", "browser_download_url": "https://example/ow", "size": 456}
+              ]
+            }"#,
+        )
+        .unwrap();
+        let release = parse_release_json(&value).unwrap();
+        let status = update_status_from_release(
+            Some(&release),
+            "0.0.2",
+            Some("0.0.2"),
+            "apk",
+            Some("ow-android-aarch64"),
+        );
+        assert!(status.available);
+        assert!(status.app_update_available);
+        assert!(status.cli_update_available);
+        assert_eq!(status.latest_version.as_deref(), Some("0.0.3"));
+        assert_eq!(
+            status.asset_name.as_deref(),
+            Some("openwork-launcher-0.0.3-universal-release.apk")
+        );
+        assert_eq!(status.cli_asset_url.as_deref(), Some("https://example/ow"));
+        let current = update_status_from_release(
+            Some(&release),
+            "0.0.3",
+            Some("0.0.3"),
+            "apk",
+            Some("ow-android-aarch64"),
+        );
+        assert!(!current.available);
+        assert!(!current.app_update_available);
+        assert!(current.message.contains("up to date"));
+        let old_cli = update_status_from_release(
+            Some(&release),
+            "0.0.3",
+            Some("0.0.2"),
+            "apk",
+            Some("ow-android-aarch64"),
+        );
+        assert!(old_cli.available);
+        assert!(!old_cli.app_update_available);
+        assert!(old_cli.cli_update_available);
+        let linux = update_status_from_release(
+            Some(&release),
+            "0.0.2",
+            Some("0.0.2"),
+            "deb",
+            Some("ow-linux-x64"),
+        );
+        assert!(!linux.app_update_available);
+        assert!(linux.message.contains("no installer"));
     }
 }

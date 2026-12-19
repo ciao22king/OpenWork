@@ -23,7 +23,7 @@ signed Android APKs (`openwork-launcher-<version>-universal-release.apk` and
 winget install Ciao22king.OpenWork
 ```
 
-The manifest in `packaging/winget` tracks the 0.0.2 direct
+The manifest in `packaging/winget` tracks the 0.0.3 direct
 `ow-windows-x64.exe` asset.
 
 ## Scoop (Windows)
@@ -32,7 +32,7 @@ The manifest in `packaging/winget` tracks the 0.0.2 direct
 scoop install https://raw.githubusercontent.com/ciao22king/OpenWork/main/packaging/scoop/openwork.json
 ```
 
-The manifest in `packaging/scoop` tracks the 0.0.2 direct
+The manifest in `packaging/scoop` tracks the 0.0.3 direct
 `ow-windows-x64.exe` asset.
 
 ## Homebrew (macOS and Linux)

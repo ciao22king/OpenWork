@@ -1600,7 +1600,7 @@ fn info_one_json(path: &str) -> Result<String, String> {
                 tool = row.tool.to_owned();
                 tool_found = probe_found(row);
                 if !tool_found {
-                    install = row.install.to_owned();
+                    install = language_install_hint(&language);
                 }
             }
             let _ = pd;
@@ -2704,7 +2704,7 @@ fn find_python_interpreter() -> Result<String, String> {
                 return Err(user_error(
                     "run",
                     &format!("could not check for Python: {error}"),
-                    "install Python and try again",
+                    &tool_install_hint("python"),
                 ));
             }
         }
@@ -2713,7 +2713,408 @@ fn find_python_interpreter() -> Result<String, String> {
 }
 
 fn missing_interpreter_message() -> String {
-    "the `python3` command is missing. Install Python with: apt-get install python3 (Debian/Ubuntu), brew install python (macOS), or download Python from https://www.python.org/downloads/ (Windows).".to_owned()
+    missing_tool_message("python3", "python")
+}
+
+/// The package manager family that matches the system in use.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum InstallPlatform {
+    Termux,
+    Debian,
+    Fedora,
+    Arch,
+    Alpine,
+    Linux,
+    MacOs,
+    Windows,
+    WindowsChoco,
+}
+
+/// Map the contents of `/etc/os-release` to a package manager family.
+fn classify_os_release(text: &str) -> Option<InstallPlatform> {
+    let mut id = String::new();
+    let mut like = String::new();
+    for line in text.lines() {
+        let line = line.trim();
+        if let Some(value) = line.strip_prefix("ID=") {
+            id = value.trim_matches('"').to_lowercase();
+        } else if let Some(value) = line.strip_prefix("ID_LIKE=") {
+            like = value.trim_matches('"').to_lowercase();
+        }
+    }
+    let names = format!("{} {}", id, like);
+    if names.contains("termux") {
+        return Some(InstallPlatform::Termux);
+    }
+    if names.split_whitespace().any(|name| {
+        matches!(
+            name,
+            "linuxmint" | "mint" | "ubuntu" | "debian" | "pop" | "elementary" | "zorin" | "kali"
+        )
+    }) {
+        return Some(InstallPlatform::Debian);
+    }
+    if names
+        .split_whitespace()
+        .any(|name| matches!(name, "fedora" | "rhel" | "centos" | "rocky" | "almalinux"))
+    {
+        return Some(InstallPlatform::Fedora);
+    }
+    if names
+        .split_whitespace()
+        .any(|name| matches!(name, "arch" | "manjaro" | "endeavouros" | "garuda"))
+    {
+        return Some(InstallPlatform::Arch);
+    }
+    if names.split_whitespace().any(|name| name == "alpine") {
+        return Some(InstallPlatform::Alpine);
+    }
+    if !id.is_empty() || !like.is_empty() {
+        return Some(InstallPlatform::Linux);
+    }
+    None
+}
+
+fn command_exists(name: &str) -> bool {
+    std::process::Command::new(name)
+        .arg("--version")
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status()
+        .map(|status| status.success())
+        .unwrap_or(false)
+}
+
+fn detect_install_platform() -> InstallPlatform {
+    if cfg!(target_os = "windows") {
+        if command_exists("winget") {
+            return InstallPlatform::Windows;
+        }
+        if command_exists("choco") {
+            return InstallPlatform::WindowsChoco;
+        }
+        return InstallPlatform::Windows;
+    }
+    if cfg!(target_os = "macos") {
+        return InstallPlatform::MacOs;
+    }
+    if cfg!(target_os = "android") {
+        return InstallPlatform::Termux;
+    }
+    let termux_prefix = std::env::var("PREFIX")
+        .map(|value| value.contains("com.termux"))
+        .unwrap_or(false);
+    if termux_prefix || Path::new("/data/data/com.termux/files/usr").is_dir() {
+        return InstallPlatform::Termux;
+    }
+    fs::read_to_string("/etc/os-release")
+        .ok()
+        .and_then(|text| classify_os_release(&text))
+        .unwrap_or(InstallPlatform::Linux)
+}
+
+/// The native package name for a tool on a Linux package manager.
+fn linux_package(tool: &str, manager: InstallPlatform) -> Option<&'static str> {
+    match (manager, tool) {
+        (InstallPlatform::Debian, "python") => Some("python3"),
+        (InstallPlatform::Debian, "node") => Some("nodejs"),
+        (InstallPlatform::Debian, "ruby") => Some("ruby"),
+        (InstallPlatform::Debian, "perl") => Some("perl"),
+        (InstallPlatform::Debian, "php") => Some("php-cli"),
+        (InstallPlatform::Debian, "java") => Some("default-jdk"),
+        (InstallPlatform::Debian, "csharp") => Some("dotnet-sdk-8.0"),
+        (InstallPlatform::Debian, "go") => Some("golang-go"),
+        (InstallPlatform::Debian, "c") | (InstallPlatform::Debian, "cpp") => {
+            Some("build-essential")
+        }
+        (InstallPlatform::Debian, "lua") => Some("lua5.4"),
+        (InstallPlatform::Debian, "r") => Some("r-base-core"),
+        (InstallPlatform::Debian, "elixir") => Some("elixir"),
+        (InstallPlatform::Debian, "bash") => Some("bash"),
+        (InstallPlatform::Fedora, "python") => Some("python3"),
+        (InstallPlatform::Fedora, "node") => Some("nodejs"),
+        (InstallPlatform::Fedora, "ruby") => Some("ruby"),
+        (InstallPlatform::Fedora, "perl") => Some("perl"),
+        (InstallPlatform::Fedora, "php") => Some("php-cli"),
+        (InstallPlatform::Fedora, "java") => Some("java-17-openjdk-devel"),
+        (InstallPlatform::Fedora, "csharp") => Some("dotnet-sdk-8.0"),
+        (InstallPlatform::Fedora, "go") => Some("golang"),
+        (InstallPlatform::Fedora, "c") | (InstallPlatform::Fedora, "cpp") => Some("gcc"),
+        (InstallPlatform::Fedora, "lua") => Some("lua"),
+        (InstallPlatform::Fedora, "r") => Some("R"),
+        (InstallPlatform::Fedora, "elixir") => Some("elixir"),
+        (InstallPlatform::Fedora, "bash") => Some("bash"),
+        (InstallPlatform::Arch, "python") => Some("python"),
+        (InstallPlatform::Arch, "node") => Some("nodejs"),
+        (InstallPlatform::Arch, "ruby") => Some("ruby"),
+        (InstallPlatform::Arch, "perl") => Some("perl"),
+        (InstallPlatform::Arch, "php") => Some("php"),
+        (InstallPlatform::Arch, "java") => Some("jdk-openjdk"),
+        (InstallPlatform::Arch, "csharp") => Some("dotnet-sdk"),
+        (InstallPlatform::Arch, "go") => Some("go"),
+        (InstallPlatform::Arch, "c") | (InstallPlatform::Arch, "cpp") => Some("base-devel"),
+        (InstallPlatform::Arch, "lua") => Some("lua"),
+        (InstallPlatform::Arch, "r") => Some("r"),
+        (InstallPlatform::Arch, "elixir") => Some("elixir"),
+        (InstallPlatform::Arch, "bash") => Some("bash"),
+        (InstallPlatform::Alpine, "python") => Some("python3"),
+        (InstallPlatform::Alpine, "node") => Some("nodejs"),
+        (InstallPlatform::Alpine, "ruby") => Some("ruby"),
+        (InstallPlatform::Alpine, "perl") => Some("perl"),
+        (InstallPlatform::Alpine, "php") => Some("php"),
+        (InstallPlatform::Alpine, "java") => Some("openjdk17"),
+        (InstallPlatform::Alpine, "csharp") => Some("dotnet8-sdk"),
+        (InstallPlatform::Alpine, "go") => Some("go"),
+        (InstallPlatform::Alpine, "c") | (InstallPlatform::Alpine, "cpp") => Some("build-base"),
+        (InstallPlatform::Alpine, "lua") => Some("lua5.4"),
+        (InstallPlatform::Alpine, "r") => Some("R"),
+        (InstallPlatform::Alpine, "elixir") => Some("elixir"),
+        (InstallPlatform::Alpine, "bash") => Some("bash"),
+        (InstallPlatform::Termux, "python") => Some("python"),
+        (InstallPlatform::Termux, "node") => Some("nodejs"),
+        (InstallPlatform::Termux, "ruby") => Some("ruby"),
+        (InstallPlatform::Termux, "perl") => Some("perl"),
+        (InstallPlatform::Termux, "php") => Some("php"),
+        (InstallPlatform::Termux, "java") => Some("openjdk-17"),
+        (InstallPlatform::Termux, "csharp") => Some("dotnet9"),
+        (InstallPlatform::Termux, "go") => Some("golang"),
+        (InstallPlatform::Termux, "c") | (InstallPlatform::Termux, "cpp") => Some("clang"),
+        (InstallPlatform::Termux, "rust") => Some("rust"),
+        (InstallPlatform::Termux, "lua") => Some("lua54"),
+        (InstallPlatform::Termux, "r") => Some("r-base"),
+        (InstallPlatform::Termux, "elixir") => Some("elixir"),
+        (InstallPlatform::Termux, "bash") => Some("bash"),
+        _ => None,
+    }
+}
+
+fn windows_package(tool: &str, choco: bool) -> Option<&'static str> {
+    if choco {
+        return match tool {
+            "python" => Some("python"),
+            "node" => Some("nodejs-lts"),
+            "ruby" => Some("ruby"),
+            "perl" => Some("strawberryperl"),
+            "php" => Some("php"),
+            "java" => Some("temurin21"),
+            "csharp" => Some("dotnet-sdk"),
+            "go" => Some("golang"),
+            "rust" => Some("rustup.rustup"),
+            "lua" => Some("lua"),
+            "r" => Some("r.project"),
+            "elixir" => Some("elixir"),
+            "c" | "cpp" => Some("mingw"),
+            _ => None,
+        };
+    }
+    match tool {
+        "python" => Some("Python.Python.3.12"),
+        "node" => Some("OpenJS.NodeJS.LTS"),
+        "ruby" => Some("RubyInstallerTeam.Ruby"),
+        "perl" => Some("StrawberryPerl.StrawberryPerl"),
+        "php" => Some("PHP.PHP"),
+        "java" => Some("EclipseAdoptium.Temurin.21.JDK"),
+        "csharp" => Some("Microsoft.DotNet.SDK.8"),
+        "dart" => Some("Google.DartSDK"),
+        "go" => Some("GoLang.Go"),
+        "rust" => Some("Rustlang.Rustup"),
+        "lua" => Some("Lua.Lua"),
+        "r" => Some("RProject.R"),
+        "elixir" => Some("Elixir.Elixir"),
+        "c" | "cpp" => Some("Microsoft.VisualStudio.2022.BuildTools"),
+        _ => None,
+    }
+}
+
+fn brew_formula_for(tool: &str) -> Option<&'static str> {
+    match tool {
+        "python" => Some("python"),
+        "node" => Some("node"),
+        "ruby" => Some("ruby"),
+        "perl" => Some("perl"),
+        "php" => Some("php"),
+        "java" => Some("openjdk"),
+        "kotlin" => Some("kotlin"),
+        "csharp" => Some("dotnet"),
+        "go" => Some("go"),
+        "lua" => Some("lua"),
+        "r" => Some("r"),
+        "elixir" => Some("elixir"),
+        "bash" => Some("bash"),
+        _ => None,
+    }
+}
+
+/// The exact install command for the system in use, for a tool key such as
+/// `python`, `node` or `tsc`.
+fn tool_install_hint_for(platform: InstallPlatform, tool: &str) -> String {
+    if tool == "bash" {
+        return "bash is usually already installed".to_owned();
+    }
+    if tool == "tsc" {
+        let node = tool_install_hint_for(platform, "node");
+        return match platform {
+            InstallPlatform::Debian | InstallPlatform::Fedora => {
+                if platform == InstallPlatform::Debian {
+                    "sudo apt install nodejs npm && sudo npm install -g typescript".to_owned()
+                } else {
+                    "sudo dnf install nodejs npm && sudo npm install -g typescript".to_owned()
+                }
+            }
+            InstallPlatform::Arch => {
+                "sudo pacman -S nodejs npm && sudo npm install -g typescript".to_owned()
+            }
+            InstallPlatform::Alpine => {
+                "sudo apk add nodejs npm && sudo npm install -g typescript".to_owned()
+            }
+            InstallPlatform::Termux => "pkg install nodejs && npm install -g typescript".to_owned(),
+            InstallPlatform::MacOs => "npm install -g typescript".to_owned(),
+            _ => format!("{} && npm install -g typescript", node),
+        };
+    }
+    match platform {
+        InstallPlatform::MacOs => {
+            if tool == "swift" {
+                return "xcode-select --install (or see https://swift.org/install/ on Linux)"
+                    .to_owned();
+            }
+            if tool == "dart" {
+                return "see https://dart.dev/get-dart".to_owned();
+            }
+            if tool == "rust" {
+                return "curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh".to_owned();
+            }
+            if tool == "c" || tool == "cpp" {
+                return "xcode-select --install".to_owned();
+            }
+            if tool == "kotlin" {
+                return "see https://kotlinlang.org/docs/command-line.html".to_owned();
+            }
+            if let Some(formula) = brew_formula_for(tool) {
+                return format!("brew install {formula}");
+            }
+            format!("use your package manager for {tool}")
+        }
+        InstallPlatform::Windows | InstallPlatform::WindowsChoco => {
+            let choco = platform == InstallPlatform::WindowsChoco;
+            if tool == "rust" && !choco {
+                return "winget install --id Rustlang.Rustup -e".to_owned();
+            }
+            if tool == "swift" {
+                return "see https://swift.org/install/".to_owned();
+            }
+            if tool == "kotlin" {
+                return "see https://kotlinlang.org/docs/command-line.html".to_owned();
+            }
+            if tool == "dart" && choco {
+                return "see https://dart.dev/get-dart".to_owned();
+            }
+            match windows_package(tool, choco) {
+                Some(package) if choco => format!("choco install {package} -y"),
+                Some(package) => format!("winget install --id {package} -e"),
+                None => format!("use your package manager for {tool}"),
+            }
+        }
+        InstallPlatform::Termux => {
+            if tool == "swift" {
+                return "see https://swift.org/install/".to_owned();
+            }
+            if tool == "dart" {
+                return "see https://dart.dev/get-dart".to_owned();
+            }
+            if tool == "kotlin" {
+                return "see https://kotlinlang.org/docs/command-line.html".to_owned();
+            }
+            if let Some(package) = linux_package(tool, platform) {
+                return format!("pkg install {package}");
+            }
+            format!("use your package manager for {tool}")
+        }
+        InstallPlatform::Linux => {
+            if tool == "rust" {
+                return "curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh".to_owned();
+            }
+            if tool == "swift" {
+                return "see https://swift.org/install/".to_owned();
+            }
+            if tool == "dart" {
+                return "see https://dart.dev/get-dart".to_owned();
+            }
+            if tool == "kotlin" {
+                return "see https://kotlinlang.org/docs/command-line.html".to_owned();
+            }
+            format!("install {tool} with your Linux package manager")
+        }
+        manager => {
+            if tool == "rust" {
+                return "curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh".to_owned();
+            }
+            if tool == "swift" {
+                return "see https://swift.org/install/".to_owned();
+            }
+            if tool == "dart" {
+                return "see https://dart.dev/get-dart".to_owned();
+            }
+            if tool == "kotlin" {
+                return "see https://kotlinlang.org/docs/command-line.html".to_owned();
+            }
+            let Some(package) = linux_package(tool, manager) else {
+                return format!("use your package manager for {tool}");
+            };
+            match manager {
+                InstallPlatform::Debian => format!("sudo apt install {package}"),
+                InstallPlatform::Fedora => format!("sudo dnf install {package}"),
+                InstallPlatform::Arch => format!("sudo pacman -S {package}"),
+                InstallPlatform::Alpine => format!("sudo apk add {package}"),
+                _ => format!("install {package}"),
+            }
+        }
+    }
+}
+
+fn tool_install_hint(tool: &str) -> String {
+    tool_install_hint_for(detect_install_platform(), tool)
+}
+
+/// Map a language name or slug to its install package key.
+fn install_tool_for_language(language: &str) -> &'static str {
+    match language.trim().to_lowercase().as_str() {
+        "python" => "python",
+        "javascript" | "js" => "node",
+        "typescript" | "ts" => "tsc",
+        "ruby" => "ruby",
+        "perl" => "perl",
+        "php" => "php",
+        "java" => "java",
+        "kotlin" => "kotlin",
+        "c#" | "csharp" => "csharp",
+        "swift" => "swift",
+        "dart" => "dart",
+        "go" => "go",
+        "c" => "c",
+        "c++" | "cpp" => "cpp",
+        "rust" => "rust",
+        "lua" => "lua",
+        "r" => "r",
+        "elixir" => "elixir",
+        "shell" | "bash" => "bash",
+        other => {
+            let _ = other;
+            "python"
+        }
+    }
+}
+
+fn missing_tool_message(command: &str, tool: &str) -> String {
+    format!(
+        "the `{command}` command is missing. Install it with: {}. Then open a new terminal and try again.",
+        tool_install_hint(tool)
+    )
+}
+
+fn language_install_hint(language: &str) -> String {
+    tool_install_hint(install_tool_for_language(language))
 }
 
 /// Run a Java project: compile it if needed, then run the resulting classes.
@@ -2748,7 +3149,7 @@ fn run_java_project(
             return Err(user_error(
                 "run",
                 &format!("could not check for javac: {error}"),
-                "install the JDK and try again",
+                &tool_install_hint("java"),
             ))
         }
     }
@@ -2915,7 +3316,7 @@ fn is_main_method_line(line: &str) -> bool {
 }
 
 fn missing_java_message() -> String {
-    "the `java`/`javac` commands are missing. Install a JDK with: brew install openjdk (macOS), apt-get install default-jdk (Debian/Ubuntu), or download one from https://adoptium.net/.".to_owned()
+    missing_tool_message("java`/`javac", "java")
 }
 
 /// Run a Kotlin project: compile it with kotlinc if available, otherwise run
@@ -3068,7 +3469,7 @@ fn run_kotlin_project(
 }
 
 fn missing_kotlin_message() -> String {
-    "the `kotlin`/`kotlinc` commands are missing. Install Kotlin with: brew install kotlin (macOS), SDKMAN, or see https://kotlinlang.org/docs/command-line.html.".to_owned()
+    missing_tool_message("kotlin`/`kotlinc", "kotlin")
 }
 
 /// Run a Shell project: execute the startup file with bash.
@@ -3136,7 +3537,7 @@ fn find_bash_interpreter() -> Result<String, String> {
 }
 
 fn missing_bash_message() -> String {
-    "the `bash` command is missing. Install Bash with your package manager or use a Unix-like environment (Windows: Git Bash or WSL).".to_owned()
+    missing_tool_message("bash", "bash")
 }
 
 /// Run a C# project: build it with dotnet if needed, then run it.
@@ -3262,7 +3663,7 @@ fn run_csharp_project(
 }
 
 fn missing_dotnet_message() -> String {
-    "the `dotnet` command is missing. Install it with: brew install dotnet (macOS), apt-get install dotnet-sdk-8.0 (Debian/Ubuntu), or download it from https://dotnet.microsoft.com/download (Windows).".to_owned()
+    missing_tool_message("dotnet", "csharp")
 }
 
 /// Run a Lua project: locate its directory, find Lua, and execute the startup
@@ -3336,7 +3737,7 @@ fn find_lua_interpreter() -> Result<String, String> {
 }
 
 fn missing_lua_message() -> String {
-    "the `lua` command is missing. Install it with: brew install lua (macOS), apt-get install lua5.4 (Debian/Ubuntu), or download Lua from https://www.lua.org/ (Windows).".to_owned()
+    missing_tool_message("lua", "lua")
 }
 
 /// Run a Dart project: locate its directory, find Dart, and execute the startup
@@ -3413,7 +3814,7 @@ fn run_dart_project(
 }
 
 fn missing_dart_message() -> String {
-    "the `dart` command is missing. Install it from https://dart.dev/get-dart (apt-get install dart is not enough).".to_owned()
+    missing_tool_message("dart", "dart")
 }
 
 /// Run a Ruby project: locate its directory, find Ruby, and execute the startup
@@ -3482,7 +3883,7 @@ fn find_ruby_interpreter() -> Result<String, String> {
 }
 
 fn missing_ruby_message() -> String {
-    "the `ruby` command is missing. Install it with: brew install ruby (macOS), apt-get install ruby (Debian/Ubuntu), or download Ruby from https://www.ruby-lang.org/ (Windows).".to_owned()
+    missing_tool_message("ruby", "ruby")
 }
 
 /// Run a PHP project: locate its directory, find PHP, and execute the startup
@@ -3551,7 +3952,7 @@ fn find_php_interpreter() -> Result<String, String> {
 }
 
 fn missing_php_message() -> String {
-    "the `php` command is missing. Install it with: brew install php (macOS), apt-get install php-cli (Debian/Ubuntu), or download PHP from https://www.php.net/downloads (Windows).".to_owned()
+    missing_tool_message("php", "php")
 }
 
 /// Run a Perl project: locate its directory, find Perl, and execute the startup
@@ -3673,7 +4074,7 @@ fn find_swift_interpreter() -> Result<String, String> {
 }
 
 fn missing_swift_message() -> String {
-    "the `swift` command is missing. Install Swift with: Xcode Command Line Tools on macOS (xcode-select --install), or see https://swift.org/install/ on Linux.".to_owned()
+    missing_tool_message("swift", "swift")
 }
 
 fn run_r_project(
@@ -3743,7 +4144,7 @@ fn find_r_interpreter() -> Result<String, String> {
 }
 
 fn missing_r_message() -> String {
-    "the `Rscript` command is missing. Install R with: apt-get install r-base (Debian/Ubuntu), brew install r (macOS), or download R from https://cran.r-project.org/ (Windows).".to_owned()
+    missing_tool_message("Rscript", "r")
 }
 
 fn run_elixir_project(
@@ -3812,7 +4213,7 @@ fn find_elixir_interpreter() -> Result<String, String> {
 }
 
 fn missing_elixir_message() -> String {
-    "the `elixir` command is missing. Install Elixir with: apt-get install elixir (Debian/Ubuntu), brew install elixir (macOS), or see https://elixir-lang.org/install.html (Windows).".to_owned()
+    missing_tool_message("elixir", "elixir")
 }
 
 /// Find a usable Perl interpreter on PATH.
@@ -3828,7 +4229,7 @@ fn find_perl_interpreter() -> Result<String, String> {
 }
 
 fn missing_perl_message() -> String {
-    "the `perl` command is missing. Install it with: apt-get install perl (Debian/Ubuntu), brew install perl (macOS), or download Perl from https://www.perl.org/ (Windows).".to_owned()
+    missing_tool_message("perl", "perl")
 }
 
 /// Run a JavaScript project: locate its directory, find Node.js, and execute the
@@ -3897,7 +4298,7 @@ fn find_node_interpreter() -> Result<String, String> {
 }
 
 fn missing_node_message() -> String {
-    "the `node` command is missing. Install it with: brew install node (macOS), or download Node.js from https://nodejs.org/ (Windows, Linux).".to_owned()
+    missing_tool_message("node", "node")
 }
 
 /// Run a TypeScript project: compile it with tsc if needed, then run the
@@ -4041,8 +4442,7 @@ fn run_typescript_project(
 }
 
 fn missing_tsc_message() -> String {
-    "the `tsc` command is missing. Install it with: npm install -g typescript (provides tsc)."
-        .to_owned()
+    missing_tool_message("tsc", "tsc")
 }
 
 /// Run a Go project: locate its directory and run it with `go run`.
@@ -4144,7 +4544,7 @@ fn run_go_project(
 }
 
 fn missing_go_message() -> String {
-    "the `go` command is missing. Install it from https://go.dev/dl/ or with your package manager (brew install go).".to_owned()
+    missing_tool_message("go", "go")
 }
 
 /// Collect source files with one of the given extensions under a project directory.
@@ -6048,7 +6448,7 @@ fn info_one(path: &str) -> Result<String, String> {
                     if found { "found" } else { "missing" }
                 ));
                 if !found {
-                    text.push_str(&format!("install:   {}\n", row.install));
+                    text.push_str(&format!("install:   {}\n", language_install_hint(row.name)));
                 }
             }
         }
@@ -6095,7 +6495,6 @@ struct LanguageRow {
     extensions: &'static str,
     startup: &'static str,
     tool: &'static str,
-    install: &'static str,
     probes: &'static [&'static [&'static str]],
     all_probes: bool,
 }
@@ -6106,7 +6505,6 @@ const LANGUAGES: &[LanguageRow] = &[
         extensions: ".py",
         startup: "main.py, __main__.py, or the only .py",
         tool: "python3",
-        install: "brew install python | apt-get install python3 | https://python.org",
         probes: &[&["python3", "--version"]],
         all_probes: false,
     },
@@ -6115,7 +6513,6 @@ const LANGUAGES: &[LanguageRow] = &[
         extensions: ".js",
         startup: "main.js, index.js, app.js, or the only .js",
         tool: "node",
-        install: "brew install node | apt-get install nodejs | https://nodejs.org",
         probes: &[&["node", "--version"]],
         all_probes: false,
     },
@@ -6124,7 +6521,6 @@ const LANGUAGES: &[LanguageRow] = &[
         extensions: ".ts",
         startup: "main.ts, index.ts, app.ts, or the only .ts",
         tool: "tsc (node)",
-        install: "npm install -g typescript (provides tsc) | https://www.typescriptlang.org/",
         probes: &[&["tsc", "--version"], &["node", "--version"]],
         all_probes: true,
     },
@@ -6133,7 +6529,6 @@ const LANGUAGES: &[LanguageRow] = &[
         extensions: ".rb",
         startup: "main.rb, app.rb, or the only .rb",
         tool: "ruby",
-        install: "brew install ruby | apt-get install ruby | https://ruby-lang.org",
         probes: &[&["ruby", "--version"]],
         all_probes: false,
     },
@@ -6142,7 +6537,6 @@ const LANGUAGES: &[LanguageRow] = &[
         extensions: ".pl",
         startup: "main.pl, app.pl, or the only .pl",
         tool: "perl",
-        install: "apt-get install perl | brew install perl | https://www.perl.org/",
         probes: &[&["perl", "--version"]],
         all_probes: false,
     },
@@ -6151,7 +6545,6 @@ const LANGUAGES: &[LanguageRow] = &[
         extensions: ".php",
         startup: "main.php, index.php, or the only .php",
         tool: "php",
-        install: "brew install php | apt-get install php-cli | https://php.net",
         probes: &[&["php", "--version"]],
         all_probes: false,
     },
@@ -6160,7 +6553,6 @@ const LANGUAGES: &[LanguageRow] = &[
         extensions: ".java",
         startup: "Main.java with a static main method, or the only .java with main",
         tool: "java (javac)",
-        install: "brew install openjdk | apt-get install default-jdk | https://adoptium.net",
         probes: &[&["java", "-version"], &["javac", "-version"]],
         all_probes: true,
     },
@@ -6169,7 +6561,6 @@ const LANGUAGES: &[LanguageRow] = &[
         extensions: ".kt",
         startup: "Main.kt, main.kt, or the only .kt",
         tool: "kotlinc (kotlin)",
-        install: "brew install kotlin | SDKMAN | https://kotlinlang.org/docs/command-line.html",
         probes: &[&["kotlinc", "-version"], &["kotlin", "-version"]],
         all_probes: false,
     },
@@ -6178,7 +6569,6 @@ const LANGUAGES: &[LanguageRow] = &[
         extensions: ".cs (+ .csproj)",
         startup: "a .csproj file (required)",
         tool: "dotnet",
-        install: "brew install dotnet | apt-get install dotnet-sdk-8.0 | https://dotnet.microsoft.com/download",
         probes: &[&["dotnet", "--version"]],
         all_probes: false,
     },
@@ -6187,7 +6577,6 @@ const LANGUAGES: &[LanguageRow] = &[
         extensions: ".swift",
         startup: "main.swift, or the only .swift",
         tool: "swift",
-        install: "Xcode Command Line Tools on macOS (xcode-select --install) | https://swift.org/install/ on Linux",
         probes: &[&["swift", "--version"]],
         all_probes: false,
     },
@@ -6196,7 +6585,6 @@ const LANGUAGES: &[LanguageRow] = &[
         extensions: ".dart",
         startup: "main.dart, bin/main.dart, or the only .dart",
         tool: "dart",
-        install: "https://dart.dev/get-dart (apt-get install dart is not enough)",
         probes: &[&["dart", "--version"]],
         all_probes: false,
     },
@@ -6205,7 +6593,6 @@ const LANGUAGES: &[LanguageRow] = &[
         extensions: ".go",
         startup: "main.go with package main, or the only .go with package main",
         tool: "go",
-        install: "brew install go | apt-get install golang | https://go.dev/dl",
         probes: &[&["go", "version"]],
         all_probes: false,
     },
@@ -6214,7 +6601,6 @@ const LANGUAGES: &[LanguageRow] = &[
         extensions: ".c",
         startup: "main.c, or the only .c",
         tool: "cc",
-        install: "install a C compiler (cc/gcc/clang) via your package manager",
         probes: &[&["cc", "--version"]],
         all_probes: false,
     },
@@ -6223,7 +6609,6 @@ const LANGUAGES: &[LanguageRow] = &[
         extensions: ".cc .cpp .cxx",
         startup: "main.cpp, or the only C++ source",
         tool: "c++",
-        install: "install a C++ compiler (c++/g++/clang++) via your package manager",
         probes: &[&["c++", "--version"]],
         all_probes: false,
     },
@@ -6232,7 +6617,6 @@ const LANGUAGES: &[LanguageRow] = &[
         extensions: ".rs (+ Cargo.toml)",
         startup: "Cargo.toml with a [[bin]] target, or a single .rs",
         tool: "rustc (cargo)",
-        install: "curl https://sh.rustup.rs | sh | https://rustup.rs",
         probes: &[&["rustc", "--version"], &["cargo", "--version"]],
         all_probes: true,
     },
@@ -6241,7 +6625,6 @@ const LANGUAGES: &[LanguageRow] = &[
         extensions: ".lua",
         startup: "main.lua, init.lua, or the only .lua",
         tool: "lua",
-        install: "brew install lua | apt-get install lua5.4 | https://www.lua.org",
         probes: &[&["lua", "-v"], &["lua5.4", "-v"]],
         all_probes: false,
     },
@@ -6250,7 +6633,6 @@ const LANGUAGES: &[LanguageRow] = &[
         extensions: ".R .r",
         startup: "main.R, app.R, or the only .R/.r",
         tool: "Rscript",
-        install: "apt-get install r-base | brew install r | https://cran.r-project.org/",
         probes: &[&["Rscript", "--version"]],
         all_probes: false,
     },
@@ -6259,7 +6641,6 @@ const LANGUAGES: &[LanguageRow] = &[
         extensions: ".exs",
         startup: "main.exs, app.exs, or the only .exs",
         tool: "elixir",
-        install: "apt-get install elixir | brew install elixir | https://elixir-lang.org/install.html",
         probes: &[&["elixir", "--version"]],
         all_probes: false,
     },
@@ -6268,7 +6649,6 @@ const LANGUAGES: &[LanguageRow] = &[
         extensions: ".sh",
         startup: "main.sh, run.sh, or the only .sh",
         tool: "bash",
-        install: "bash is usually already installed",
         probes: &[&["bash", "--version"]],
         all_probes: false,
     },
@@ -6377,7 +6757,7 @@ fn doctor_entries(only: Option<&str>) -> Result<Vec<DoctorEntry>, String> {
             tool: row.tool.to_owned(),
             found,
             version,
-            install: row.install.to_owned(),
+            install: language_install_hint(row.name),
         });
     }
     Ok(entries)
@@ -6487,7 +6867,7 @@ fn doctor_command(args: &[String]) -> Result<i32, String> {
     let code = doctor_status(&entries, allow_missing);
     if code != 0 && !json {
         note(format_args!(
-            "ow: a tool is missing: install it, or run `ow doctor --allow-missing` to report without failing"
+            "ow: a tool is missing: run `ow doctor` for the exact package to install, or `ow doctor --allow-missing` to report without failing"
         ));
     }
     Ok(code)
@@ -6521,7 +6901,7 @@ fn languages_command(json: bool, wide: bool) -> Result<i32, String> {
                 escape_json(row.startup),
                 row.tool,
                 if found { "found" } else { "missing" },
-                escape_json(row.install)
+                escape_json(&language_install_hint(row.name))
             ));
         }
         body.push_str("],\"missing\":[");
@@ -6550,6 +6930,11 @@ fn languages_command(json: bool, wide: bool) -> Result<i32, String> {
                 if !found {
                     missing.push(row.name);
                 }
+                let install = if found {
+                    "-".to_owned()
+                } else {
+                    language_install_hint(row.name)
+                };
                 out_line(format_args!(
                     "{:<12} {:<20} {:<46} {:<16} {:<8} {}",
                     row.name,
@@ -6557,7 +6942,7 @@ fn languages_command(json: bool, wide: bool) -> Result<i32, String> {
                     row.startup,
                     row.tool,
                     if found { "found" } else { "missing" },
-                    if found { "-" } else { row.install }
+                    install
                 ));
             }
         } else if is_terminal {
@@ -6575,7 +6960,8 @@ fn languages_command(json: bool, wide: bool) -> Result<i32, String> {
                     if found { "found" } else { "missing" }
                 ));
                 if !found {
-                    out_line(format_args!("  install:    {}", row.install));
+                    let install = language_install_hint(row.name);
+                    out_line(format_args!("  install:    {}", install));
                 }
             }
         } else {
@@ -6587,6 +6973,11 @@ fn languages_command(json: bool, wide: bool) -> Result<i32, String> {
                 if !found {
                     missing.push(row.name);
                 }
+                let install = if found {
+                    "-".to_owned()
+                } else {
+                    language_install_hint(row.name)
+                };
                 out_line(format_args!(
                     "{}\t{}\t{}\t{}\t{}\t{}",
                     row.name,
@@ -6594,7 +6985,7 @@ fn languages_command(json: bool, wide: bool) -> Result<i32, String> {
                     row.startup,
                     row.tool,
                     if found { "found" } else { "missing" },
-                    if found { "-" } else { row.install }
+                    install
                 ));
             }
         }
@@ -8277,5 +8668,83 @@ mod tests {
         std::fs::write(directory.join("openwork.toml"), "kind = \"gui\" # window\n").unwrap();
         assert_eq!(super::read_project_kind(&directory), "gui");
         let _ = std::fs::remove_dir_all(&directory);
+    }
+
+    #[test]
+    fn os_release_selects_the_right_package_manager() {
+        use super::{classify_os_release, InstallPlatform};
+        let mint = "NAME=\"Linux Mint\"\nID=linuxmint\nID_LIKE=\"ubuntu debian\"\n";
+        assert_eq!(classify_os_release(mint), Some(InstallPlatform::Debian));
+        let ubuntu = "NAME=\"Ubuntu\"\nID=ubuntu\nID_LIKE=debian\n";
+        assert_eq!(classify_os_release(ubuntu), Some(InstallPlatform::Debian));
+        assert_eq!(
+            classify_os_release("ID=fedora\n"),
+            Some(InstallPlatform::Fedora)
+        );
+        assert_eq!(
+            classify_os_release("ID=arch\n"),
+            Some(InstallPlatform::Arch)
+        );
+        assert_eq!(
+            classify_os_release("ID=alpine\n"),
+            Some(InstallPlatform::Alpine)
+        );
+    }
+
+    #[test]
+    fn missing_tool_hints_name_the_exact_package() {
+        use super::{tool_install_hint_for, InstallPlatform};
+        assert_eq!(
+            tool_install_hint_for(InstallPlatform::Debian, "python"),
+            "sudo apt install python3"
+        );
+        assert_eq!(
+            tool_install_hint_for(InstallPlatform::Debian, "node"),
+            "sudo apt install nodejs"
+        );
+        assert_eq!(
+            tool_install_hint_for(InstallPlatform::Debian, "php"),
+            "sudo apt install php-cli"
+        );
+        assert_eq!(
+            tool_install_hint_for(InstallPlatform::Debian, "java"),
+            "sudo apt install default-jdk"
+        );
+        assert_eq!(
+            tool_install_hint_for(InstallPlatform::Debian, "cpp"),
+            "sudo apt install build-essential"
+        );
+        assert_eq!(
+            tool_install_hint_for(InstallPlatform::Fedora, "python"),
+            "sudo dnf install python3"
+        );
+        assert_eq!(
+            tool_install_hint_for(InstallPlatform::Arch, "python"),
+            "sudo pacman -S python"
+        );
+        assert_eq!(
+            tool_install_hint_for(InstallPlatform::Alpine, "python"),
+            "sudo apk add python3"
+        );
+        assert_eq!(
+            tool_install_hint_for(InstallPlatform::Termux, "python"),
+            "pkg install python"
+        );
+        assert_eq!(
+            tool_install_hint_for(InstallPlatform::MacOs, "python"),
+            "brew install python"
+        );
+        assert_eq!(
+            tool_install_hint_for(InstallPlatform::Windows, "python"),
+            "winget install --id Python.Python.3.12 -e"
+        );
+        assert_eq!(
+            tool_install_hint_for(InstallPlatform::WindowsChoco, "node"),
+            "choco install nodejs-lts -y"
+        );
+        let message = super::missing_tool_message("python3", "python");
+        assert!(message.contains("the `python3` command is missing"));
+        assert!(message.contains("sudo apt install python3"));
+        assert!(!message.contains("Install Python"));
     }
 }

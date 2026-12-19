@@ -13,6 +13,8 @@ import type {
   RunOwArgs,
   RunShellArgs,
   SystemStatus,
+  UpdateResult,
+  UpdateStatus,
 } from "./types";
 
 export const isTauri =
@@ -62,25 +64,26 @@ export async function onDragDrop(handlers: {
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
+// The browser preview shows Linux Mint commands, like a Mint desktop would.
 const MOCK_LANGUAGES: Array<[string, string, boolean, string]> = [
   ["Python", "python3", true, ""],
   ["JavaScript", "node", true, ""],
-  ["TypeScript", "tsc (node)", false, "npm install -g typescript (provides tsc)"],
-  ["Ruby", "ruby", false, "apt-get install ruby"],
+  ["TypeScript", "tsc (node)", false, "sudo apt install nodejs npm && sudo npm install -g typescript"],
+  ["Ruby", "ruby", false, "sudo apt install ruby"],
   ["Perl", "perl", true, ""],
-  ["PHP", "php", false, "apt-get install php-cli"],
-  ["Java", "java (javac)", false, "apt-get install default-jdk"],
-  ["Kotlin", "kotlinc (kotlin)", false, "brew install kotlin"],
-  ["C#", "dotnet", false, "apt-get install dotnet-sdk-8.0"],
-  ["Swift", "swift", false, "xcode-select --install on macOS"],
-  ["Dart", "dart", false, "https://dart.dev/get-dart"],
+  ["PHP", "php", false, "sudo apt install php-cli"],
+  ["Java", "java (javac)", false, "sudo apt install default-jdk"],
+  ["Kotlin", "kotlinc (kotlin)", false, "see https://kotlinlang.org/docs/command-line.html"],
+  ["C#", "dotnet", false, "sudo apt install dotnet-sdk-8.0"],
+  ["Swift", "swift", false, "see https://swift.org/install/"],
+  ["Dart", "dart", false, "see https://dart.dev/get-dart"],
   ["Go", "go", true, ""],
   ["C", "cc", true, ""],
   ["C++", "c++", true, ""],
   ["Rust", "rustc (cargo)", true, ""],
-  ["Lua", "lua", false, "apt-get install lua5.4"],
-  ["R", "Rscript", false, "apt-get install r-base-core"],
-  ["Elixir", "elixir", false, "apt-get install elixir"],
+  ["Lua", "lua", false, "sudo apt install lua5.4"],
+  ["R", "Rscript", false, "sudo apt install r-base-core"],
+  ["Elixir", "elixir", false, "sudo apt install elixir"],
   ["Shell", "bash", true, ""],
 ];
 
@@ -152,7 +155,7 @@ function mockSystemStatus(defaultLanguage: string): Promise<SystemStatus> {
     rootSuPath: null,
     rootDetail: "Root is not needed on this system.",
     owPath: "/home/demo/.local/bin/ow",
-    owVersion: "ow 0.0.2 (build 1)",
+    owVersion: "ow 0.0.3 (build 1)",
     cliInstalled: true,
     runtime: {
       found,
@@ -164,7 +167,7 @@ function mockSystemStatus(defaultLanguage: string): Promise<SystemStatus> {
     framework: {
       installed: true,
       sourcePath: "/home/demo/OpenWork/framework",
-      version: "0.0.2",
+      version: "0.0.3",
     },
     repoPath: "/home/demo/OpenWork",
   });
@@ -320,8 +323,8 @@ async function mockRunInstall(args: RunInstallArgs): Promise<CommandResult> {
   if (args.component === "cli") {
     await mockStreamLines(args.taskId, [
       [200, "stdout", "Building the release runner..."],
-      [400, "stdout", "Compiling openwork-framework v0.0.2"],
-      [400, "stdout", "Compiling openwork-runner v0.0.2"],
+      [400, "stdout", "Compiling openwork-framework v0.0.3"],
+      [400, "stdout", "Compiling openwork-runner v0.0.3"],
       [300, "stdout", "Installed /home/demo/.local/bin/ow"],
     ]);
     return { code: 0, success: true };
@@ -335,12 +338,53 @@ async function mockRunInstall(args: RunInstallArgs): Promise<CommandResult> {
     return { code: 0, success: true };
   }
   await mockStreamLines(args.taskId, [
-    [200, "stdout", "Compiling openwork-framework v0.0.2"],
+    [200, "stdout", "Compiling openwork-framework v0.0.3"],
     [400, "stdout", "Finished release profile"],
   ]);
   return { code: 0, success: true };
 }
 
+
+function mockCheckUpdates(): Promise<UpdateStatus> {
+  return Promise.resolve({
+    currentVersion: "0.0.3",
+    cliVersion: "0.0.3",
+    latestVersion: "0.0.3",
+    available: false,
+    appUpdateAvailable: false,
+    cliUpdateAvailable: false,
+    releaseUrl: "https://github.com/ciao22king/OpenWork/releases/tag/v0.0.3",
+    publishedAt: "2026-12-19T10:00:00Z",
+    notes: "Automatic updates and exact package install hints.",
+    assetName: null,
+    assetUrl: null,
+    assetSize: null,
+    cliAssetName: "ow-linux-x64",
+    cliAssetUrl: null,
+    installKind: "deb",
+    actionHint: "The new .deb package is downloaded and installed. Linux Mint may ask for your password.",
+    message: "OpenWork is up to date.",
+    error: null,
+  });
+}
+
+async function mockInstallUpdate(taskId: string): Promise<UpdateResult> {
+  await mockStreamLines(taskId, [
+    [120, "stdout", "Checking the latest release..."],
+    [180, "stdout", "Downloading OpenWork Launcher update..."],
+    [200, "stdout", "OpenWork is already up to date."],
+  ]);
+  return {
+    success: true,
+    installedVersion: "0.0.3",
+    appUpdated: false,
+    cliUpdated: false,
+    frameworkUpdated: false,
+    needsConfirmation: false,
+    message: "OpenWork is up to date.",
+    detail: "Version 0.0.3 is the latest release.",
+  };
+}
 export const api = {
   loadState(): Promise<string> {
     return isTauri ? invoke<string>("load_state") : mockLoadState();
@@ -420,5 +464,13 @@ export const api = {
       defaultLanguage: args.defaultLanguage,
       colors: args.colors,
     });
+  },
+  checkUpdates(): Promise<UpdateStatus> {
+    return isTauri ? invoke<UpdateStatus>("check_updates") : mockCheckUpdates();
+  },
+  installUpdate(taskId: string): Promise<UpdateResult> {
+    return isTauri
+      ? invoke<UpdateResult>("install_update", { taskId })
+      : mockInstallUpdate(taskId);
   },
 };
