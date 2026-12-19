@@ -1351,9 +1351,19 @@ fn update_status_from_release(
                 .to_string(),
         );
     }
-    let app_asset = select_app_asset(&release.assets, kind);
-    let cli_asset =
-        cli_asset.and_then(|name| release.assets.iter().find(|asset| asset.name == name));
+    // The F-Droid build bundles the ow CLI and the framework in the APK
+    // and never downloads release assets, so it exposes no asset links.
+    let fdroid = kind == "fdroid";
+    let app_asset = if fdroid {
+        None
+    } else {
+        select_app_asset(&release.assets, kind)
+    };
+    let cli_asset = if fdroid {
+        None
+    } else {
+        cli_asset.and_then(|name| release.assets.iter().find(|asset| asset.name == name))
+    };
     let app_newer = version_is_newer(&release.version, current);
     let cli_newer = cli_version
         .map(|version| version_is_newer(&release.version, version))
