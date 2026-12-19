@@ -71,7 +71,15 @@ jobs:
             manifest "$MANIFEST"
       - name: Build the Flatpak
         run: |
-          flatpak run --command=flathub-build org.flatpak.Builder "$MANIFEST"
+          set +e
+          out=$(flatpak run --command=flathub-build org.flatpak.Builder "$MANIFEST" 2>&1)
+          rc=$?
+          printf '%s\n' "$out" | tail -40
+          if [ "$rc" -ne 0 ]; then
+            msg=$(printf '%s' "$out" | tail -8 | tr '\n' '|' | cut -c1-1500)
+            echo "::error title=Flatpak build failed::$msg"
+            exit "$rc"
+          fi
       - name: Lint the built repository
         run: |
           flatpak run --command=flatpak-builder-lint org.flatpak.Builder \
