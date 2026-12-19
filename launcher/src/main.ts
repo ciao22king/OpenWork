@@ -43,7 +43,7 @@ type ProjectAction = "compile" | "package" | "run" | "check" | "verify" | "info"
 type IconName = string;
 type OnboardingStep = 0 | 1 | 2;
 
-const APP_VERSION = "0.0.3";
+const APP_VERSION = "0.0.4";
 
 const DEFAULT_STATE: LauncherState = {
   theme: "light",
@@ -1708,6 +1708,12 @@ function settingsViewHtml(): string {
           <button class="btn secondary small" data-action="service-install">${icon("install")} ${t("Install service", "Installa servizio")}</button>
           <button class="btn ghost small" data-action="service-uninstall">${icon("trash")} ${t("Uninstall service", "Disinstalla servizio")}</button>
         </div>
+        <div class="card-actions">
+          <button class="btn ghost small" data-action="service-start">${icon("play")} ${t("Start service", "Avvia servizio")}</button>
+          <button class="btn ghost small" data-action="service-stop">${icon("x")} ${t("Stop service", "Ferma servizio")}</button>
+          <button class="btn ghost small" data-action="service-restart">${icon("refresh")} ${t("Restart service", "Riavvia servizio")}</button>
+          <button class="btn ghost small" data-action="service-run">${icon("terminal")} ${t("Run in foreground", "Esegui in primo piano")}</button>
+        </div>
       </section>
     </div>
   </section>`;
@@ -1759,6 +1765,11 @@ function helpViewHtml(): string {
           ${action("doctor", "doctor", t("Run ow doctor", "Avvia ow doctor"), t("Check every tool, version and install hint.", "Controlla ogni strumento, versione e suggerimento."))}
           ${action("register", "register", t("Register .ow files", "Registra file .ow"), t("Associate .ow files with ow for your user.", "Associa i file .ow a ow per il tuo utente."))}
           ${action("service-install", "service install", t("Install background service", "Installa servizio in background"), t("Install the ow daemon that opens .ow files without the Launcher.", "Installa il daemon ow che apre i file .ow senza la app."))}
+          ${action("service-status", "service status", t("Service status", "Stato del servizio"), t("Show whether the ow daemon is installed and running.", "Mostra se il daemon ow è installato e in esecuzione."))}
+          ${action("service-start", "service start", t("Start service", "Avvia servizio"), t("Start the ow daemon.", "Avvia il daemon ow."))}
+          ${action("service-stop", "service stop", t("Stop service", "Ferma servizio"), t("Stop the ow daemon.", "Ferma il daemon ow."))}
+          ${action("service-restart", "service restart", t("Restart service", "Riavvia servizio"), t("Restart the ow daemon.", "Riavvia il daemon ow."))}
+          ${action("service-run", "service run", t("Run in foreground", "Esegui in primo piano"), t("Run the ow daemon in the foreground for debugging.", "Esegui il daemon ow in primo piano per il debug."))}
           ${action("update-check", "update-check", t("Check ow updates", "Controlla aggiornamenti ow"), t("Ask GitHub for a newer ow release.", "Chiedi a GitHub una release più recente di ow."))}
         </div>
       </section>
@@ -3074,6 +3085,18 @@ function handleClick(event: MouseEvent): void {
       break;
     case "service-uninstall":
       void runSimpleOwCommand("service", ["uninstall"], t("Uninstall service", "Disinstalla servizio"));
+      break;
+    case "service-start":
+      void runSimpleOwCommand("service", ["start"], t("Start service", "Avvia servizio"));
+      break;
+    case "service-stop":
+      void runSimpleOwCommand("service", ["stop"], t("Stop service", "Ferma servizio"));
+      break;
+    case "service-restart":
+      void runSimpleOwCommand("service", ["restart"], t("Restart service", "Riavvia servizio"));
+      break;
+    case "service-run":
+      void runSimpleOwCommand("service", ["run"], t("Run in foreground", "Esegui in primo piano"));
       break;
     case "store-category":
       storeQuery.category = target.dataset.value ?? "all";
