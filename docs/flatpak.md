@@ -59,18 +59,27 @@ The Launcher detects Flatpak at runtime from `/.flatpak-info` and the
 
 ## Build locally
 
-Install Flatpak and the Flathub builder:
+Add the Flathub remote, then install `flatpak-builder`, the GNOME 51
+runtime and SDK, and the two SDK extensions. GNOME 51 is built on
+freedesktop-sdk 26.08, so the extensions use the `26.08` branch:
 
 ```sh
-flatpak install flathub org.flatpak.Builder
+flatpak remote-add --if-not-exists --user flathub \
+  https://dl.flathub.org/repo/flathub.flatpakrepo
+flatpak install --user flathub \
+  org.gnome.Platform//51 org.gnome.Sdk//51 \
+  org.freedesktop.Sdk.Extension.rust-stable//26.08 \
+  org.freedesktop.Sdk.Extension.node22//26.08
 ```
 
-Build the app with the Flathub builder wrapper, which installs the runtime
-and the SDK extensions from Flathub and creates the `repo/` folder:
+On Debian or Ubuntu, install `flatpak-builder` from the distribution.
+Build the app from the repository root; the build installs the binary in
+`build-dir` and exports it to `repo/`:
 
 ```sh
-flatpak run --command=flathub-build org.flatpak.Builder \
-  packaging/flatpak/io.github.ciao22king.OpenWork.yml
+flatpak-builder --user --force-clean --disable-rofiles-fuse \
+  --install-deps-from=flathub --repo=repo \
+  build-dir packaging/flatpak/io.github.ciao22king.OpenWork.yml
 flatpak --user install --reinstall repo io.github.ciao22king.OpenWork
 ```
 

@@ -86,7 +86,9 @@ jobs:
       - name: Build the Flatpak
         run: |
           set +e
-          out=$(flatpak run --command=flathub-build org.flatpak.Builder "$MANIFEST" 2>&1)
+          out=$(flatpak-builder --user --force-clean --disable-rofiles-fuse \
+            --install-deps-from=flathub --repo=repo \
+            build-dir "$MANIFEST" 2>&1)
           rc=$?
           printf '%s\n' "$out" | tail -40
           if [ "$rc" -ne 0 ]; then
