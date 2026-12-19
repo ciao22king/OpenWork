@@ -137,6 +137,7 @@ ANDROID_DIR="$REPO_ROOT/launcher/src-tauri/gen/android"
 
 log "Generating the Tauri Android files"
 mkdir -p "$ANDROID_DIR/app/src/main/assets"
+mkdir -p "$ANDROID_DIR/app/src/main/java/dev/openwork/launcher/generated"
 node -e '
 const fs = require("fs");
 const config = JSON.parse(fs.readFileSync(process.argv[1], "utf8"));
@@ -160,6 +161,9 @@ ar="$TOOLCHAIN/llvm-ar"
   CC="$cc" \
   AR="$ar" \
   CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$cc" \
+  WRY_ANDROID_PACKAGE="dev.openwork.launcher" \
+  WRY_ANDROID_LIBRARY="openwork_launcher_lib" \
+  WRY_ANDROID_KOTLIN_FILES_OUT_DIR="$ANDROID_DIR/app/src/main/java/dev/openwork/launcher/generated" \
   TAURI_ANDROID_PROJECT_PATH="$ANDROID_DIR" \
   TAURI_ANDROID_PACKAGE_UNESCAPED="dev.openwork.launcher" \
     cargo build --lib --release --target aarch64-linux-android
