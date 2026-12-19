@@ -23,15 +23,15 @@
   <url type="vcs-browser">https://github.com/ciao22king/OpenWork</url>
   <screenshots>
     <screenshot type="default">
-      <image>https://raw.githubusercontent.com/ciao22king/OpenWork/main/docs/screenshots/launcher-compile.png</image>
+      <image>https://raw.githubusercontent.com/ciao22king/OpenWork/c6cd33fc53be3efafd5b512c5d29146c50e48d4fd55613f5e4e4ff12c1287c20/docs/screenshots/launcher-compile.png</image>
       <caption>Compile a project and read the build log</caption>
     </screenshot>
     <screenshot>
-      <image>https://raw.githubusercontent.com/ciao22king/OpenWork/main/docs/screenshots/launcher-packages.png</image>
+      <image>https://raw.githubusercontent.com/ciao22king/OpenWork/c6cd33fc53be3efafd5b512c5d29146c50e48d4fd55613f5e4e4ff12c1287c20/docs/screenshots/launcher-packages.png</image>
       <caption>Browse and install OpenWork packages</caption>
     </screenshot>
     <screenshot>
-      <image>https://raw.githubusercontent.com/ciao22king/OpenWork/main/docs/screenshots/launcher-settings.png</image>
+      <image>https://raw.githubusercontent.com/ciao22king/OpenWork/c6cd33fc53be3efafd5b512c5d29146c50e48d4fd55613f5e4e4ff12c1287c20/docs/screenshots/launcher-settings.png</image>
       <caption>Check versions and updates in Settings</caption>
     </screenshot>
   </screenshots>
