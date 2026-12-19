@@ -1,0 +1,95 @@
+Categories:
+  - Development
+  - System
+License: Apache-2.0
+AuthorName: OpenWork
+WebSite: https://github.com/ciao22king/OpenWork
+SourceCode: https://github.com/ciao22king/OpenWork
+IssueTracker: https://github.com/ciao22king/OpenWork/issues
+Changelog: https://github.com/ciao22king/OpenWork/releases
+
+AutoName: OpenWork Launcher
+
+RepoType: git
+Repo: https://github.com/ciao22king/OpenWork.git
+
+Builds:
+  - versionName: 0.0.3
+    versionCode: 3
+    commit: 4bf6572f88e97e84f3c0afe36ac51b8f977e1449cc26c6e697df45be3616bde9
+    subdir: launcher/src-tauri/gen/android
+    ndk: 29.0.14206865
+    gradle:
+      - fdroid
+    prebuild:
+      - bash ../../../../scripts/fdroid-prebuild.sh
+    sudo:
+      - apt-get update
+      - apt-get install -y --no-install-recommends curl golang-go nodejs npm
+
+AutoUpdateMode: Version
+UpdateCheckMode: Tags
+UpdateCheckData: launcher/src-tauri/gen/android/app/build.gradle.kts|versionCode\s*=\s*(\d+)|.|versionName\s*=\s*"([^"]+)"
+CurrentVersion: "0.0.3"
+CurrentVersionCode: 3
+
+MaintainerNotes: |
+  The F-Droid build runs from launcher/src-tauri/gen/android (subdir) and
+  builds the "fdroid" product flavor with ./gradlew assembleFdroidRelease.
+
+  Toolchains from the buildserver: JDK 21 (the default), Android SDK with
+  platforms;android-37.0 (symlinked as android-37 because AGP asks for
+  compileSdk 37) and build-tools;37.0.0, NDK 29.0.14206865 (requested with
+  the ndk field), Go, Node.js and npm from Debian Trixie (installed by the
+  sudo commands). Rust stable and the four Android Rust targets are
+  installed by rustup in scripts/fdroid-prebuild.sh when cargo is missing.
+  Gradle 9.9.2 comes from the project wrapper.
+
+  WHAT THE PREBUILD DOES (scripts/fdroid-prebuild.sh, run in
+  launcher/src-tauri/gen/android):
+  1. rustup target add aarch64-linux-android armv7-linux-androideabi
+     i686-linux-android x86_64-linux-android
+  2. npm ci and npm run build in launcher/ (frontend, dist/)
+  3. Builds libow.so from the Rust crate openwork-runner, release profile,
+     for arm64-v8a, armeabi-v7a, x86_64 and x86, with the NDK clang as
+     CC_<target>, AR_<target> and CARGO_TARGET_<TARGET>_LINKER.
+  4. Builds libow_translate.so from go/cmd/ow-translate with
+     GOOS=android CGO_ENABLED=1, GOARCH=arm64/arm/amd64/386 (GOARM=7 on
+     arm) and the NDK clang as CC.
+     Both libraries go to app/src/main/jniLibs/<abi>/.
+  5. Writes app/src/main/assets/tauri.conf.json (the Kotlin plugin loader
+     reads the plugins map from it; the project has no plugins).
+  6. Runs one cargo build --lib --release --target aarch64-linux-android in
+     launcher/src-tauri so tauri-build generates tauri.settings.gradle and
+     app/tauri.build.gradle.kts. Gradle needs both files before it
+     configures the project.
+
+  The gradle build then runs buildSrc (RustPlugin.kt and BuildTask.kt).
+  For the fdroid tasks BuildTask.kt compiles libopenwork_launcher_lib.so
+  with cargo directly (not through the Tauri CLI development server),
+  copies it to jniLibs/<abi>/, and sets OW_FDROID=1. build.rs turns
+  OW_FDROID=1 into the compile-time cfg openwork_fdroid, which disables
+  all in-app APK download and install code paths and adds the F-Droid
+  update text. The GitHub release flavor does not run these tasks and
+  keeps OW_FDROID unset.
+
+  The app signing key committed in the repository is NOT used: the fdroid
+  flavor release build has no signingConfig, and the build.gradle.kts
+  signing block is removed by fdroidserver before the build. The APK is
+  unsigned and F-Droid signs it with its own key. The fdroid flavor
+  manifest (app/src/fdroid/AndroidManifest.xml) removes
+  REQUEST_INSTALL_PACKAGES and the update FileProvider.
+
+  Repo notes: the GitHub repository uses SHA-256 Git objects. If
+  fdroidserver's git clone fails on the buildserver, prebuild can fetch an
+  archive of the build commit into the working tree instead, but the
+  commit field already pins the code revision.
+
+  No anti-features are declared: the standard F-Droid antifeature IDs do
+  not cover a terminal/command runner, optional root (Magisk) or GitHub
+  downloads for packages and CLI updates, and the app is fully usable
+  without root and without network access to GitHub (local projects).
+  The network use, the Terminal page and the optional root feature are
+  stated in the full description and in the changelog. The F-Droid build
+  never downloads or installs APKs and never requests
+  REQUEST_INSTALL_PACKAGES.
