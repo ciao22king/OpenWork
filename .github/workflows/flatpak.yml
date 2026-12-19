@@ -104,7 +104,7 @@ jobs:
           rc=$?
           printf '%s\n' "$out" | tail -40
           if [ "$rc" -ne 0 ]; then
-            msg=$(printf '%s' "$out" | tail -10 | tr '\n' '|' | cut -c1-1500)
+            msg=$(printf '%s' "$out" | tr '\n' ' ' | sed 's/  */ /g' | cut -c1-1600)
             echo "::error title=Flatpak repo lint failed::$msg"
             exit "$rc"
           fi
