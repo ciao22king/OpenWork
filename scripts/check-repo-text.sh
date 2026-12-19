@@ -39,6 +39,8 @@ while IFS= read -r file; do
     scripts/check-repo-text.sh | scripts/ci-check-docs.sh) continue ;;
     # The launcher shows Italian translations next to the English text.
     launcher/src/main.ts | launcher/src/i18n.ts) continue ;;
+    # F-Droid and fastlane store one folder of text per language.
+    fastlane/metadata/android/it-IT/*) continue ;;
   esac
   if printf '%s\n' "$file" | grep -Eiwq "$italian"; then
     echo "Italian word in a file name: $file"

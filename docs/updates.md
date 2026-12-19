@@ -64,6 +64,19 @@ bundled framework are installed in `~/.local/bin/ow` on the host, which
 the Launcher reaches through `--filesystem=host`. Automatic updates in
 Flatpak only update the CLI and the framework.
 
+## Android (F-Droid)
+
+The F-Droid build of OpenWork Launcher is compiled with the `fdroid` product
+flavor (`OW_FDROID=1` at build time). In this build the Launcher never
+downloads or installs APKs: it has no `REQUEST_INSTALL_PACKAGES` permission
+and no update `FileProvider`. OpenWork Launcher, the `ow` CLI and the
+framework are bundled in the APK and update together from F-Droid. The
+Settings Updates card still compares the installed Launcher, the `ow` CLI
+and the latest GitHub release; when a new release exists, it says to update
+OpenWork Launcher from F-Droid. The automatic update switch is hidden and
+automatic checks only show the status. The GitHub release APKs keep the
+signed flavor and the in-app updater described above.
+
 ## Linux (binary)
 
 When the Launcher runs as a plain binary (for example from a development

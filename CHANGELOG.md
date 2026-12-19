@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- **F-Droid**: added the `fdroid` product flavor of OpenWork Launcher (`dev.openwork.launcher`). The F-Droid build is compiled from source, has no release signing config, does not request `REQUEST_INSTALL_PACKAGES`, removes the update `FileProvider`, and never downloads or installs APKs. Settings still checks versions on GitHub, shows the F-Droid update note and hides the automatic update switch; the `ow` CLI and the framework are bundled and update with the app from F-Droid. Added fastlane metadata for `en-US` and `it-IT` (title, descriptions, changelog for versionCode 3, icon and 1080x1920 phone screenshots), the fdroiddata file and submission steps in `packaging/fdroid/`, `docs/fdroid.md`, and the `scripts/fdroid-prebuild.sh` prebuild script. New workflow `.github/workflows/fdroid.yml` builds `assembleFdroidRelease` and checks the APK (package, version, SDK levels, permissions, four ABIs, bundled libraries, F-Droid text, unsigned).
+
 ## 0.0.3 - 2026-12-19
 
 OpenWork 0.0.3 adds automatic updates in the Launcher and exact package

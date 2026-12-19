@@ -73,12 +73,45 @@ open class RustPlugin : Plugin<Project> {
                         projectDir = project.projectDir.path
                         target = targetName
                         release = profile == "release"
+                        fdroid = false
                     }
 
                     buildTask.dependsOn(targetBuildTask)
                     tasks["merge$targetArchCapitalized${profileCapitalized}JniLibFolders"].dependsOn(
                         targetBuildTask
                     )
+                }
+
+                // The F-Droid flavor bundles the same four ABIs, but it sets
+                // OW_FDROID=1 so the library never updates the app itself.
+                val fdroidBuildTask = tasks.maybeCreate(
+                    "rustBuildFdroid$profileCapitalized",
+                    DefaultTask::class.java
+                ).apply {
+                    group = TASK_GROUP
+                    description = "Build the F-Droid dynamic library in $profile mode for all targets"
+                }
+
+                tasks["mergeFdroid${profileCapitalized}JniLibFolders"].dependsOn(fdroidBuildTask)
+
+                for (targetPair in targetsList.withIndex()) {
+                    val targetName = targetPair.value
+                    val targetArch = archList[targetPair.index]
+                    val targetArchCapitalized = targetArch.replaceFirstChar { it.uppercase() }
+                    val fdroidTargetBuildTask = project.tasks.register(
+                        "rustBuildFdroid$targetArchCapitalized$profileCapitalized",
+                        BuildTask::class.java
+                    ) {
+                        group = TASK_GROUP
+                        description = "Build the F-Droid dynamic library in $profile mode for $targetArch"
+                        rootDirRel = config.rootDirRel
+                        projectDir = project.projectDir.path
+                        target = targetName
+                        release = profile == "release"
+                        fdroid = true
+                    }
+
+                    fdroidBuildTask.dependsOn(fdroidTargetBuildTask)
                 }
             }
         }

@@ -21,6 +21,12 @@ val signingProperties = Properties().apply {
     }
 }
 
+// The F-Droid flavor is built without the repository release key: F-Droid
+// signs the APK with its own key. GitHub release tasks keep the release key.
+val buildingFdroid = gradle.startParameter.taskNames.any {
+    it.contains("Fdroid", ignoreCase = true)
+}
+
 android {
     compileSdk = 37
     namespace = "dev.openwork.launcher"
@@ -33,18 +39,25 @@ android {
         versionName = "0.0.3"
     }
     signingConfigs {
-        create("release") {
-            if (!signingPropertiesFile.exists()) {
-                throw GradleException(
-                    "Missing release signing configuration: ${signingPropertiesFile.path}"
+        if (signingPropertiesFile.exists()) {
+            create("release") {
+                val store = signingProperties.getProperty("storeFile")
+                storeFile = rootProject.file("signing/$store")
+                storeType = signingProperties.getProperty("storeType", "PKCS12")
+                storePassword = signingProperties.getProperty("storePassword")
+                keyAlias = signingProperties.getProperty("keyAlias")
+                keyPassword = signingProperties.getProperty("keyPassword")
+            }
+        }
+    }
+    productFlavors {
+        create("fdroid") {
+            dimension = "abi"
+            ndk {
+                abiFilters.addAll(
+                    listOf("arm64-v8a", "armeabi-v7a", "x86", "x86_64")
                 )
             }
-            val store = signingProperties.getProperty("storeFile")
-            storeFile = rootProject.file("signing/$store")
-            storeType = signingProperties.getProperty("storeType", "PKCS12")
-            storePassword = signingProperties.getProperty("storePassword")
-            keyAlias = signingProperties.getProperty("keyAlias")
-            keyPassword = signingProperties.getProperty("keyPassword")
         }
     }
     buildTypes {
@@ -62,7 +75,9 @@ android {
         }
         getByName("release") {
             manifestPlaceholders["usesCleartextTraffic"] = "false"
-            signingConfig = signingConfigs.getByName("release")
+            if (!buildingFdroid) {
+                signingConfig = signingConfigs.findByName("release")
+            }
             isDebuggable = false
             isJniDebuggable = false
             optimization {

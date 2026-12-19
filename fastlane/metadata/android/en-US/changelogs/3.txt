@@ -1,0 +1,6 @@
+OpenWork Launcher 0.0.3
+
+- Automatic updates: on GitHub builds the Launcher checks for a new release on startup and installs it when found. The F-Droid build never updates itself; F-Droid updates the app.
+- Exact package hints for missing language tools on each system.
+- Android APKs now bundle the ow CLI and its translator for all four ABIs, and the Launcher runs on Android without root or Termux.
+- F-Droid build: no in-app APK installs, no REQUEST_INSTALL_PACKAGES permission, updates come from F-Droid.

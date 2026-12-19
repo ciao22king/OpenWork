@@ -726,6 +726,11 @@ function updatePlatformNote(kind: string): string {
         "Flatpak: OpenWork Launcher updates come from Flathub. The ow CLI and the bundled framework are updated from here.",
         "Flatpak: gli aggiornamenti di OpenWork Launcher arrivano da Flathub. La CLI ow e il framework incluso si aggiornano da qui.",
       );
+    case "fdroid":
+      return t(
+        "F-Droid: OpenWork Launcher updates come from F-Droid. The ow CLI and the framework are bundled in the app and update together with it.",
+        "F-Droid: gli aggiornamenti di OpenWork Launcher arrivano da F-Droid. La CLI ow e il framework sono inclusi nella app e si aggiornano con lei.",
+      );
     default:
       return t(
         "OpenWork downloads the matching release file for this system and installs it.",
@@ -760,7 +765,7 @@ function updatesCardHtml(): string {
   const kind =
     updateStatus?.installKind ??
     (status?.android
-      ? "apk"
+      ? (status?.fdroid ? "fdroid" : "apk")
       : status?.flatpak
         ? "flatpak"
         : status?.platform === "windows"
@@ -768,6 +773,7 @@ function updatesCardHtml(): string {
           : status?.platform === "macos"
             ? "dmg"
             : "deb");
+  const fromStore = kind === "fdroid";
   const updateLabel = updateStatus?.appUpdateAvailable
     ? t(`Update to v${latestVersion}`, `Aggiorna a v${latestVersion}`)
     : t("Update ow CLI", "Aggiorna CLI ow");
@@ -811,13 +817,17 @@ function updatesCardHtml(): string {
       }
       ${updateStatus?.releaseUrl ? `<a class="btn ghost" href="${escapeAttr(updateStatus.releaseUrl)}" target="_blank" rel="noreferrer">${icon("box")} GitHub</a>` : ""}
     </div>
-    <div class="field-row">
+    ${
+      fromStore
+        ? ""
+        : `<div class="field-row">
       <div class="field-label">${t("Update automatically", "Aggiorna automaticamente")}<span class="field-hint">${t("Check on startup and install a new release on its own when one is found.", "Controlla all'avvio e installa da solo una nuova release quando la trova.")}</span></div>
       <label class="switch">
         <input type="checkbox" data-setting="autoUpdate" ${state.autoUpdate ? "checked" : ""} aria-label="${escapeAttr(t("Update automatically", "Aggiorna automaticamente"))}">
         <span class="switch-track"></span>
       </label>
-    </div>
+    </div>`
+    }
     <p class="update-hint">${escapeHtml(updatePlatformNote(kind))}</p>
     ${error}
     ${result}
@@ -1501,7 +1511,7 @@ async function checkUpdates(auto = false): Promise<void> {
   }
   updateBusy = null;
   renderApp();
-  if (auto && state.autoUpdate && updateStatus?.available) {
+  if (auto && state.autoUpdate && updateStatus?.available && updateStatus?.installKind !== "fdroid") {
     await installUpdate(true);
   }
 }

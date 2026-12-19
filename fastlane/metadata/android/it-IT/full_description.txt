@@ -1,0 +1,15 @@
+OpenWork Launcher controlla, compila ed esegue i progetti OpenWork su Android, senza root e senza Termux.
+
+- Apri, esamina, compila ed esegui app e progetti .ow in 19 linguaggi di programmazione.
+- Sfoglia e installa i pacchetti OpenWork con un clic e leggi il log di ogni passaggio.
+- Tieni uno storico dei progetti recenti.
+- Esegui comandi nella pagina Terminale. Puoi usare root (Magisk) se il telefono lo supporta.
+- Controlla la versione della app, della CLI ow e l'ultima release in Impostazioni.
+
+OpenWork Launcher include la CLI ow e il suo traduttore per arm64-v8a, armeabi-v7a, x86_64 e x86. I tool dei linguaggi, come Python o Node.js, si installano in Termux con pkg install; le app .ow non hanno bisogno di altri runtime.
+
+Aggiornamenti su F-Droid: OpenWork Launcher non scarica e non installa APK da solo. Le nuove versioni della app, della CLI ow e del framework incluso arrivano da F-Droid. La pagina Impostazioni controlla solo le versioni su GitHub.
+
+Uso della rete: la app scarica file delle release e dei pacchetti da GitHub quando chiedi un aggiornamento o installi un pacchetto, e controlla l'ultima versione della release. Non ha pubblicita' e non fa tracciamento.
+
+Licenza: Apache-2.0. Codice sorgente: https://github.com/ciao22king/OpenWork

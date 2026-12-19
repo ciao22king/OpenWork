@@ -71,6 +71,7 @@ struct SystemStatus {
     platform: String,
     android: bool,
     flatpak: bool,
+    fdroid: bool,
     root: bool,
     root_state: String,
     root_su_path: Option<String>,
@@ -125,6 +126,13 @@ struct PackageInfo {
 
 fn is_android() -> bool {
     cfg!(target_os = "android")
+}
+
+// The F-Droid flavor builds the Rust library with OW_FDROID=1 (see
+// launcher/src-tauri/gen/android/buildSrc BuildTask.kt). This build never
+// updates or replaces itself: F-Droid signs and updates the app.
+fn is_fdroid() -> bool {
+    cfg!(openwork_fdroid)
 }
 
 fn detect_flatpak(flatpak_info_exists: bool, flatpak_id: Option<&str>) -> bool {
@@ -1230,6 +1238,7 @@ fn current_cli_asset_name() -> Option<&'static str> {
 #[allow(clippy::too_many_arguments)]
 fn install_kind_for(
     android: bool,
+    fdroid: bool,
     windows: bool,
     macos: bool,
     linux: bool,
@@ -1237,6 +1246,9 @@ fn install_kind_for(
     appimage: bool,
     exe: &str,
 ) -> String {
+    if fdroid {
+        return "fdroid".to_string();
+    }
     if android {
         return "apk".to_string();
     }
@@ -1270,6 +1282,7 @@ fn detect_install_kind() -> String {
         .unwrap_or(false);
     install_kind_for(
         cfg!(target_os = "android"),
+        is_fdroid(),
         cfg!(target_os = "windows"),
         cfg!(target_os = "macos"),
         cfg!(target_os = "linux"),
@@ -1288,6 +1301,7 @@ fn update_action_hint(kind: &str) -> String {
         "dmg" => "The new .dmg is downloaded and the app is copied to Applications. macOS may ask for your password or permission.".to_string(),
         "apk" => "The new APK is downloaded and the Android installer opens. Tap Install; if Android asks, allow OpenWork Launcher to install unknown apps.".to_string(),
         "flatpak" => "OpenWork Launcher is updated by Flathub. The ow CLI and the bundled framework are updated from here.".to_string(),
+        "fdroid" => "OpenWork Launcher is updated by F-Droid. The ow CLI and the framework are bundled in the app and update together with it.".to_string(),
         _ => "Download the new release from GitHub and install it.".to_string(),
     }
 }
@@ -1346,9 +1360,13 @@ fn update_status_from_release(
         .unwrap_or(false);
     // A Flatpak app never replaces itself: Flathub updates OpenWork Launcher,
     // while the ow CLI and the framework are updated from the app.
-    let app_update_available =
-        kind != "flatpak" && app_newer && (kind == "binary" || app_asset.is_some());
-    let cli_update_available = cli_newer && cli_asset.is_some();
+    // The F-Droid flavor never replaces itself either, and the ow CLI and the
+    // framework are bundled in the APK, so they update together with the app.
+    let app_update_available = kind != "flatpak"
+        && kind != "fdroid"
+        && app_newer
+        && (kind == "binary" || app_asset.is_some());
+    let cli_update_available = kind != "fdroid" && cli_newer && cli_asset.is_some();
     let available = app_update_available || cli_update_available;
     let message = if available {
         format!("OpenWork {} is available.", release.version)
@@ -1357,6 +1375,14 @@ fn update_status_from_release(
             "OpenWork {} is available. Update OpenWork Launcher from Flathub; the ow CLI and the framework can be updated here.",
             release.version
         )
+    } else if kind == "fdroid" && app_newer {
+        format!(
+            "OpenWork {} is available. Update OpenWork Launcher from F-Droid; the ow CLI and the framework update together with the app.",
+            release.version
+        )
+    } else if kind == "fdroid" {
+        "OpenWork is up to date. OpenWork Launcher, the ow CLI and the framework update together from F-Droid."
+            .to_string()
     } else if app_newer && kind != "binary" {
         format!(
             "OpenWork {} is available, but this release has no installer for this system. Download it from GitHub.",
@@ -1837,6 +1863,36 @@ fn install_update_inner(app: &AppHandle, task_id: &str) -> UpdateResult {
             detail: error,
         };
     }
+    let kind = status.install_kind.clone();
+    if kind == "fdroid" {
+        let app_newer = status
+            .latest_version
+            .as_deref()
+            .map(|version| version_is_newer(version, &status.current_version))
+            .unwrap_or(false);
+        let (message, detail) = if app_newer {
+            (
+                "Update from F-Droid".to_string(),
+                "OpenWork Launcher, the ow CLI and the framework update together from F-Droid."
+                    .to_string(),
+            )
+        } else {
+            (
+                "OpenWork is up to date.".to_string(),
+                format!("Version {} is the latest release.", status.current_version),
+            )
+        };
+        return UpdateResult {
+            success: true,
+            installed_version: status.latest_version.clone(),
+            app_updated: false,
+            cli_updated: false,
+            framework_updated: false,
+            needs_confirmation: false,
+            message,
+            detail,
+        };
+    }
     if !status.available {
         return UpdateResult {
             success: true,
@@ -1849,13 +1905,12 @@ fn install_update_inner(app: &AppHandle, task_id: &str) -> UpdateResult {
             detail: format!("Version {} is the latest release.", status.current_version),
         };
     }
-    let kind = status.install_kind.clone();
     let mut details: Vec<String> = Vec::new();
     let mut app_updated = false;
     let mut cli_updated = false;
     let mut needs_confirmation = false;
     let mut failed = false;
-    if status.app_update_available && kind != "binary" && kind != "flatpak" {
+    if status.app_update_available && kind != "binary" && kind != "flatpak" && kind != "fdroid" {
         let outcome = install_app_outcome(app, task_id, &status, &kind);
         app_updated = outcome.updated;
         needs_confirmation = outcome.needs_confirmation;
@@ -2103,6 +2158,7 @@ async fn system_status(
         platform: env::consts::OS.to_string(),
         android,
         flatpak: is_flatpak(),
+        fdroid: is_fdroid(),
         root,
         root_state: root_status.state,
         root_su_path: root_status.su_path,
@@ -2981,6 +3037,7 @@ mod tests {
                 false,
                 false,
                 false,
+                false,
                 true,
                 false,
                 true,
@@ -2990,6 +3047,7 @@ mod tests {
         );
         assert_eq!(
             install_kind_for(
+                false,
                 false,
                 false,
                 false,
@@ -3005,6 +3063,7 @@ mod tests {
                 false,
                 false,
                 false,
+                false,
                 true,
                 true,
                 false,
@@ -3013,9 +3072,82 @@ mod tests {
             "flatpak"
         );
         assert_eq!(
-            install_kind_for(true, false, false, false, false, false, "/data/app/lib.so"),
+            install_kind_for(
+                true,
+                false,
+                false,
+                false,
+                false,
+                false,
+                false,
+                "/data/app/lib.so"
+            ),
             "apk"
         );
+        assert_eq!(
+            install_kind_for(
+                true,
+                true,
+                false,
+                false,
+                false,
+                false,
+                false,
+                "/data/app/lib.so"
+            ),
+            "fdroid"
+        );
+    }
+
+    #[test]
+    fn fdroid_never_updates_itself_and_bundles_the_cli() {
+        let release = super::LatestRelease {
+            tag: "v0.0.4".to_string(),
+            version: "0.0.4".to_string(),
+            html_url: "https://github.com/ciao22king/OpenWork/releases/tag/v0.0.4".to_string(),
+            published_at: "2026-12-20T10:00:00Z".to_string(),
+            body: String::new(),
+            prerelease: false,
+            assets: vec![
+                ReleaseAsset {
+                    name: "ow-android-aarch64".to_string(),
+                    url: "https://example/ow".to_string(),
+                    size: 10,
+                },
+                ReleaseAsset {
+                    name: "openwork-launcher-0.0.4-universal-release.apk".to_string(),
+                    url: "https://example/apk".to_string(),
+                    size: 10,
+                },
+            ],
+        };
+        let status = update_status_from_release(
+            Some(&release),
+            "0.0.3",
+            Some("0.0.3"),
+            "fdroid",
+            Some("ow-android-aarch64"),
+        );
+        assert!(!status.app_update_available);
+        assert!(!status.cli_update_available);
+        assert!(!status.available);
+        assert!(status.asset_url.is_none());
+        assert!(status.cli_asset_url.is_none());
+        assert!(status.message.contains("F-Droid"));
+        assert_eq!(
+            status.action_hint,
+            "OpenWork Launcher is updated by F-Droid. The ow CLI and the framework are bundled in the app and update together with it."
+        );
+        assert!(!super::is_fdroid());
+        let current = update_status_from_release(
+            Some(&release),
+            "0.0.4",
+            Some("0.0.4"),
+            "fdroid",
+            Some("ow-android-aarch64"),
+        );
+        assert!(!current.available);
+        assert!(current.message.contains("update together from F-Droid"));
     }
 
     #[test]

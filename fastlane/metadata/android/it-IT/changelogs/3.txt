@@ -1,0 +1,6 @@
+OpenWork Launcher 0.0.3
+
+- Aggiornamenti automatici: nelle build GitHub la app controlla all'avvio una nuova release e la installa quando la trova. La build F-Droid non aggiorna mai se stessa; aggiorna F-Droid.
+- Suggerimenti esatti per i pacchetti mancanti dei linguaggi su ogni sistema.
+- Gli APK Android includono la CLI ow e il suo traduttore per tutte e quattro le ABI, e la app funziona su Android senza root e senza Termux.
+- Build F-Droid: niente installazione di APK dalla app, niente permesso REQUEST_INSTALL_PACKAGES, gli aggiornamenti arrivano da F-Droid.

@@ -47,6 +47,14 @@ with the manifest in [`packaging/flatpak/`](../packaging/flatpak). See
 [docs/flatpak.md](../docs/flatpak.md) for the build steps, the permissions
 and the update rules inside Flatpak.
 
+For F-Droid the Android project has a `fdroid` product flavor built with
+`./gradlew assembleFdroidRelease` after `bash scripts/fdroid-prebuild.sh`.
+The F-Droid APK is unsigned (F-Droid signs it), has no
+`REQUEST_INSTALL_PACKAGES` permission, does not update itself and says that
+updates come from F-Droid. The fastlane metadata is in
+[`fastlane/metadata/android/`](../fastlane/metadata/android) and
+[docs/fdroid.md](../docs/fdroid.md) has the details and the submission steps.
+
 The CLI binaries from `.github/workflows/release.yml` use stable unzipped
 names: `ow-linux-x64`, `ow-windows-x64.exe`, `ow-macos-x64`,
 `ow-macos-arm64` and `ow-android-aarch64`. Pushes to `main` upload workflow

@@ -179,6 +179,16 @@ Launcher can request root and run shell commands, compilers and Termux tools
 with a built-in Terminal page. See [docs/termux.md](docs/termux.md) for Termux
 steps and limits, and [docs/android-root.md](docs/android-root.md) for root.
 
+OpenWork Launcher (`dev.openwork.launcher`) is also prepared for F-Droid. The
+`fdroid` product flavor is built from source by F-Droid, never downloads or
+installs APKs, does not request `REQUEST_INSTALL_PACKAGES`, and says that the
+Launcher, the `ow` CLI and the framework update together from F-Droid. The
+fastlane metadata is in [`fastlane/metadata/android/`](fastlane/metadata/android),
+the fdroiddata file for the merge request is in
+[`packaging/fdroid/`](packaging/fdroid), and [docs/fdroid.md](docs/fdroid.md)
+describes the build, the flavor changes and the submission steps. The
+workflow `.github/workflows/fdroid.yml` builds and checks the F-Droid APK in CI.
+
 ## Use the runner
 
 ```sh
