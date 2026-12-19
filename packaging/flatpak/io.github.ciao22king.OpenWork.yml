@@ -56,7 +56,7 @@ modules:
     sources:
       - type: git
         url: https://github.com/ciao22king/OpenWork.git
-        commit: c6cd33fc53be3efafd5b512c5d29146c50e48d4fd55613f5e4e4ff12c1287c20
+        commit: eae9f7a0e304b9deb7786e99ee711472bf97df8bcecddfd570b9e370651f851a
       - type: file
         path: io.github.ciao22king.OpenWork.desktop
       - type: file
