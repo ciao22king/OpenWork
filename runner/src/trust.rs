@@ -161,11 +161,27 @@ fn validate_permissions(permissions: &Permissions, source: &str) -> Result<(), S
         }
     }
     for host in &permissions.net {
-        if host.is_empty()
-            || host.contains(char::is_whitespace)
-            || host.contains('/')
-            || host.contains(':')
-        {
+        // Host names, `*`, `*.example.com` for subdomains, and an
+        // optional `:port` pin — the forms the http built-ins check.
+        let (name, port_ok) = match host.rsplit_once(':') {
+            Some((name, port)) => (
+                name,
+                !port.is_empty()
+                    && port.bytes().all(|b| b.is_ascii_digit())
+                    && port.parse::<u16>().is_ok_and(|port| port != 0),
+            ),
+            None => (host.as_str(), true),
+        };
+        let name = name.strip_prefix("*.").unwrap_or(name);
+        let valid = port_ok
+            && (host == "*"
+                || (!name.is_empty()
+                    && !name.starts_with('.')
+                    && !name.ends_with('.')
+                    && name
+                        .chars()
+                        .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))));
+        if !valid {
             return Err(format!(
                 "{source}: `{host}` is not a valid host name for the net permission"
             ));

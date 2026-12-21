@@ -834,4 +834,117 @@ grep -q 'ow data export' data8-data-help.txt || fail "data help incomplete"
 "$OW" completions bash | grep -q 'data' || fail "bash completion misses data"
 
 
+
+# HTTP client: a local server only, no external network. python3 is
+# already optional in this script, so the section runs where it exists.
+if command -v python3 >/dev/null 2>&1; then
+  mkdir -p http9/home http9/guarded
+  cat >http9/server.py <<'PYEOF'
+import os
+import threading
+from http.server import BaseHTTPRequestHandler, HTTPServer
+
+
+class Handler(BaseHTTPRequestHandler):
+    def log_message(self, *args):
+        pass
+
+    def reply(self, code, body, extra=None):
+        data = body.encode()
+        self.send_response(code)
+        self.send_header("Content-Type", "text/plain")
+        self.send_header("X-Test", "yes")
+        for name, value in extra or []:
+            self.send_header(name, value)
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+    def do_GET(self):
+        if self.path == "/hello":
+            self.reply(200, "hello-http")
+        elif self.path == "/redirect":
+            self.reply(302, "", [("Location", "/hello")])
+        else:
+            self.reply(404, "missing")
+
+    def do_POST(self):
+        length = int(self.headers.get("Content-Length") or 0)
+        body = self.rfile.read(length).decode()
+        self.reply(200, "%s|%s|%s" % (
+            self.headers.get("Content-Type", "-"),
+            body,
+            self.headers.get("X-Client", "-"),
+        ))
+
+
+server = HTTPServer(("127.0.0.1", 0), Handler)
+port_file = os.path.join(os.path.dirname(os.path.abspath(__file__)), "port.txt")
+with open(port_file, "w") as handle:
+    handle.write(str(server.server_address[1]))
+# Never outlive the test run, even when a check fails midway.
+threading.Timer(120, lambda: os._exit(0)).start()
+server.serve_forever()
+PYEOF
+  python3 http9/server.py &
+  http_pid=$!
+  trap 'kill "$http_pid" 2>/dev/null || true; rm -rf "$WORK"' EXIT HUP INT TERM
+  http_tries=0
+  while [ ! -f http9/port.txt ] && [ "$http_tries" -lt 50 ]; do
+    sleep 0.2
+    http_tries=$((http_tries + 1))
+  done
+  [ -f http9/port.txt ] || fail "the local HTTP server did not start"
+  http_base="http://127.0.0.1:$(cat http9/port.txt)"
+  cat >http9/app.ow <<'EOF'
+let base = arg(0)
+let res = http_get(base + "/hello", {"headers": {"X-Client": "ow-test"}})
+print res.status
+print res.headers["x-test"]
+print res.body
+let posted = http_post(base + "/echo", "ping", {"headers": {"Content-Type": "text/plain", "X-Client": "ow-test"}})
+print posted.body
+let jsoned = http_request("POST", base + "/echo", {"json": {"name": "Ada", "n": 3}})
+print jsoned.body
+let moved = http_get(base + "/redirect")
+print moved.body
+print moved.url
+EOF
+  HOME="$PWD/http9/home" OW_HOME="$PWD/http9/home/.openwork" \
+    "$OW" run http9/app.ow -- "$http_base" >http9/out.txt ||
+    fail "http run against the local server"
+  grep -qx '200' http9/out.txt || fail "http_get status wrong"
+  grep -qx 'yes' http9/out.txt || fail "http_get response headers wrong"
+  grep -qx 'hello-http' http9/out.txt || fail "http_get body wrong"
+  grep -qx 'text/plain|ping|ow-test' http9/out.txt ||
+    fail "http_post body or headers wrong"
+  grep -Fqx 'application/json|{"name":"Ada","n":3}|-' http9/out.txt ||
+    fail "http_request json option wrong"
+  grep -qx "$http_base/hello" http9/out.txt ||
+    fail "http redirect final url wrong"
+  # The declared net permission gates the same call: allowed host runs,
+  # undeclared host is denied before connecting.
+  cat >http9/guarded/main.ow <<'EOF'
+let res = http_get(arg(0) + "/hello")
+print res.body
+EOF
+  printf '%s\n' '[permissions]' 'net = ["127.0.0.1"]' >http9/guarded/openwork.toml
+  HOME="$PWD/http9/home" OW_HOME="$PWD/http9/home/.openwork" \
+    "$OW" run http9/guarded/main.ow -- "$http_base" >http9/allowed.txt ||
+    fail "declared net host was refused"
+  grep -qx 'hello-http' http9/allowed.txt || fail "declared net host body wrong"
+  printf '%s\n' '[permissions]' 'net = ["example.com"]' >http9/guarded/openwork.toml
+  if HOME="$PWD/http9/home" OW_HOME="$PWD/http9/home/.openwork" \
+    "$OW" run http9/guarded/main.ow -- "$http_base" >http9/denied.txt 2>http9/denied.err; then
+    fail "undeclared net host was allowed"
+  fi
+  grep -q 'permission denied' http9/denied.err ||
+    fail "net denial is not a permission error"
+  grep -q 'net' http9/denied.err || fail "net denial does not name the permission"
+  kill "$http_pid" 2>/dev/null || true
+  wait "$http_pid" 2>/dev/null || true
+else
+  echo "skip: http checks need python3 for the local server"
+fi
+
 echo "All CLI checks passed."

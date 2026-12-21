@@ -24,7 +24,7 @@ notify = true
 | `read` | Path patterns the app may read: `data/**`, `notes.txt`, `out/*.log`, `*`. Relative patterns resolve against the working directory. Assets are checked as `assets/<name>`, so declare `assets/**` to read shipped data. |
 | `write` | Path patterns the app may write or append to. |
 | `env` | Environment variable names the app may read (`*` for all). |
-| `net` | Host names the app declares it talks to. |
+| `net` | Hosts the `.ow` HTTP built-ins (`http_get`/`http_post`/`http_request`) may contact: exact host, `*` for any, `*.example.com` for subdomains only (the apex needs its own entry), optionally pinned to a port (`api.example.com:8443`). Enforced, redirects included; see [http.md](http.md). |
 | `secrets` | Secret names the app may read from the vault (`*` for all stored for the app). |
 | `run` | `false` (default), `true`, or a list of external command names the app declares. `open()` in `.ow` needs `true` or `"open"` in the list. |
 
@@ -83,6 +83,14 @@ Enforced by `ow`:
   Path patterns are matched after canonicalizing as much of the
   target as exists, so a symlink inside an allowed folder does not
   smuggle the app outside it.
+- The HTTP built-ins check `net` before connecting, and again for
+  every redirect target, so an allowed host cannot bounce the app
+  to an undeclared one. Entries are an exact host (any port), `*`
+  (any host), `*.example.com` (subdomains only — `example.com`
+  itself needs its own entry), or any of those pinned to a port
+  (`api.example.com:8443`, `*.example.com:8443`). An
+  `Authorization` header is dropped when a redirect crosses to a
+  different host or port. See [http.md](http.md).
 - For other languages, the child process only inherits the declared
   `env` variables, the declared secrets, and a small essential set
   (`PATH`, `HOME`, `LANG`, `TERM`, temp folders, display variables,
@@ -96,10 +104,13 @@ Enforced by `ow`:
   the network regardless of `read`/`net` declarations. The consent
   prompt warns about this in plain words. Treat consent for such an
   app as "I trust this code", not as a sandbox.
-- `net` and `run` are declarations shown at consent time. The `.ow`
-  language has no network or subprocess built-in yet, so there is
-  nothing to gate today; when those built-ins arrive they will check
-  these lists.
+- `run` is still a declaration shown at consent time (apart from
+  `open()`, which checks it): the `.ow` language has no subprocess
+  built-in yet, so there is nothing else to gate today; when one
+  arrives it will check this list. `net`, by contrast, is enforced
+  now for the `.ow` HTTP built-ins — but only there: it does not
+  stop a non-`.ow` app, or anything else running as your user, from
+  using the network.
 - `home()`, `cwd()`, `os()` and `sep()` disclose basic facts about
   the machine and are not gated.
 

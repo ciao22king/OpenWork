@@ -12,3 +12,6 @@ packages/rust-gui/target/
 editors/vscode/node_modules/
 editors/vscode/out/
 editors/vscode/*.vsix
+playground/ow.wasm
+playground/wasm/target/
+playground/wasm/Cargo.lock

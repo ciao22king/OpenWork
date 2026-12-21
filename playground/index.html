@@ -1,0 +1,133 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>OpenWork Playground</title>
+<style>
+  :root { color-scheme: light dark; }
+  body { font-family: system-ui, sans-serif; margin: 0 auto; max-width: 960px; padding: 1rem; }
+  header { display: flex; align-items: baseline; gap: 1rem; flex-wrap: wrap; }
+  header h1 { font-size: 1.4rem; margin: 0.5rem 0; }
+  header p { margin: 0; opacity: 0.8; }
+  .toolbar { display: flex; gap: 0.5rem; flex-wrap: wrap; margin: 0.75rem 0; align-items: center; }
+  textarea, pre {
+    width: 100%; box-sizing: border-box; font-family: ui-monospace, monospace;
+    font-size: 0.95rem; padding: 0.75rem; border: 1px solid #8886; border-radius: 8px;
+  }
+  #source { min-height: 320px; }
+  #input { min-height: 3.5rem; }
+  #output { min-height: 6rem; white-space: pre-wrap; margin: 0; }
+  #output.error { border-color: #c0392b; }
+  button, select { font-size: 1rem; padding: 0.4rem 0.9rem; border-radius: 8px; }
+  #run { font-weight: 600; }
+  label { font-weight: 600; display: block; margin: 0.75rem 0 0.25rem; }
+  footer { opacity: 0.8; font-size: 0.9rem; margin-top: 1rem; }
+</style>
+</head>
+<body>
+<header>
+  <h1>OpenWork Playground</h1>
+  <p>Run <code>.ow</code> programs in your browser — the real OpenWork
+  framework, compiled to WebAssembly. Nothing leaves this page.</p>
+</header>
+
+<div class="toolbar">
+  <button id="run" disabled>Run</button>
+  <label for="example" style="margin:0">Example</label>
+  <select id="example">
+    <option value="hello">Hello</option>
+    <option value="stdlib">Standard library</option>
+    <option value="functions">Functions</option>
+    <option value="input">Input</option>
+  </select>
+  <button id="share">Copy share link</button>
+  <span id="status">Loading ow.wasm…</span>
+</div>
+
+<label for="source">Program</label>
+<textarea id="source" spellcheck="false"></textarea>
+
+<label for="input">Input lines for <code>input()</code></label>
+<textarea id="input" spellcheck="false">Ada</textarea>
+
+<label for="output">Output</label>
+<pre id="output"></pre>
+
+<footer>
+  The playground runtime is reduced: no files, no network
+  (<code>http_get</code> and friends are a clear error here), no
+  notifications, no kv/db, no secrets, and <code>now()</code> reports
+  the epoch. Install OpenWork and use <code>ow run</code> for the full
+  language. The program in the editor is stored in the page URL when
+  you copy a share link; it is never sent to a server.
+</footer>
+
+<script src="playground.js"></script>
+<script>
+  const sourceBox = document.getElementById("source");
+  const inputBox = document.getElementById("input");
+  const outputBox = document.getElementById("output");
+  const runButton = document.getElementById("run");
+  const status = document.getElementById("status");
+  let playground = null;
+
+  function encodeShare(text) {
+    const bytes = new TextEncoder().encode(text);
+    let binary = "";
+    bytes.forEach((byte) => { binary += String.fromCharCode(byte); });
+    return btoa(binary).replaceAll("+", "-").replaceAll("/", "_").replaceAll("=", "");
+  }
+  function decodeShare(text) {
+    const base64 = text.replaceAll("-", "+").replaceAll("_", "/");
+    const binary = atob(base64);
+    const bytes = Uint8Array.from(binary, (char) => char.charCodeAt(0));
+    return new TextDecoder().decode(bytes);
+  }
+
+  const shared = new URLSearchParams(location.hash.slice(1)).get("code");
+  sourceBox.value = shared ? decodeShare(shared) : EXAMPLES.hello;
+
+  document.getElementById("example").addEventListener("change", (event) => {
+    sourceBox.value = EXAMPLES[event.target.value];
+  });
+  document.getElementById("share").addEventListener("click", async () => {
+    const url = location.origin + location.pathname +
+      "#code=" + encodeShare(sourceBox.value);
+    history.replaceState(null, "", url);
+    try {
+      await navigator.clipboard.writeText(url);
+      status.textContent = "Share link copied.";
+    } catch {
+      status.textContent = "Share link is in the address bar.";
+    }
+  });
+
+  function run() {
+    if (!playground) return;
+    const result = playground.run(sourceBox.value, inputBox.value);
+    outputBox.textContent = result.output || "(no output)";
+    outputBox.classList.toggle("error", !result.ok);
+  }
+  runButton.addEventListener("click", run);
+  sourceBox.addEventListener("keydown", (event) => {
+    if ((event.ctrlKey || event.metaKey) && event.key === "Enter") run();
+    if (event.key === "Tab") {
+      event.preventDefault();
+      sourceBox.setRangeText("  ", sourceBox.selectionStart, sourceBox.selectionEnd, "end");
+    }
+  });
+
+  createPlayground("ow.wasm")
+    .then((loaded) => {
+      playground = loaded;
+      runButton.disabled = false;
+      status.textContent = "Ready (Ctrl+Enter to run).";
+      run();
+    })
+    .catch((error) => {
+      status.textContent = "Could not load ow.wasm: " + error.message;
+    });
+</script>
+</body>
+</html>

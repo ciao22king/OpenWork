@@ -568,7 +568,7 @@ print format_date(1709164800)
 | `db_query(sql)` / `db_query(sql, params)` | text, optional list/map | rows as a list of maps with SQLite types | `sqlite3` tool missing; SQL error; more than 10,000 rows |
 | `db_exec(sql)` / `db_exec(sql, params)` | text, optional list/map | map with `changes` and `last_insert_rowid`; one transaction, rolled back on error | `sqlite3` tool missing; SQL error; transaction-control statement |
 | `input()` / `input(prompt)` | optional prompt | one line from standard input | read error |
-| `os()` | none | current operating system | never |
+| `os()` | none | current operating system (`windows`, `macos`, `linux`, `android`, or `web` in the [playground](playground.md)) | never |
 | `home()` | none | the user's home folder | never |
 | `sep()` | none | the system path separator | never |
 | `cwd()` | none | current working directory | never |
@@ -582,6 +582,18 @@ print format_date(1709164800)
 | `asset_text(name)` | text | the named `assets/` file as text | asset missing, name escapes `assets/`, or not UTF-8 |
 | `asset_bytes(name)` | text | the named `assets/` file as a list of byte numbers | asset missing, or name escapes `assets/` |
 | `assets()` | none | sorted list of asset names | never |
+| `http_get(url)` / `http_get(url, options)` | text, optional options map | response map `{status, headers, body, url}`; see [http.md](http.md) | invalid URL; host not declared in `[permissions] net`; network failure or timeout |
+| `http_post(url, body)` / with options | two texts, optional options map | response map, as `http_get` | as `http_get`; body above 10 MB |
+| `http_request(method, url)` / with options | two texts, optional options map | response map, as `http_get` | as `http_get`; invalid method |
+
+The HTTP built-ins follow redirects (re-checking the `net`
+permission at every hop), return non-200 statuses instead of
+raising, and read the whole body as text, up to 10 MB. Options,
+redirect rules, the `net` patterns and the `https://`-through-curl
+design are in [http.md](http.md). In the web
+[playground](playground.md) they are a clear error, like the file
+and data built-ins, and `os()` returns `web` and `now()` returns
+`0`.
 
 ## Exit codes
 

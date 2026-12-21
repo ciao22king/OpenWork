@@ -90,6 +90,10 @@ export const BUILTINS: Builtin[] = [
   b("assets", "assets()", "Sorted list of asset names available to this app.", "Running"),
   b("write", "write(path, text)", "Creates or replaces the file; returns bytes written.", "Running"),
   b("append_text", "append_text(path, text)", "Adds text to the end of the file; returns bytes written.", "Running"),
+  // Network
+  b("http_get", "http_get(url, options?)", "HTTP GET; returns {status, headers, body, url}. Options: headers, body, json, timeout_ms. Host must be declared in [permissions] net when the app declares permissions. Not available in the web playground.", "Network"),
+  b("http_post", "http_post(url, body, options?)", "HTTP POST with a text body; returns {status, headers, body, url}. Options: headers, json, timeout_ms. Host must be declared in [permissions] net when the app declares permissions.", "Network"),
+  b("http_request", "http_request(method, url, options?)", "HTTP request with any method; returns {status, headers, body, url}. Options: headers, body, json, timeout_ms. Redirects are followed and re-checked against [permissions] net.", "Network"),
 ];
 
 export const KEYWORDS: { name: string; detail: string }[] = [

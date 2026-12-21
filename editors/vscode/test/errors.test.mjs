@@ -47,7 +47,7 @@ test("unplaced errors are detected", () => {
 test("built-in table is complete and unique", () => {
   const names = BUILTINS.map((entry) => entry.name);
   assert.equal(new Set(names).size, names.length);
-  assert.equal(names.length, 68);
+  assert.equal(names.length, 71);
   for (const entry of BUILTINS) {
     assert.ok(entry.signature.startsWith(`${entry.name}(`), entry.name);
     assert.ok(entry.detail.length > 10, entry.name);

@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 use crate::data;
+use crate::http;
 use crate::json;
 use crate::logic::{self, LogicError, Operation};
 use crate::parser::{
@@ -30,6 +31,7 @@ const MAX_CALL_DEPTH: usize = 384;
 /// limit alone needs about 12 MB there; long operator chains also evaluate
 /// recursively. 32 MiB keeps a wide margin over both. The stack is mostly
 /// virtual memory: only the pages a program touches are committed.
+#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
 const RUNTIME_STACK_SIZE: usize = 32 * 1024 * 1024;
 
 /// Largest text `repeat` may build, so a bad count cannot exhaust memory.
@@ -232,9 +234,9 @@ fn collect_asset_names(root: &Path, directory: &Path, names: &mut Vec<String>, d
 /// - `secrets`: secret names `secret()` may read. Values are supplied
 ///   by the host with [`Runtime::with_secrets`]; they are never part of
 ///   the program or the wrapper.
-/// - `net`: host names the app declares it talks to. The `.ow`
-///   language has no network built-in yet, so this is a declaration
-///   shown at consent time, not an enforcement point.
+/// - `net`: host names the `http_*` built-ins may talk to, exact,
+///   `*` for any, or `*.example.com` for subdomains. Every redirect
+///   hop is re-checked against this list.
 /// - `run`: whether `open()` may hand a path to the operating system,
 ///   or the list of external commands the app declares.
 /// - `notify`: whether `notify(title, body)` may show a desktop
@@ -285,6 +287,10 @@ impl Permissions {
 
     pub fn allows_notify(&self) -> bool {
         self.notify
+    }
+
+    pub fn allows_host(&self, host: &str, port: u16) -> bool {
+        http::host_allowed(&self.net, host, port)
     }
 
     pub fn allows_read(&self, path: &str) -> bool {
@@ -787,6 +793,14 @@ impl Runtime {
 /// to `spawn_scoped`, a failed spawn cannot give the borrows back for an
 /// inline run.
 fn on_runtime_thread<T: Send>(work: impl FnOnce() -> Result<T, Error> + Send) -> Result<T, Error> {
+    // wasm32-unknown-unknown has no threads: the playground runs the
+    // program inline. Deep recursion is still bounded by the
+    // call-depth limit; the browser stack is the host's concern.
+    #[cfg(target_arch = "wasm32")]
+    {
+        return work();
+    }
+    #[cfg(not(target_arch = "wasm32"))]
     std::thread::scope(|scope| {
         let probe = std::thread::Builder::new()
             .stack_size(RUNTIME_STACK_SIZE)
@@ -1907,6 +1921,9 @@ impl<W: Write> Engine<'_, '_, W> {
                 };
                 json::stringify(&value, pretty, line).map(Value::String)
             }
+            "http_get" | "http_post" | "http_request" => {
+                self.http_call(name, arguments, line)
+            }
             "write" | "append_text" => {
                 let path = self.text_argument(&arguments[0], line, name)?;
                 if let Some(permissions) = &self.permissions {
@@ -2043,6 +2060,167 @@ impl<W: Write> Engine<'_, '_, W> {
                 Ok(Value::Boolean(true))
             }
             _ => Err(Error::new(line, format!("unknown function `{name}`"))),
+        }
+    }
+
+    /// `http_get(url[, options])`, `http_post(url, body[, options])`
+    /// and `http_request(method, url[, options])`. Options is a map
+    /// with optional `headers` (map of text), `body` (text), `json`
+    /// (any value, serialized with a JSON content type) and
+    /// `timeout_ms`. Returns `{status, headers, body, url}`.
+    fn http_call(
+        &mut self,
+        name: &str,
+        arguments: &[Expression],
+        line: usize,
+    ) -> Result<Value, Error> {
+        #[cfg(target_arch = "wasm32")]
+        {
+            let _ = (name, arguments);
+            return Err(Error::new(
+                line,
+                "`http_get`/`http_post`/`http_request` are not available in the web playground: run the app with `ow run` for network access",
+            ));
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let (method, url, body_argument, options_argument) = match name {
+                "http_get" => (
+                    "GET".to_owned(),
+                    self.text_argument(&arguments[0], line, name)?,
+                    None,
+                    arguments.get(1),
+                ),
+                "http_post" => (
+                    "POST".to_owned(),
+                    self.text_argument(&arguments[0], line, name)?,
+                    Some(self.text_argument(&arguments[1], line, name)?),
+                    arguments.get(2),
+                ),
+                _ => {
+                    let method = self
+                        .text_argument(&arguments[0], line, name)?
+                        .to_ascii_uppercase();
+                    if method.is_empty()
+                        || !method
+                            .bytes()
+                            .all(|b| b.is_ascii_alphanumeric() || b"!#$%&'*+-.^_`|~".contains(&b))
+                    {
+                        return Err(Error::new(
+                            line,
+                            format!("`{name}` method `{method}` is not a valid HTTP method"),
+                        ));
+                    }
+                    (
+                        method,
+                        self.text_argument(&arguments[1], line, name)?,
+                        None,
+                        arguments.get(2),
+                    )
+                }
+            };
+            let mut headers: Vec<(String, String)> = Vec::new();
+            let mut body = body_argument;
+            let mut timeout_ms = http::DEFAULT_TIMEOUT_MS;
+            if let Some(options_expression) = options_argument {
+                let options = match self.evaluate(options_expression)? {
+                    Value::Map(entries) => entries,
+                    _ => {
+                        return Err(Error::new(
+                            line,
+                            format!("`{name}` options must be a map, such as {{\"headers\": {{\"Accept\": \"application/json\"}}}}"),
+                        ))
+                    }
+                };
+                for (key, value) in options {
+                    match (key.as_str(), value) {
+                        ("headers", Value::Map(entries)) => {
+                            for (header, header_value) in entries {
+                                match header_value {
+                                    Value::String(text) => headers.push((header, text)),
+                                    _ => {
+                                        return Err(Error::new(
+                                            line,
+                                            format!("`{name}` header `{header}` must be text"),
+                                        ))
+                                    }
+                                }
+                            }
+                        }
+                        ("headers", _) => {
+                            return Err(Error::new(
+                                line,
+                                format!("`{name}` option `headers` must be a map of text"),
+                            ))
+                        }
+                        ("body", Value::String(text)) => {
+                            if body.is_some() {
+                                return Err(Error::new(
+                                    line,
+                                    format!("`{name}` got a body twice: pass it once"),
+                                ));
+                            }
+                            body = Some(text);
+                        }
+                        ("body", _) => {
+                            return Err(Error::new(
+                                line,
+                                format!("`{name}` option `body` must be text"),
+                            ))
+                        }
+                        ("json", value) => {
+                            if body.is_some() {
+                                return Err(Error::new(
+                                    line,
+                                    format!("`{name}` got a body twice: pass `body` or `json`, not both"),
+                                ));
+                            }
+                            body = Some(json::stringify(&value, false, line)?);
+                            if !headers
+                                .iter()
+                                .any(|(header, _)| header.eq_ignore_ascii_case("content-type"))
+                            {
+                                headers.push((
+                                    "Content-Type".to_owned(),
+                                    "application/json".to_owned(),
+                                ));
+                            }
+                        }
+                        ("timeout_ms", Value::Number(value))
+                            if value.fract() == 0.0 && value >= 1.0 =>
+                        {
+                            timeout_ms = value as u64;
+                        }
+                        ("timeout_ms", _) => {
+                            return Err(Error::new(
+                                line,
+                                format!("`{name}` option `timeout_ms` must be a positive whole number"),
+                            ))
+                        }
+                        (other, _) => {
+                            return Err(Error::new(
+                                line,
+                                format!(
+                                    "`{name}` has no option `{other}`; options are `headers`, `body`, `json` and `timeout_ms`"
+                                ),
+                            ))
+                        }
+                    }
+                }
+            }
+            http::validate_headers(&headers, line)?;
+            let response = http::request(
+                http::Request {
+                    method,
+                    url,
+                    headers,
+                    body,
+                    timeout_ms,
+                },
+                self.permissions.as_ref(),
+                line,
+            )?;
+            response.into_value(line)
         }
     }
 
@@ -2563,7 +2741,9 @@ fn type_error(line: usize, message: &str) -> Error {
 }
 
 fn current_os() -> &'static str {
-    if cfg!(target_os = "windows") {
+    if cfg!(target_arch = "wasm32") {
+        "web"
+    } else if cfg!(target_os = "windows") {
         "windows"
     } else if cfg!(target_os = "macos") {
         "macos"
@@ -2751,6 +2931,7 @@ $toast = New-Object Windows.UI.Notifications.ToastNotification $xml
 
 /// Start the system handler for a path. The handler runs on its own, so `ow`
 /// only reports whether it could start.
+#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
 fn spawn_opener(program: &str, path: &str) -> bool {
     std::process::Command::new(program)
         .arg(path)
@@ -2821,6 +3002,14 @@ fn sort_values(items: Vec<Value>, line: usize) -> Result<Vec<Value>, Error> {
 /// Seconds since the Unix epoch (1970-01-01 00:00:00 UTC), as a whole
 /// number. A clock set before the epoch reports 0 rather than failing.
 fn epoch_seconds_now() -> f64 {
+    // std has no clock on wasm32-unknown-unknown (it panics); the
+    // playground host cannot inject one through this API yet, so
+    // `now()` reports the epoch there instead of crashing the page.
+    #[cfg(target_arch = "wasm32")]
+    {
+        return 0.0;
+    }
+    #[cfg(not(target_arch = "wasm32"))]
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|duration| duration.as_secs() as f64)
@@ -2959,6 +3148,9 @@ fn entropy_seed() -> u64 {
     use std::sync::atomic::{AtomicU64, Ordering};
     static COUNTER: AtomicU64 = AtomicU64::new(0);
     let counter = COUNTER.fetch_add(1, Ordering::Relaxed);
+    #[cfg(target_arch = "wasm32")]
+    let nanos = 0u64;
+    #[cfg(not(target_arch = "wasm32"))]
     let nanos = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|duration| duration.as_nanos() as u64)

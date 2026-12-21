@@ -20,6 +20,8 @@ See [docs/install.md](docs/install.md) for install instructions.
 - [`examples/`](examples): runnable `.ow` programs.
 - [`editors/vscode/`](editors/vscode): the VS Code extension for `.ow`
   files.
+- [`playground/`](playground): the web playground — the framework
+  compiled to WebAssembly behind a static page.
 
 ## Build and test
 
@@ -317,7 +319,8 @@ Apps can declare permissions and secrets in `openwork.toml`
 the manifest in the wrapper, the first run of a compiled app asks
 consent for that exact app and permission set and remembers the
 decision, and the `.ow` built-ins (`read`, `write`, `env`, `open`,
-assets, `secret`) enforce it; other languages only inherit the
+assets, `secret`, and the `http_*` client against the declared
+`net` hosts, redirects included) enforce it; other languages only inherit the
 declared environment variables and secrets, with no OS sandbox, and
 the consent prompt says so. Secret values live in the OS keychain
 when available (`ow secret set <app> NAME`, hidden prompt or stdin),
@@ -367,7 +370,35 @@ the certificate, `ow run app.ow -- --count 5` validates them,
 `ow run app.ow -- --help` lists them, `.ow` reads `arg("count")`
 typed, other languages read `OW_ARG_COUNT`, and the Launcher
 renders a form with remembered values before running. See
-[docs/data.md](docs/data.md). For a
+[docs/data.md](docs/data.md).
+
+An `.ow` app can also call HTTP APIs: `http_get(url[, options])`,
+`http_post(url, body[, options])` and
+`http_request(method, url[, options])` return a
+`{status, headers, body, url}` map, follow redirects, and accept
+`headers`, `body`, `json` and `timeout_ms` options. The declared
+`[permissions] net` list is enforced — exact hosts, `*`,
+`*.example.com` for subdomains only, optional port pins — and
+re-checked at every redirect hop, with `Authorization` dropped when
+a redirect crosses hosts. Plain `http://` is spoken natively over a
+socket; `https://` goes through the system `curl` (config on stdin,
+never argv or a shell), the same no-new-dependency choice as SQLite
+through `sqlite3`, and a missing curl is a clear error while
+`http://` keeps working. Bodies are text, up to 10 MB, errors carry
+a redacted URL, and a non-200 status is a response, not an error.
+See [docs/http.md](docs/http.md).
+
+To try the language without installing anything, the web playground
+runs `.ow` programs in the browser — the real framework compiled to
+WebAssembly, with examples, an input box for `input()`, errors with
+line numbers and share links that carry the program in the URL
+fragment. Its runtime is reduced on purpose: no files, no network,
+no kv/db, no secrets, `now()` at the epoch and `os()` reporting
+`web`. It is published next to the Launcher preview at
+<https://ciao22king.github.io/OpenWork/playground/>; build it
+locally with `scripts/build-playground.sh` and serve `playground/`
+with any static server. See [docs/playground.md](docs/playground.md).
+For a
 Python project it chooses `main.py`, then `__main__.py`, then the only `.py`
 file; for JavaScript it chooses `main.js`, then `index.js`, then `app.js`, then
 the only `.js` file; for Ruby it chooses `main.rb`, then `app.rb`, then the
@@ -496,7 +527,7 @@ Try the included examples:
 
 ## `.ow` language
 
-The complete reference is in [docs/language.md](docs/language.md): variables, types, operators, statements, functions, `try`/`catch`, input/output, files, errors, and every built-in. The standard library covers maps, JSON (`json_parse`/`json_stringify`), file writing (`write`/`append_text`), `sort`/`reverse`, `random`/`random_int`, and UTC dates (`now`, `format_date`, `format_time`).
+The complete reference is in [docs/language.md](docs/language.md): variables, types, operators, statements, functions, `try`/`catch`, input/output, files, errors, and every built-in. The standard library covers maps, JSON (`json_parse`/`json_stringify`), file writing (`write`/`append_text`), `sort`/`reverse`, `random`/`random_int`, UTC dates (`now`, `format_date`, `format_time`), per-app data (`kv_*`, `db_*`, see [docs/data.md](docs/data.md)) and an HTTP client (`http_get`/`http_post`/`http_request`, see [docs/http.md](docs/http.md)). The [web playground](docs/playground.md) runs the same language in the browser with a reduced runtime.
 
 A taste:
 
@@ -534,8 +565,10 @@ program runs on a dedicated thread with a large stack, so deep recursion
 reaches the call-depth limit instead of overflowing the host stack; the
 output writer and the input reader must therefore be `Send`.
 
-The current runtime focuses on portable console apps. Native GUI toolkits,
-networking, filesystem APIs, and sandboxing are not included.
+The current runtime focuses on portable console apps. Native GUI toolkits
+and OS sandboxing are not included; networking is the HTTP client in
+[docs/http.md](docs/http.md), and the same framework also runs in the
+browser as the [playground](docs/playground.md).
 
 ## Delivering a project
 

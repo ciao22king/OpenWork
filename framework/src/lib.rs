@@ -8,6 +8,11 @@
 // off for them, and the runner binary is not covered here.
 
 mod data;
+// The http built-ins are a clear error on wasm32 (no sockets, no
+// curl in the browser); the module still compiles there so the
+// permission types stay shared.
+#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
+mod http;
 mod json;
 mod lexer;
 #[allow(unsafe_code)]
@@ -2534,6 +2539,79 @@ print now() > 1700000000
         std::env::remove_var("OW_PERM_TEST");
         std::env::remove_var("OW_PERM_OTHER");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn http_builtins_talk_to_a_local_server_and_respect_net_permissions() {
+        use std::io::{Read as _, Write as _};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        std::thread::spawn(move || {
+            for _ in 0..2 {
+                let Ok((mut stream, _)) = listener.accept() else {
+                    return;
+                };
+                let mut request = Vec::new();
+                let mut buffer = [0u8; 4096];
+                // Read the head, then the JSON body of the POST.
+                loop {
+                    let count = stream.read(&mut buffer).unwrap_or(0);
+                    if count == 0 {
+                        break;
+                    }
+                    request.extend_from_slice(&buffer[..count]);
+                    let text = String::from_utf8_lossy(&request).into_owned();
+                    if text.contains("\r\n\r\n")
+                        && (!text.starts_with("POST") || text.contains("\"name\""))
+                    {
+                        break;
+                    }
+                }
+                let text = String::from_utf8_lossy(&request).into_owned();
+                let response = if text.starts_with("POST") {
+                    assert!(text.contains("Content-Type: application/json"), "{text}");
+                    assert!(text.contains("Authorization: Bearer test-token"), "{text}");
+                    "HTTP/1.1 201 Created\r\nContent-Type: application/json\r\nContent-Length: 14\r\n\r\n{\"saved\":true}"
+                } else {
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 14\r\n\r\n{\"hello\":\"ow\"}"
+                };
+                let _ = stream.write_all(response.as_bytes());
+            }
+        });
+        let source = format!(
+            "let reply = http_get(\"http://127.0.0.1:{port}/greet\")\nprint reply[\"status\"]\nprint json_parse(reply[\"body\"])[\"hello\"]\nprint reply[\"headers\"][\"content-type\"]\nlet saved = http_post(\"http://127.0.0.1:{port}/save\", \"\", {{\"json\": {{\"name\": \"Ada\"}}, \"headers\": {{\"Authorization\": \"Bearer test-token\"}}}})\nprint saved[\"status\"]\n"
+        );
+        // http_post with an empty positional body plus json would be a
+        // double body; use http_request for the JSON call instead.
+        let source = source.replace(
+            &format!("http_post(\"http://127.0.0.1:{port}/save\", \"\", "),
+            &format!("http_request(\"POST\", \"http://127.0.0.1:{port}/save\", "),
+        );
+        let program = super::compile(&source).unwrap();
+        let mut output = Vec::new();
+        Runtime::default()
+            .with_permissions(Permissions {
+                net: vec!["127.0.0.1".to_owned()],
+                ..Permissions::default()
+            })
+            .execute(&program, &[], &mut output)
+            .unwrap();
+        assert_eq!(
+            String::from_utf8(output).unwrap(),
+            "200\now\napplication/json\n201\n"
+        );
+        // Without the net declaration the same call is denied, and the
+        // error is catchable from .ow.
+        let denied = format!(
+            "try {{\n  let reply = http_get(\"http://127.0.0.1:{port}/greet\")\n  print \"not reached\"\n}} catch error {{\n  print contains(error, \"permission denied\")\n}}\n"
+        );
+        let program = super::compile(&denied).unwrap();
+        let mut output = Vec::new();
+        Runtime::default()
+            .with_permissions(Permissions::default())
+            .execute(&program, &[], &mut output)
+            .unwrap();
+        assert_eq!(String::from_utf8(output).unwrap(), "true\n");
     }
 
     #[test]
