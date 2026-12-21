@@ -16,6 +16,7 @@ env = ["HOME", "LANG"]
 net = ["api.example.com"]
 secrets = ["API_KEY"]
 run = false
+notify = true
 ```
 
 | Key | Meaning |

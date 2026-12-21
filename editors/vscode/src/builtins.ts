@@ -74,6 +74,7 @@ export const BUILTINS: Builtin[] = [
   b("cwd", "cwd()", "The current working directory.", "Running"),
   b("env", "env(name)", "Value of the environment variable, or empty text.", "Running"),
   b("secret", "secret(name)", "Value of the app secret declared in [permissions] secrets, set with ow secret set.", "Running"),
+  b("notify", "notify(title, body)", "Desktop notification; true if shown. Needs notify = true in [permissions] when the app declares them. Failure is false, never an error.", "Running"),
   b("open", "open(path)", "True if the system opened the file or folder.", "Running"),
   b("read", "read(path)", "File contents as text.", "Running"),
   b("asset_text", "asset_text(name)", "The named assets/ file as text, embedded in a compiled single-file app.", "Running"),

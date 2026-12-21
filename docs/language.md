@@ -566,6 +566,7 @@ print format_date(1709164800)
 | `env(name)` | text | value of the environment variable, or empty text | argument is not text, or not declared in `[permissions] env` |
 | `secret(name)` | text | value of the app secret declared in `[permissions] secrets`, set with `ow secret set` | not declared, or not set for this app |
 | `open(path)` | text | `true` if the system opened the file or folder | argument is not text |
+| `notify(title, body)` | two texts | `true` if the desktop notification was shown | argument is not text, or `notify` not declared in `[permissions]`; a failed notification is `false`, never an error |
 | `read(path)` | text | file contents as text | file cannot be read |
 | `write(path, text)` | two texts | bytes written; creates or replaces the file | file cannot be written; text above 10 MB |
 | `append_text(path, text)` | two texts | bytes written; adds to the end of the file | file cannot be written; text above 10 MB |
