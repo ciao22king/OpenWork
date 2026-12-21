@@ -166,7 +166,8 @@ ar="$TOOLCHAIN/llvm-ar"
   WRY_ANDROID_KOTLIN_FILES_OUT_DIR="$ANDROID_DIR/app/src/main/java/dev/openwork/launcher/generated" \
   TAURI_ANDROID_PROJECT_PATH="$ANDROID_DIR" \
   TAURI_ANDROID_PACKAGE_UNESCAPED="dev.openwork.launcher" \
-    cargo build --lib --release --target aarch64-linux-android
+    cargo build --lib --release --features custom-protocol \
+      --target aarch64-linux-android
 )
 
 if [ ! -f "$ANDROID_DIR/tauri.settings.gradle" ] || \

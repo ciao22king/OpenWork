@@ -59,15 +59,20 @@ MaintainerNotes: |
      Both libraries go to app/src/main/jniLibs/<abi>/.
   5. Writes app/src/main/assets/tauri.conf.json (the Kotlin plugin loader
      reads the plugins map from it; the project has no plugins).
-  6. Runs one cargo build --lib --release --target aarch64-linux-android in
-     launcher/src-tauri so tauri-build generates tauri.settings.gradle and
-     app/tauri.build.gradle.kts. Gradle needs both files before it
-     configures the project.
+  6. Runs one cargo build --lib --release --features custom-protocol
+     --target aarch64-linux-android in launcher/src-tauri so tauri-build
+     generates tauri.settings.gradle and app/tauri.build.gradle.kts.
+     Gradle needs both files before it configures the project.
 
   The gradle build then runs buildSrc (RustPlugin.kt and BuildTask.kt).
   For the fdroid tasks BuildTask.kt compiles libopenwork_launcher_lib.so
   with cargo directly (not through the Tauri CLI development server),
-  copies it to jniLibs/<abi>/, and sets OW_FDROID=1. build.rs turns
+  copies it to jniLibs/<abi>/, and sets OW_FDROID=1. Release tasks pass
+  --features custom-protocol so Tauri runs in production mode with the
+  embedded frontend; without it the app would try to load the devUrl
+  development server (http://127.0.0.1:1420) on the device. The feature
+  is also the crate default in launcher/src-tauri/Cargo.toml, and the
+  library refuses to compile a release build without it. build.rs turns
   OW_FDROID=1 into the compile-time cfg openwork_fdroid, which disables
   all in-app APK download and install code paths and adds the F-Droid
   update text. The GitHub release flavor does not run these tasks and

@@ -113,7 +113,19 @@ abstract class BuildTask : DefaultTask() {
             executable("cargo")
             args("build", "--lib", "--target", spec.triple)
             if (release) {
-                args("--release")
+                // Production mode: embed frontendDist and serve it over
+                // the custom protocol. Without this feature Tauri runs
+                // in development mode and the installed app tries to
+                // reach the devUrl server (http://127.0.0.1:1420),
+                // opening on a black screen. The feature is also the
+                // crate default; pass it explicitly so a future default
+                // change cannot silently break release APKs.
+                args("--release", "--features", "custom-protocol")
+            } else {
+                // Debug builds are development builds: `tauri android
+                // dev` serves the frontend from the devUrl server, so
+                // the production custom protocol must stay off.
+                args("--no-default-features")
             }
             environment("CC_${spec.envSuffix}", clang.path)
             environment("CC_$upper", clang.path)

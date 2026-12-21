@@ -1,3 +1,15 @@
+// A release build without the `custom-protocol` feature runs in Tauri
+// development mode and tries to load the frontend from the `devUrl`
+// server (http://127.0.0.1:1420), which does not exist on user devices:
+// the app opens on a black screen. Fail the build instead. The feature
+// is on by default (see Cargo.toml); `tauri dev` disables it on purpose
+// in debug builds, which this guard does not affect.
+#[cfg(all(not(debug_assertions), not(feature = "custom-protocol")))]
+compile_error!(
+    "release builds must enable the `custom-protocol` feature \
+     (it is on by default; do not build releases with --no-default-features)"
+);
+
 use std::collections::HashMap;
 use std::env;
 use std::fs;
