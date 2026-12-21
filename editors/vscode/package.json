@@ -1,6 +1,6 @@
 {
   "name": "openwork-ext",
-  "displayName": "OpenWork",
+  "displayName": "OpenWork Runner",
   "publisher": "openwork",
   "version": "0.1.0",
   "description": "Language support for OpenWork .ow files: syntax highlighting, snippets, diagnostics, formatting, run/test/watch commands and built-in hover and completion.",
