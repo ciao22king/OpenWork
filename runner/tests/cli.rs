@@ -264,6 +264,35 @@ fn runs_a_valid_file_and_returns_its_output() {
 }
 
 #[test]
+fn deep_recursion_reports_the_limit_instead_of_crashing() {
+    // Regression test: a debug build used to overflow the native stack and
+    // die with a segmentation fault before the 384-call limit was reached.
+    let directory = temporary("openwork-cli-recursion-test");
+    let app = directory.join("app.ow");
+    std::fs::write(&app, "fn f(n) {\n  return f(n + 1)\n}\nprint f(0)\n").unwrap();
+
+    let output = ow(&["run", &app.to_string_lossy()]);
+
+    assert_eq!(output.status.code(), Some(1), "{}", stderr(&output));
+    assert!(
+        stderr(&output).contains("function call depth limit exceeded"),
+        "{}",
+        stderr(&output)
+    );
+
+    // Exactly at the limit still runs: `down(383)` makes 384 calls.
+    std::fs::write(
+        &app,
+        "fn down(n) {\n  if n == 0 { return 0 }\n  return down(n - 1)\n}\nprint down(383)\n",
+    )
+    .unwrap();
+    let output = ow(&["run", &app.to_string_lossy()]);
+    assert!(output.status.success(), "{}", stderr(&output));
+    assert_eq!(normalize_newlines(&stdout(&output)), "0\n");
+    let _ = std::fs::remove_dir_all(&directory);
+}
+
+#[test]
 fn runs_a_program_from_standard_input() {
     let mut child = Command::new(env!("CARGO_BIN_EXE_ow"))
         .args(["run", "-"])

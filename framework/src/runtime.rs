@@ -12,11 +12,20 @@ use crate::{Error, Program};
 
 pub const DEFAULT_EXECUTION_LIMIT: usize = 1_000_000;
 
-/// Nested calls allowed before the runtime stops with an error. A release
-/// build with a 1 MB stack, the Windows main-thread default, handled 500
-/// calls in a test; 600 overflowed. This limit keeps a margin for functions
-/// with more locals.
+/// Nested calls allowed before the runtime stops with an error. This is a
+/// language limit, the same in debug and release builds: `execute` runs the
+/// program on a thread with [`RUNTIME_STACK_SIZE`] of stack, so reaching the
+/// limit reports an error instead of overflowing whatever stack the host
+/// happened to call from (1 MB for a Windows main thread, far less per call
+/// in a debug build than in a release one).
 const MAX_CALL_DEPTH: usize = 384;
+
+/// Stack size of the thread `execute` runs a program on. A debug build needs
+/// roughly 30 KB of native stack per nested `.ow` call, so the 384-call
+/// limit alone needs about 12 MB there; long operator chains also evaluate
+/// recursively. 32 MiB keeps a wide margin over both. The stack is mostly
+/// virtual memory: only the pages a program touches are committed.
+const RUNTIME_STACK_SIZE: usize = 32 * 1024 * 1024;
 
 /// Largest text `repeat` may build, so a bad count cannot exhaust memory.
 const MAX_REPEAT_LENGTH: usize = 10_000_000;
@@ -57,7 +66,7 @@ impl fmt::Display for Value {
 
 pub struct Runtime {
     execution_limit: usize,
-    input: Option<Box<dyn BufRead>>,
+    input: Option<Box<dyn BufRead + Send>>,
     opener: fn(&str) -> bool,
 }
 
@@ -76,8 +85,9 @@ impl Runtime {
         }
     }
 
-    /// Read `input()` from a custom reader instead of standard input.
-    pub fn with_input(mut self, input: Box<dyn BufRead>) -> Self {
+    /// Read `input()` from a custom reader instead of standard input. The
+    /// reader must be `Send`: `execute` runs the program on its own thread.
+    pub fn with_input(mut self, input: Box<dyn BufRead + Send>) -> Self {
         self.input = Some(input);
         self
     }
@@ -89,7 +99,52 @@ impl Runtime {
         self
     }
 
+    /// Run a compiled program. The program runs on a dedicated thread with a
+    /// large stack (32 MiB), so deep `.ow` recursion reaches the call-depth
+    /// limit and reports an error instead of overflowing the host thread's
+    /// stack; that is why `output` must be `Send`. If the thread cannot
+    /// start, the program runs on the current thread instead.
     pub fn execute(
+        &mut self,
+        program: &Program,
+        args: &[String],
+        output: &mut (impl Write + Send),
+    ) -> Result<(), Error> {
+        std::thread::scope(|scope| {
+            // Check that a thread with this stack size can start at all: a
+            // host may forbid threads or cap virtual memory. The check uses
+            // an empty thread because, once the real closure is handed to
+            // `spawn_scoped`, a failed spawn cannot give the borrows back
+            // for an inline run.
+            let probe = std::thread::Builder::new()
+                .stack_size(RUNTIME_STACK_SIZE)
+                .spawn_scoped(scope, || {});
+            let Ok(probe) = probe else {
+                return self.execute_inner(program, args, output);
+            };
+            let _ = probe.join();
+            let runtime = &mut *self;
+            let output = &mut *output;
+            let spawned = std::thread::Builder::new()
+                .name("openwork-runtime".to_owned())
+                .stack_size(RUNTIME_STACK_SIZE)
+                .spawn_scoped(scope, move || runtime.execute_inner(program, args, output));
+            match spawned {
+                Ok(handle) => match handle.join() {
+                    Ok(result) => result,
+                    // Keep the panic visible to the host, as it would be if
+                    // the program had run on the host thread.
+                    Err(payload) => std::panic::resume_unwind(payload),
+                },
+                Err(error) => Err(Error::new(
+                    0,
+                    format!("could not start the runtime thread: {error}"),
+                )),
+            }
+        })
+    }
+
+    fn execute_inner(
         &mut self,
         program: &Program,
         args: &[String],
@@ -117,7 +172,7 @@ struct Engine<'a, 'input, W> {
     scopes: Vec<HashMap<String, Value>>,
     args: &'a [String],
     output: &'a mut W,
-    input: Option<&'input mut (dyn BufRead + 'static)>,
+    input: Option<&'input mut (dyn BufRead + Send + 'static)>,
     scope_pool: Vec<HashMap<String, Value>>,
     steps: usize,
     execution_limit: usize,
