@@ -57,6 +57,9 @@ enum LoadState {
 }
 
 struct Loader {
+    /// Sources of a single-file bundle, by normalized relative path.
+    /// `None` loads modules from disk as usual.
+    embedded: Option<HashMap<String, String>>,
     modules: Vec<Module>,
     states: Vec<LoadState>,
     by_identity: HashMap<PathBuf, usize>,
@@ -74,6 +77,7 @@ pub(crate) fn load(
     identity: Option<PathBuf>,
 ) -> Result<ProgramGraph, Error> {
     let mut loader = Loader {
+        embedded: None,
         modules: Vec::new(),
         states: Vec::new(),
         by_identity: HashMap::new(),
@@ -101,6 +105,103 @@ pub(crate) fn load(
         entry,
         order: loader.order,
     })
+}
+
+/// Load a program whose modules come from an in-memory bundle instead of
+/// disk: the shape a compiled single-file app carries. `files` maps
+/// normalized relative paths (`main.ow`, `lib/util.ow`) to sources;
+/// imports resolve against the importing module's folder inside the
+/// bundle and may not leave it. Error names are the bundle paths, so a
+/// failure points at the original file and line.
+pub(crate) fn load_embedded(
+    files: &[(String, String)],
+    entry: &str,
+) -> Result<ProgramGraph, Error> {
+    let mut map: HashMap<String, String> = HashMap::new();
+    for (name, source) in files {
+        let name = normalize_virtual(name).ok_or_else(|| {
+            Error::new(
+                0,
+                format!("embedded file name `{name}` is not a relative path"),
+            )
+        })?;
+        if map.insert(name.clone(), source.clone()).is_some() {
+            return Err(Error::new(
+                0,
+                format!("embedded file `{name}` appears twice"),
+            ));
+        }
+    }
+    let entry = normalize_virtual(entry).ok_or_else(|| {
+        Error::new(
+            0,
+            format!("embedded entry `{entry}` is not a relative path"),
+        )
+    })?;
+    let source = map
+        .get(&entry)
+        .cloned()
+        .ok_or_else(|| Error::new(0, format!("embedded entry `{entry}` is missing")))?;
+    let base_dir = Path::new(&entry)
+        .parent()
+        .unwrap_or_else(|| Path::new(""))
+        .to_path_buf();
+    let mut loader = Loader {
+        embedded: Some(map),
+        modules: Vec::new(),
+        states: Vec::new(),
+        by_identity: HashMap::new(),
+        stack: Vec::new(),
+        order: Vec::new(),
+        total_bytes: 0,
+    };
+    let entry_index =
+        loader.load_source(&source, &entry, &base_dir, Some(PathBuf::from(&entry)), 1)?;
+    let all_exports: Vec<ModuleExports> = loader
+        .modules
+        .iter()
+        .map(|module| ModuleExports {
+            variables: module.exports.variables.clone(),
+            functions: module.exports.functions.clone(),
+        })
+        .collect();
+    for module in &loader.modules {
+        parser::validate_module(&module.statements, &module.imports, &all_exports)
+            .map_err(|error| error.in_source(&module.name))?;
+    }
+    Ok(ProgramGraph {
+        modules: loader.modules,
+        entry: entry_index,
+        order: loader.order,
+    })
+}
+
+/// Normalize a bundle path lexically: forward slashes, no `.` or empty
+/// parts, `..` resolved inside the bundle. `None` when the path is
+/// absolute or climbs out of the bundle.
+pub(crate) fn normalize_virtual(path: &str) -> Option<String> {
+    let unified = path.replace('\\', "/");
+    if unified.starts_with('/')
+        || (unified.len() > 2
+            && unified.as_bytes()[1] == b':'
+            && unified.as_bytes()[0].is_ascii_alphabetic())
+    {
+        return None;
+    }
+    let mut parts: Vec<&str> = Vec::new();
+    for part in unified.split('/') {
+        match part {
+            "" | "." => {}
+            ".." => {
+                parts.pop()?;
+            }
+            other => parts.push(other),
+        }
+    }
+    if parts.is_empty() {
+        return None;
+    }
+    Some(parts.join("/"))
 }
 
 impl Loader {
@@ -211,6 +312,9 @@ impl Loader {
         importer: &str,
         depth: usize,
     ) -> Result<usize, Error> {
+        if self.embedded.is_some() {
+            return self.load_embedded_file(target, import_line, importer, depth);
+        }
         let identity = std::fs::canonicalize(target).map_err(|error| {
             Error::new(
                 import_line,
@@ -244,6 +348,61 @@ impl Loader {
         let base_dir = target.parent().unwrap_or_else(|| Path::new("."));
         let display = target.display().to_string();
         self.load_source(&source, &display, base_dir, Some(identity), depth)
+    }
+}
+
+impl Loader {
+    fn load_embedded_file(
+        &mut self,
+        target: &Path,
+        import_line: usize,
+        importer: &str,
+        depth: usize,
+    ) -> Result<usize, Error> {
+        let name = normalize_virtual(&target.to_string_lossy()).ok_or_else(|| {
+            Error::new(
+                import_line,
+                format!(
+                    "module `{}` is outside the embedded bundle",
+                    target.display()
+                ),
+            )
+            .in_source(importer)
+        })?;
+        let identity = PathBuf::from(&name);
+        if let Some(&index) = self.by_identity.get(&identity) {
+            if self.states[index] == LoadState::Loading {
+                let mut chain: Vec<String> = self
+                    .stack
+                    .iter()
+                    .map(|module| self.modules[*module].name.clone())
+                    .collect();
+                chain.push(self.modules[index].name.clone());
+                return Err(Error::new(
+                    import_line,
+                    format!("import cycle: {}", chain.join(" -> ")),
+                )
+                .in_source(importer));
+            }
+            return Ok(index);
+        }
+        let source = self
+            .embedded
+            .as_ref()
+            .and_then(|files| files.get(&name))
+            .cloned()
+            .ok_or_else(|| {
+                Error::new(
+                    import_line,
+                    format!("cannot find module `{name}` in the embedded bundle"),
+                )
+                .in_source(importer)
+            })?;
+        let base_dir = Path::new(&name)
+            .parent()
+            .unwrap_or_else(|| Path::new(""))
+            .to_path_buf();
+        self.load_source(&source, &name, &base_dir, Some(identity), depth)
     }
 }
 

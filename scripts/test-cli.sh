@@ -529,4 +529,103 @@ if OW_CACHE_DIR="$PWD/deps-cache-empty" "$OW" run --offline deps-out-remote/deps
 fi
 grep -q 'offline mode' deps-offline.err || fail "offline error is not clear"
 
+# Single-file apps: the wrapper alone runs, with modules and assets.
+mkdir -p single/demo/lib single/demo/assets single/alone single/out
+printf '%s\n' 'import "lib/util.ow" as util' 'print util.greet("Ada")' 'print asset_text("words.txt")' >single/demo/main.ow
+printf '%s\n' 'fn greet(name) {' '  return "hello " + name' '}' >single/demo/lib/util.ow
+printf 'words here' >single/demo/assets/words.txt
+"$OW" compile single/demo -o single/out/demo.ow >single-compile.txt ||
+  fail "compile single-file ow project"
+grep -q 'Embedded 3 files' single-compile.txt || fail "compile does not report embedding"
+cp single/out/demo.ow single/alone/
+rm -rf single/demo
+(cd single/alone && OW_CACHE_DIR="$PWD/../cache" "$OW" run demo.ow >run.txt) ||
+  fail "run single-file ow app alone"
+grep -qx 'hello Ada' single/alone/run.txt || fail "embedded module did not run"
+grep -qx 'words here' single/alone/run.txt || fail "embedded asset did not read"
+(cd single/alone && "$OW" verify demo.ow >/dev/null) ||
+  fail "verify single-file app without certificate"
+(cd single/alone && "$OW" info demo.ow >info.txt) ||
+  fail "info single-file app without certificate"
+grep -q 'embedded:  3 files' single/alone/info.txt || fail "info does not list embedded files"
+# A tampered payload is refused.
+sed 's/d29yZHMgaGVyZQ==/d29yZHMgaGVyZQ==x/' single/alone/demo.ow >single/alone/tampered.ow
+if (cd single/alone && "$OW" run tampered.ow >/dev/null 2>tampered.err); then
+  fail "tampered single-file app runs"
+fi
+grep -q 'embedded' single/alone/tampered.err || fail "tamper error is not clear"
+# --no-embed keeps the reference-only wrapper.
+mkdir -p single/legacy single/legacy-out
+printf '%s\n' 'print "legacy"' >single/legacy/main.ow
+"$OW" compile single/legacy -o single/legacy-out/legacy.ow --no-embed >/dev/null ||
+  fail "compile --no-embed"
+if grep -q 'embedded_format' single/legacy-out/legacy.ow; then
+  fail "--no-embed wrapper carries a bundle"
+fi
+"$OW" run single/legacy-out/legacy.ow >single-legacy.txt ||
+  fail "run legacy wrapper"
+grep -qx 'legacy' single-legacy.txt || fail "legacy wrapper output wrong"
+if command -v python3 >/dev/null 2>&1; then
+  mkdir -p single/pyapp single/pyalone single/pyout
+  printf '%s\n' 'import pathlib' 'print(pathlib.Path("data.txt").read_text().strip())' >single/pyapp/main.py
+  printf 'py data\n' >single/pyapp/data.txt
+  printf 'SECRET=1\n' >single/pyapp/.env
+  OW_CACHE_DIR="$PWD/single/cache" "$OW" compile single/pyapp -o single/pyout/pyapp.ow >single-py-compile.txt ||
+    fail "compile single-file python project"
+  grep -q '.env (hidden)' single-py-compile.txt || fail "compile does not report excluded .env"
+  if grep -q 'SECRET' single/pyout/pyapp.ow; then
+    fail "secret travelled in the single file"
+  fi
+  cp single/pyout/pyapp.ow single/pyalone/
+  rm -rf single/pyapp
+  (cd single/pyalone && OW_CACHE_DIR="$PWD/../cache" "$OW" run pyapp.ow >run.txt) ||
+    fail "run single-file python app alone"
+  grep -qx 'py data' single/pyalone/run.txt || fail "embedded python data missing"
+fi
+
+# Trust: permissions, consent, secrets and secret scanning.
+mkdir -p trust/demo/data trust/home trust/out
+printf '%s\n' 'print read("data/note.txt")' 'print secret("API_KEY")' >trust/demo/main.ow
+printf 'hello-data' >trust/demo/data/note.txt
+printf '%s\n' '[permissions]' 'read = ["data/**"]' 'secrets = ["API_KEY"]' >trust/demo/openwork.toml
+printf 'value-123\n' | HOME="$PWD/trust/home" OW_SECRET_BACKEND=file "$OW" secret set demo API_KEY >trust-set.txt 2>trust-set.err ||
+  fail "secret set"
+grep -q 'unencrypted' trust-set.err || fail "file fallback is not declared"
+HOME="$PWD/trust/home" OW_SECRET_BACKEND=file "$OW" secret list demo >trust-list.txt ||
+  fail "secret list"
+grep -qx 'API_KEY' trust-list.txt || fail "secret list wrong"
+if grep -q 'value-123' trust-list.txt; then fail "secret list shows the value"; fi
+HOME="$PWD/trust/home" "$OW" compile trust/demo -o trust/out/demo.ow >trust-compile.txt ||
+  fail "compile app with permissions"
+grep -q 'let permissions = ' trust/out/demo.ow || fail "permissions not recorded in wrapper"
+if grep -q 'value-123' trust/out/demo.ow; then fail "secret embedded in wrapper"; fi
+mkdir -p trust/out/data
+printf 'hello-data' >trust/out/data/note.txt
+if HOME="$PWD/trust/home" OW_SECRET_BACKEND=file "$OW" run trust/out/demo.ow </dev/null >/dev/null 2>trust-refused.err; then
+  fail "compiled app runs without consent"
+fi
+grep -q 'consent' trust-refused.err || fail "consent refusal is not clear"
+HOME="$PWD/trust/home" OW_SECRET_BACKEND=file "$OW" run --yes trust/out/demo.ow >trust-run.txt ||
+  fail "run with --yes"
+grep -qx 'hello-data' trust-run.txt || fail "declared read did not work"
+grep -qx 'value-123' trust-run.txt || fail "secret was not injected"
+HOME="$PWD/trust/home" OW_SECRET_BACKEND=file "$OW" run trust/out/demo.ow >trust-remembered.txt ||
+  fail "remembered consent does not run"
+HOME="$PWD/trust/home" "$OW" info trust/out/demo.ow >trust-info.txt || fail "info with permissions"
+grep -q 'secrets:       API_KEY' trust-info.txt || fail "info does not show permissions"
+# Secret scan: redacted findings, exit 1, strict compile refuses.
+mkdir -p trust/leaky
+printf '%s\n' 'let k = "ghp_0123456789abcdefghij0123456789"' 'print k' >trust/leaky/main.ow
+if "$OW" scan trust/leaky >trust-scan.txt 2>trust-scan.err; then
+  fail "scan of leaky project succeeds"
+fi
+grep -q 'github-token' trust-scan.err || fail "scan does not name the rule"
+if grep -q 'ghp_0123' trust-scan.err; then fail "scan prints the secret value"; fi
+if "$OW" compile trust/leaky -o trust/out/leaky.ow --strict-secrets >/dev/null 2>trust-strict.err; then
+  fail "strict compile of leaky project succeeds"
+fi
+grep -q 'strict-secrets' trust-strict.err || fail "strict refusal is not clear"
+"$OW" scan trust/demo >trust-clean.txt || fail "scan of clean project fails"
+grep -q 'No likely secrets' trust-clean.txt || fail "clean scan output wrong"
+
 echo "All CLI checks passed."

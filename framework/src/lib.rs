@@ -19,7 +19,10 @@ use std::fmt;
 use std::io::Write;
 use std::path::Path;
 
-pub use runtime::{Runtime, Session, TestOutcome, TestRun, Value, DEFAULT_EXECUTION_LIMIT};
+pub use runtime::{
+    Permissions, RunPermission, Runtime, Session, TestOutcome, TestRun, Value,
+    DEFAULT_EXECUTION_LIMIT,
+};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Error {
@@ -168,6 +171,22 @@ pub fn compile_file(path: impl AsRef<Path>) -> Result<Program, Error> {
     Ok(Program { graph })
 }
 
+/// Load, parse and validate a program from an in-memory bundle of
+/// sources, as a compiled single-file app carries: `files` maps
+/// normalized relative paths (`main.ow`, `lib/util.ow`) to source text
+/// and `entry` names the entry module. Imports resolve inside the
+/// bundle and may not leave it; errors name the original file and line.
+pub fn compile_embedded(files: &[(String, String)], entry: &str) -> Result<Program, Error> {
+    let graph = modules::load_embedded(files, entry)?;
+    Ok(Program { graph })
+}
+
+/// Validate an embedded bundle without executing it; see
+/// [`compile_embedded`].
+pub fn check_embedded(files: &[(String, String)], entry: &str) -> Result<(), Error> {
+    compile_embedded(files, entry).map(|_| ())
+}
+
 /// Validate a source program without executing it.
 pub fn check(source: &str) -> Result<(), Error> {
     compile(source).map(|_| ())
@@ -197,7 +216,10 @@ pub fn run_with_args(
 
 #[cfg(test)]
 mod tests {
-    use super::{check, run, run_with_args, Error, Runtime, Value, DEFAULT_EXECUTION_LIMIT};
+    use super::{
+        check, run, run_with_args, Error, Permissions, RunPermission, Runtime, Value,
+        DEFAULT_EXECUTION_LIMIT,
+    };
 
     #[test]
     fn runs_variables_expressions_and_escaped_strings() {
@@ -2372,6 +2394,126 @@ print now() > 1700000000
             error.message
         );
     }
+    #[test]
+    fn embedded_bundle_runs_modules_and_assets_without_disk() {
+        let files = vec![
+            (
+                "main.ow".to_owned(),
+                "import \"lib/util.ow\" as util\nprint util.greet(\"Ada\")\nprint asset_text(\"data/words.txt\")\nprint assets()\nprint asset_bytes(\"blob.bin\")\n".to_owned(),
+            ),
+            (
+                "lib/util.ow".to_owned(),
+                "fn greet(name) {\n  return \"hello \" + name\n}\n".to_owned(),
+            ),
+        ];
+        let program = super::compile_embedded(&files, "main.ow").unwrap();
+        let mut output = Vec::new();
+        Runtime::default()
+            .with_assets([
+                ("data/words.txt".to_owned(), b"words here".to_vec()),
+                ("blob.bin".to_owned(), vec![0, 159, 255, 10]),
+            ])
+            .execute(&program, &[], &mut output)
+            .unwrap();
+        assert_eq!(
+            String::from_utf8(output).unwrap(),
+            "hello Ada\nwords here\n[blob.bin, data/words.txt]\n[0, 159, 255, 10]\n"
+        );
+        // Imports may not leave the bundle, and missing modules name
+        // the importing file.
+        let escaping = vec![(
+            "main.ow".to_owned(),
+            "import \"../outside.ow\"\n".to_owned(),
+        )];
+        let error = match super::compile_embedded(&escaping, "main.ow") {
+            Ok(_) => panic!("escaping import compiled"),
+            Err(error) => error,
+        };
+        assert_eq!(error.source.as_deref(), Some("main.ow"));
+        // Asset names may not escape the assets folder.
+        let error = error_of("print asset_text(\"../secret.txt\")\n");
+        assert!(error.message.contains("assets folder"), "{}", error.message);
+    }
+
+    #[test]
+    fn permissions_deny_undeclared_access_and_allow_declared() {
+        let dir = std::env::temp_dir().join("openwork-permissions-test");
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("data")).unwrap();
+        std::fs::write(dir.join("data/note.txt"), "inside").unwrap();
+        std::fs::write(dir.join("outside.txt"), "outside").unwrap();
+        let previous = std::env::current_dir().unwrap();
+        std::env::set_current_dir(&dir).unwrap();
+        let permissions = Permissions {
+            read: vec!["data/**".to_owned(), "assets/**".to_owned()],
+            write: vec!["out/**".to_owned()],
+            env: vec!["OW_PERM_TEST".to_owned()],
+            secrets: vec!["API_KEY".to_owned()],
+            ..Permissions::default()
+        };
+        std::env::set_var("OW_PERM_TEST", "yes");
+        std::env::set_var("OW_PERM_OTHER", "no");
+        let run_with = |source: &str| {
+            let program = super::compile(source).unwrap();
+            let mut output = Vec::new();
+            let result = Runtime::default()
+                .with_permissions(permissions.clone())
+                .with_secrets([("API_KEY".to_owned(), "s3cr3t-value".to_owned())])
+                .with_assets([("words.txt".to_owned(), b"asset words".to_vec())])
+                .execute(&program, &[], &mut output);
+            (result, String::from_utf8(output).unwrap())
+        };
+        let (result, output) = run_with(
+            "print read(\"data/note.txt\")\nprint env(\"OW_PERM_TEST\")\nprint secret(\"API_KEY\")\nprint asset_text(\"words.txt\")\n",
+        );
+        assert!(result.is_ok(), "{result:?}");
+        assert_eq!(output, "inside\nyes\ns3cr3t-value\nasset words\n");
+        for source in [
+            "print read(\"outside.txt\")\n",
+            "print read(\"data/../outside.txt\")\n",
+            "print env(\"OW_PERM_OTHER\")\n",
+            "print secret(\"OTHER_KEY\")\n",
+            "print write(\"evil.txt\", \"x\")\n",
+            "print open(\"data/note.txt\")\n",
+        ] {
+            let (result, _) = run_with(source);
+            let error = result.unwrap_err();
+            assert!(
+                error.message.contains("permission denied"),
+                "{source}: {}",
+                error.message
+            );
+        }
+        // Declared but not set: a clear error naming the command.
+        let program = super::compile("print secret(\"API_KEY\")\n").unwrap();
+        let mut output = Vec::new();
+        let error = Runtime::default()
+            .with_permissions(permissions.clone())
+            .execute(&program, &[], &mut output)
+            .unwrap_err();
+        assert!(error.message.contains("ow secret set"), "{}", error.message);
+        // No permissions at all stays the legacy unrestricted runtime.
+        let mut output = Vec::new();
+        super::run("print env(\"OW_PERM_OTHER\")\n", &mut output).unwrap();
+        assert_eq!(String::from_utf8(output).unwrap(), "no\n");
+        // run = true lets open() through.
+        let program = super::compile("print open(\"data/note.txt\")\n").unwrap();
+        let mut output = Vec::new();
+        Runtime::default()
+            .with_permissions(Permissions {
+                run: RunPermission::Allow,
+                ..Permissions::default()
+            })
+            .with_opener(|_| true)
+            .execute(&program, &[], &mut output)
+            .unwrap();
+        assert_eq!(String::from_utf8(output).unwrap(), "true\n");
+        std::env::set_current_dir(previous).unwrap();
+        std::env::remove_var("OW_PERM_TEST");
+        std::env::remove_var("OW_PERM_OTHER");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn assertions_pass_and_report_expected_and_actual() {
         assert_eq!(

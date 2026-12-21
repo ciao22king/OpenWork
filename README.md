@@ -293,13 +293,41 @@ Python or Node runtime must already be installed; `requires-python` and
 `engines.node` are checked and a mismatch is a clear error. See
 [docs/dependencies.md](docs/dependencies.md).
 
-`ow compile` creates one small `.ow` wrapper for a project. It finds the source
+`ow compile` creates one `.ow` file for a project, and the project travels
+inside it: the entry file, its modules or sources, dependency manifests and
+the `assets/` folder are embedded as base64 in the wrapper, checked against
+a SHA-256 digest before anything runs, so the single file runs on its own
+with no project folder next to it. Build output, dependency folders, hidden
+files (secrets such as `.env` never travel) and symlinks are excluded and
+reported; `--no-embed` keeps the old reference-only wrapper. An `.ow` app
+reads its shipped data with `asset_text`, `asset_bytes` and `assets()`, the
+same names in development (from `assets/` on disk) and in the single file.
+Other languages extract once into the cache and run from there, automatic
+dependencies included. It finds the source
 files of every supported language (`.py`, `.js`, `.ts`, `.rb`, `.pl`, `.php`,
 `.java`, `.kt`, `.cs`, `.swift`, `.dart`, `.go`, `.c`, `.cc`, `.cpp`, `.cxx`,
 `.rs`, `.lua`, `.R`, `.r`, `.exs`, `.sh`, and `.ow` itself) recursively, then writes the project
-name, its language, the startup file, and the list of files. It does not copy,
-rewrite or translate your code: the sources stay in their own files, so you keep
-coding normally with your own language and tools. For a
+name, its language, the startup file, and the list of files. It does not
+rewrite or translate your code, so you keep
+coding normally with your own language and tools. See
+[docs/single-file.md](docs/single-file.md).
+
+Apps can declare permissions and secrets in `openwork.toml`
+(`[permissions] read/write/env/net/secrets/run`). `ow compile` records
+the manifest in the wrapper, the first run of a compiled app asks
+consent for that exact app and permission set and remembers the
+decision, and the `.ow` built-ins (`read`, `write`, `env`, `open`,
+assets, `secret`) enforce it; other languages only inherit the
+declared environment variables and secrets, with no OS sandbox, and
+the consent prompt says so. Secret values live in the OS keychain
+when available (`ow secret set <app> NAME`, hidden prompt or stdin),
+else in a mode-0600 file that the command warns is unencrypted, and
+are injected as `secret("NAME")` in `.ow` or as environment
+variables elsewhere, never embedded in the app. `ow scan` finds
+likely secrets with values redacted (known token shapes, private
+keys, hard-coded assignments, `.env` by key name), `ow compile`
+warns automatically, and `--strict-secrets` blocks the compile. See
+[docs/trust.md](docs/trust.md). For a
 Python project it chooses `main.py`, then `__main__.py`, then the only `.py`
 file; for JavaScript it chooses `main.js`, then `index.js`, then `app.js`, then
 the only `.js` file; for Ruby it chooses `main.rb`, then `app.rb`, then the

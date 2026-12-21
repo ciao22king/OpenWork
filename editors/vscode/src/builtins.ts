@@ -73,8 +73,12 @@ export const BUILTINS: Builtin[] = [
   b("sep", "sep()", "The system path separator.", "Running"),
   b("cwd", "cwd()", "The current working directory.", "Running"),
   b("env", "env(name)", "Value of the environment variable, or empty text.", "Running"),
+  b("secret", "secret(name)", "Value of the app secret declared in [permissions] secrets, set with ow secret set.", "Running"),
   b("open", "open(path)", "True if the system opened the file or folder.", "Running"),
   b("read", "read(path)", "File contents as text.", "Running"),
+  b("asset_text", "asset_text(name)", "The named assets/ file as text, embedded in a compiled single-file app.", "Running"),
+  b("asset_bytes", "asset_bytes(name)", "The named assets/ file as a list of byte numbers.", "Running"),
+  b("assets", "assets()", "Sorted list of asset names available to this app.", "Running"),
   b("write", "write(path, text)", "Creates or replaces the file; returns bytes written.", "Running"),
   b("append_text", "append_text(path, text)", "Adds text to the end of the file; returns bytes written.", "Running"),
 ];

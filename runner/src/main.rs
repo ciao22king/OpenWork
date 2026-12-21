@@ -10,6 +10,8 @@ use std::time::Instant;
 mod certificate;
 mod deps;
 mod dev;
+mod embed;
+mod trust;
 // FFI calls into the Go translator live in this module.
 #[allow(unsafe_code)]
 mod translator;
@@ -312,25 +314,10 @@ fn execute(args: &[String]) -> Result<i32, String> {
         [path] if path.ends_with(".ow") || std::path::Path::new(path).exists() => {
             run_command(std::slice::from_ref(path))
         }
-        [command, directory] if command == "compile" => compile_directory(directory, None, false),
-        [command, directory, flag]
-            if command == "compile" && (flag == "--force" || flag == "-f") =>
-        {
-            compile_directory(directory, None, true)
-        }
-        [command, directory, flag, output] if command == "compile" && flag == "-o" => {
-            compile_directory(directory, Some(output), false)
-        }
-        [command, directory, flag, output, force]
-            if command == "compile" && flag == "-o" && (force == "--force" || force == "-f") =>
-        {
-            compile_directory(directory, Some(output), true)
-        }
-        [command, directory, force, flag, output]
-            if command == "compile" && (force == "--force" || force == "-f") && flag == "-o" =>
-        {
-            compile_directory(directory, Some(output), true)
-        }
+        [command, rest @ ..] if command == "compile" => compile_command(rest),
+        [command, rest @ ..] if command == "scan" => trust::scan_command(rest),
+        [command, rest @ ..] if command == "secret" => trust::secret_command(rest),
+        [command, rest @ ..] if command == "trust" => trust::trust_command(rest),
         _ => Err(
             "usage: ow <run|check|verify> <file.ow> [-- <app arguments>]\n\
              \u{20}      ow run - [-- <app arguments>]\n\
@@ -341,7 +328,10 @@ fn execute(args: &[String]) -> Result<i32, String> {
              \u{20}      ow verify <file.ow>...\n\
              \u{20}      ow info <file.ow>...\n\
              \u{20}      ow languages [--json]\n\
-             \u{20}      ow compile <directory> [-o <output.ow>]"
+             \u{20}      ow compile <directory> [-o <output.ow>] [--force] [--no-embed] [--strict-secrets]\n\
+             \u{20}      ow scan [file|folder] [--json]\n\
+             \u{20}      ow secret <set|list|remove> <app> [NAME]\n\
+             \u{20}      ow trust <list|forget <app>>"
                 .to_owned(),
         ),
     }
@@ -1585,11 +1575,28 @@ fn info_files_json(paths: &[String]) -> Result<i32, String> {
     finish(errors, paths.len())
 }
 
+/// The certificate next to an app, when there is one. A single-file
+/// app travels without it, so `info` and `verify` accept its absence
+/// when the wrapper embeds its project.
+fn optional_certificate(
+    path: &Path,
+    embedded: bool,
+) -> Result<Option<certificate::Certificate>, String> {
+    let certificate_path = certificate::path_for(path);
+    if certificate_path.exists() {
+        certificate::Certificate::read(&certificate_path).map(Some)
+    } else if embedded {
+        Ok(None)
+    } else {
+        certificate::Certificate::read(&certificate_path).map(Some)
+    }
+}
+
 fn info_one_json(path: &str) -> Result<String, String> {
     let resolved_path: String = if Path::new(path).is_dir() {
         let ow = Path::new(path).with_extension("ow");
         if !ow.exists() {
-            compile_directory(path, Some(&ow.to_string_lossy()), false)?;
+            compile_directory(path, Some(&ow.to_string_lossy()), false, true, false)?;
         }
         ow.to_string_lossy().into_owned()
     } else {
@@ -1597,7 +1604,10 @@ fn info_one_json(path: &str) -> Result<String, String> {
     };
     let path = Path::new(&resolved_path);
     validate_extension(path)?;
-    let certificate = certificate::Certificate::read(&certificate::path_for(path))?;
+    let source_text = fs::read_to_string(path).unwrap_or_default();
+    let bundle = embed::parse(&source_text)
+        .map_err(|message| user_error("info", &message, "recompile the app"))?;
+    let certificate = optional_certificate(path, bundle.is_some())?;
     let mut language = String::new();
     let mut project = String::new();
     let mut project_dir = String::new();
@@ -1608,19 +1618,28 @@ fn info_one_json(path: &str) -> Result<String, String> {
     let mut dependencies = String::new();
     if let Ok(source) = fs::read_to_string(path) {
         if let Some((p, lang, entry, pd, k)) = parse_wrapper_meta(&source) {
-            let resolved_for_deps = find_project_dir(path, &pd, &entry);
-            dependencies = deps::info_line(
-                &lang,
-                &resolved_for_deps,
-                &resolved_for_deps.join(&entry),
-                parse_wrapper_dependencies(&source).as_deref(),
-            )
-            .unwrap_or_default();
+            if bundle.is_some() {
+                dependencies = parse_wrapper_dependencies(&source)
+                    .map(|recorded| format!("{recorded} (embedded)"))
+                    .unwrap_or_default();
+            } else {
+                let resolved_for_deps = find_project_dir(path, &pd, &entry);
+                dependencies = deps::info_line(
+                    &lang,
+                    &resolved_for_deps,
+                    &resolved_for_deps.join(&entry),
+                    parse_wrapper_dependencies(&source).as_deref(),
+                )
+                .unwrap_or_default();
+            }
             project = p;
             language = lang;
             kind = k;
-            let resolved = find_project_dir(path, &pd, "");
-            project_dir = resolved.display().to_string();
+            project_dir = if bundle.is_some() {
+                "embedded in this file".to_owned()
+            } else {
+                find_project_dir(path, &pd, "").display().to_string()
+            };
             if language == "openwork" {
                 tool = "ow".to_owned();
                 tool_found = true;
@@ -1634,12 +1653,25 @@ fn info_one_json(path: &str) -> Result<String, String> {
             let _ = pd;
         }
     }
-    let status = match certificate::check(path) {
-        Ok(_) => "OK, the app matches its certificate",
-        Err(_) => "NOT OK",
+    let status = match (&certificate, &bundle) {
+        (Some(_), _) => match certificate::check(path) {
+            Ok(_) => "OK, the app matches its certificate",
+            Err(_) => "NOT OK",
+        },
+        (None, Some(_)) => "OK, the embedded bundle matches its digest",
+        (None, None) => "NOT OK",
     };
+    let app_name = certificate
+        .as_ref()
+        .map(|certificate| certificate.app.clone())
+        .unwrap_or_else(|| {
+            path.file_name()
+                .map(|name| name.to_string_lossy().into_owned())
+                .unwrap_or_default()
+        });
+    let file_bytes = fs::read(path).unwrap_or_default();
     let mut out = String::from("{");
-    out.push_str(&format!("\"app\": \"{}\",", json_escape(&certificate.app)));
+    out.push_str(&format!("\"app\": \"{}\",", json_escape(&app_name)));
     out.push_str(&format!("\"project\": \"{}\",", json_escape(&project)));
     out.push_str(&format!("\"language\": \"{}\",", json_escape(&language)));
     out.push_str(&format!("\"kind\": \"{}\",", json_escape(&kind)));
@@ -1654,23 +1686,77 @@ fn info_one_json(path: &str) -> Result<String, String> {
         "\"dependencies\": \"{}\",",
         json_escape(&dependencies)
     ));
-    out.push_str(&format!("\"size\": {},", certificate.size));
+    out.push_str(&format!(
+        "\"embedded_files\": {},",
+        bundle
+            .as_ref()
+            .map(|bundle| bundle.files.len())
+            .unwrap_or(0)
+    ));
+    out.push_str(&format!(
+        "\"embedded_bytes\": {},",
+        bundle
+            .as_ref()
+            .map(|bundle| bundle.total_bytes)
+            .unwrap_or(0)
+    ));
+    out.push_str(&format!(
+        "\"embedded_digest\": \"{}\",",
+        json_escape(
+            bundle
+                .as_ref()
+                .map(|bundle| bundle.digest.as_str())
+                .unwrap_or("")
+        )
+    ));
+    out.push_str(&format!(
+        "\"size\": {},",
+        certificate
+            .as_ref()
+            .map(|certificate| certificate.size)
+            .unwrap_or(file_bytes.len() as u64)
+    ));
     out.push_str(&format!(
         "\"sha256\": \"{}\",",
-        json_escape(&certificate.sha256)
+        json_escape(
+            certificate
+                .as_ref()
+                .map(|certificate| certificate.sha256.as_str())
+                .unwrap_or(&certificate::hex(&certificate::digest(&file_bytes)))
+        )
     ));
     out.push_str(&format!(
         "\"created\": \"{}\",",
-        json_escape(&certificate.created)
+        json_escape(
+            certificate
+                .as_ref()
+                .map(|certificate| certificate.created.as_str())
+                .unwrap_or("")
+        )
     ));
     out.push_str(&format!(
         "\"built_by\": \"{}\",",
-        json_escape(&certificate.built_by)
+        json_escape(
+            certificate
+                .as_ref()
+                .map(|certificate| certificate.built_by.as_str())
+                .unwrap_or("")
+        )
     ));
     out.push_str(&format!(
         "\"signature\": \"{}\",",
-        json_escape(&certificate.signature)
+        json_escape(
+            certificate
+                .as_ref()
+                .map(|certificate| certificate.signature.as_str())
+                .unwrap_or("")
+        )
     ));
+    let permissions_json = match trust::wrapper_permissions(&source_text) {
+        Ok(Some(permissions)) => trust::permissions_to_json(&permissions),
+        _ => "null".to_owned(),
+    };
+    out.push_str(&format!("\"permissions\": {},", permissions_json));
     out.push_str(&format!("\"status\": \"{}\"", json_escape(status)));
     out.push('}');
     Ok(out)
@@ -1696,15 +1782,19 @@ fn completions_command(shell: &str) -> Result<i32, String> {
 const BASH_COMPLETION: &str = r#"# bash completion for ow
 _ow() {
   local cur="${COMP_WORDS[COMP_CWORD]}"
-  local commands="run test repl check verify info new compile fmt clean install installed uninstall launch completions languages doctor"
+  local commands="run test repl check verify info new compile fmt clean install installed uninstall launch completions languages doctor scan secret trust"
   if [[ $COMP_CWORD -eq 1 ]]; then
     COMPREPLY=( $(compgen -W "$commands --version --help" -- "$cur") )
     return 0
   fi
   case "${COMP_WORDS[1]}" in
-    run) COMPREPLY=( $(compgen -W "--time --list --show-command --watch --no-deps --offline --help" -- "$cur") ) ;;
+    run) COMPREPLY=( $(compgen -W "--time --list --show-command --watch --no-deps --offline --yes --deny --help" -- "$cur") ) ;;
     test) COMPREPLY=( $(compgen -W "-u --update-snapshots --verbose --json --help" -- "$cur") ) ;;
     repl) COMPREPLY=( $(compgen -W "--help" -- "$cur") ) ;;
+    compile) COMPREPLY=( $(compgen -W "-o --force --no-embed --strict-secrets --help" -- "$cur") ) ;;
+    scan) COMPREPLY=( $(compgen -W "--json --help" -- "$cur") ) ;;
+    secret) COMPREPLY=( $(compgen -W "set list remove --help" -- "$cur") ) ;;
+    trust) COMPREPLY=( $(compgen -W "list forget --help" -- "$cur") ) ;;
     info|verify|check|fmt) COMPREPLY=( $(compgen -W "--json --help" -- "$cur") ) ;;
     doctor) COMPREPLY=( $(compgen -W "--json --lang --allow-missing --help" -- "$cur") ) ;;
     languages) COMPREPLY=( $(compgen -W "--json --wide --help" -- "$cur") ) ;;
@@ -1737,6 +1827,9 @@ _ow() {
     'completions:Print completion script'
     'languages:List languages'
     'doctor:Check tools'
+    'scan:Scan for likely secrets'
+    'secret:Manage per-app secrets'
+    'trust:Permission decisions'
   )
   _describe 'command' commands
 }
@@ -1745,12 +1838,16 @@ compdef _ow ow
 
 const FISH_COMPLETION: &str = r#"# fish completion for ow
 complete -c ow -f
-complete -c ow -n '__fish_use_subcommand' -a 'run test repl check verify info new compile fmt clean install installed uninstall launch completions languages doctor'
-complete -c ow -n '__fish_seen_subcommand_from run' -l time -l list -l show-command -l watch -l no-deps -l offline
+complete -c ow -n '__fish_use_subcommand' -a 'run test repl check verify info new compile fmt clean install installed uninstall launch completions languages doctor scan secret trust'
+complete -c ow -n '__fish_seen_subcommand_from run' -l time -l list -l show-command -l watch -l no-deps -l offline -l yes -l deny
 complete -c ow -n '__fish_seen_subcommand_from test' -s u -l update-snapshots -l verbose -l json
 complete -c ow -n '__fish_seen_subcommand_from info verify check fmt' -l json
 complete -c ow -n '__fish_seen_subcommand_from doctor' -l json -l lang -l allow-missing
 complete -c ow -n '__fish_seen_subcommand_from languages' -l json -l wide
+complete -c ow -n '__fish_seen_subcommand_from compile' -s o -l force -l no-embed -l strict-secrets
+complete -c ow -n '__fish_seen_subcommand_from scan' -l json
+complete -c ow -n '__fish_seen_subcommand_from secret' -a 'set list remove'
+complete -c ow -n '__fish_seen_subcommand_from trust' -a 'list forget'
 complete -c ow -n '__fish_seen_subcommand_from install' -l list -l upgrade
 complete -c ow -n '__fish_seen_subcommand_from completions' -a 'bash zsh fish'
 "#;
@@ -3114,13 +3211,41 @@ fn run_compiled(
     source: &str,
     args: &[String],
 ) -> Result<i32, String> {
+    // Development assets: an `assets/` folder next to the entry file,
+    // the same names a compiled single-file app embeds.
+    let asset_dir = path
+        .parent()
+        .map(|parent| parent.join("assets"))
+        .filter(|dir| dir.is_dir());
+    run_compiled_assets(program, path, source, args, Vec::new(), asset_dir, &[])
+}
+
+fn run_compiled_assets(
+    program: &openwork_framework::Program,
+    path: &Path,
+    source: &str,
+    args: &[String],
+    assets: Vec<(String, Vec<u8>)>,
+    asset_dir: Option<PathBuf>,
+    bundle_sources: &[(String, String)],
+) -> Result<i32, String> {
     // Not `stdout.lock()`: the program runs on the runtime thread, and a
     // `StdoutLock` cannot be sent to another thread. `Stdout` itself can;
     // it takes the lock again on every flush.
     let mut output = io::BufWriter::new(io::stdout());
-    let result = openwork_framework::Runtime::default().execute(program, args, &mut output);
+    let app_trust = trust::current();
+    let mut runtime = openwork_framework::Runtime::default()
+        .with_assets(assets)
+        .with_secrets(app_trust.secrets);
+    if let Some(permissions) = app_trust.permissions {
+        runtime = runtime.with_permissions(permissions);
+    }
+    if let Some(dir) = asset_dir {
+        runtime = runtime.with_asset_dir(dir);
+    }
+    let result = runtime.execute(program, args, &mut output);
     let flushed = output.flush();
-    result.map_err(|error| report(path, source, &error))?;
+    result.map_err(|error| report_with_sources(path, source, &error, bundle_sources))?;
     match flushed {
         Ok(()) => Ok(0),
         // The reader went away, as in `ow run app.ow | head`. Not an error.
@@ -3211,6 +3336,8 @@ struct RunOptions {
     watch: bool,
     no_deps: bool,
     offline: bool,
+    yes: bool,
+    deny: bool,
 }
 
 /// Parse `ow run` options. The four flags can come in any order, before or
@@ -3222,6 +3349,8 @@ fn parse_run_options(args: &[String]) -> Result<RunOptions, String> {
     let mut watch = false;
     let mut no_deps = false;
     let mut offline = false;
+    let mut yes = false;
+    let mut deny = false;
     let mut path: Option<String> = None;
     let mut arguments: Vec<String> = Vec::new();
     let mut after_separator = false;
@@ -3269,9 +3398,21 @@ fn parse_run_options(args: &[String]) -> Result<RunOptions, String> {
                     "`--offline` is given more than once: keep one copy and run again".to_owned(),
                 )
             }
+            "--yes" if !yes => yes = true,
+            "--yes" => {
+                return Err(
+                    "`--yes` is given more than once: keep one copy and run again".to_owned(),
+                )
+            }
+            "--deny" if !deny => deny = true,
+            "--deny" => {
+                return Err(
+                    "`--deny` is given more than once: keep one copy and run again".to_owned(),
+                )
+            }
             // `-` alone means standard input, so it is a path and not a flag.
             flag if flag.starts_with('-') && flag != "-" => {
-                return Err(user_error("run", &format!("unknown option `{flag}` for `run`"), "known options are --time, --list, --show-command, --watch, --no-deps and --offline; app arguments go after `--`. Run `ow --help`"));
+                return Err(user_error("run", &format!("unknown option `{flag}` for `run`"), "known options are --time, --list, --show-command, --watch, --no-deps, --offline, --yes and --deny; app arguments go after `--`. Run `ow --help`"));
             }
             other => {
                 if let Some(existing) = &path {
@@ -3302,6 +3443,9 @@ fn parse_run_options(args: &[String]) -> Result<RunOptions, String> {
                 .to_owned(),
         );
     }
+    if yes && deny {
+        return Err("`--yes` and `--deny` disagree: keep one of them and run again".to_owned());
+    }
     if no_deps && offline {
         return Err(
             "`--no-deps` and `--offline` disagree: keep one of them and run again".to_owned(),
@@ -3316,6 +3460,8 @@ fn parse_run_options(args: &[String]) -> Result<RunOptions, String> {
         watch,
         no_deps,
         offline,
+        yes,
+        deny,
     })
 }
 
@@ -3325,6 +3471,7 @@ fn run_command(args: &[String]) -> Result<i32, String> {
         SHOW_COMMAND.store(true, Ordering::Relaxed);
     }
     deps::set_run_flags(options.no_deps, options.offline);
+    trust::set_run_flags(options.yes, options.deny);
     if options.path == "-" {
         return run_standard_input(&options.arguments, options.timed);
     }
@@ -3344,11 +3491,69 @@ fn run_command(args: &[String]) -> Result<i32, String> {
     )
 }
 
+/// Run an embedded `.ow` project from its bundle: modules and assets
+/// come from the wrapper itself, the working directory is the folder
+/// the single file sits in, and errors name the original files.
+fn run_embedded_openwork(
+    wrapper_path: &Path,
+    bundle: &embed::Bundle,
+    entry: &str,
+    args: &[String],
+) -> Result<i32, String> {
+    if entry.is_empty() || bundle.get(entry).is_none() {
+        return Err(user_error(
+            "run",
+            &format!("the embedded entry `{entry}` is missing from this app"),
+            "recompile the app with `ow compile --force`",
+        ));
+    }
+    let sources = bundle.ow_sources();
+    let entry_source = sources
+        .iter()
+        .find(|(name, _)| name == entry)
+        .map(|(_, source)| source.clone())
+        .unwrap_or_default();
+    let program = openwork_framework::compile_embedded(&sources, entry)
+        .map_err(|error| report_with_sources(Path::new(entry), &entry_source, &error, &sources))?;
+    if SHOW_COMMAND.load(Ordering::Relaxed) {
+        note(format_args!(
+            "embedded: {} files, {} bytes, {}",
+            bundle.files.len(),
+            bundle.total_bytes,
+            bundle.digest
+        ));
+        note(format_args!(
+            "command: ow run {} (embedded {entry})",
+            wrapper_path.display()
+        ));
+    }
+    let wrapper_dir = wrapper_path
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+        .map(|parent| parent.to_path_buf())
+        .unwrap_or_else(|| PathBuf::from("."));
+    let previous = env::current_dir().ok();
+    let _ = env::set_current_dir(&wrapper_dir);
+    let result = run_compiled_assets(
+        &program,
+        Path::new(entry),
+        &entry_source,
+        args,
+        bundle.assets(),
+        None,
+        &sources,
+    );
+    if let Some(previous) = previous {
+        let _ = env::set_current_dir(previous);
+    }
+    result
+}
+
 fn run_file(path: &str, args: &[String], timed: bool, list: bool) -> Result<i32, String> {
     let resolved_path: String = if Path::new(path).is_dir() {
         let ow = Path::new(path).with_extension("ow");
         if !ow.exists() {
-            compile_directory(path, Some(&ow.to_string_lossy()), false)?;
+            compile_directory(path, Some(&ow.to_string_lossy()), false, true, false)?;
         }
         ow.to_string_lossy().into_owned()
     } else {
@@ -3358,17 +3563,66 @@ fn run_file(path: &str, args: &[String], timed: bool, list: bool) -> Result<i32,
     let source = read_source(path, "run")?;
     warn_when_changed(path);
     let meta = parse_wrapper_meta(&source);
-    if let (Some(recorded), Some((_p, language, entry, project_dir, _k))) =
-        (parse_wrapper_dependencies(&source), &meta)
-    {
-        if !list && !entry.is_empty() {
-            let dir = find_project_dir(path, project_dir, entry);
-            if let Some(manifest) = deps::manifest_for(language, &dir, &dir.join(entry)) {
-                if manifest.wrapper_value() != recorded {
-                    note(format_args!(
+    // A single-file app carries its project inside the wrapper. The
+    // payload digest is checked here, before anything runs: a tampered
+    // or damaged bundle is refused, never repaired silently.
+    let bundle = embed::parse(&source).map_err(|message| {
+        user_error(
+            "run",
+            &message,
+            "recompile the app with `ow compile --force`",
+        )
+    })?;
+    if bundle.is_none() {
+        if let (Some(recorded), Some((_p, language, entry, project_dir, _k))) =
+            (parse_wrapper_dependencies(&source), &meta)
+        {
+            if !list && !entry.is_empty() {
+                let dir = find_project_dir(path, project_dir, entry);
+                if let Some(manifest) = deps::manifest_for(language, &dir, &dir.join(entry)) {
+                    if manifest.wrapper_value() != recorded {
+                        note(format_args!(
                         "ow: warning: dependencies changed since `ow compile`; using the current set (run `ow compile --force` to record it)"
                     ));
+                    }
                 }
+            }
+        }
+    }
+    // Trust gate. A compiled app that declares permissions needs
+    // consent for this exact wrapper plus permission set before
+    // anything runs, and its declared secrets are loaded from the
+    // vault. A plain .ow source with an openwork.toml next to it is
+    // the developer's own app: permissions are enforced and secrets
+    // injected, but no consent prompt. No manifest anywhere is the
+    // legacy unrestricted behaviour.
+    trust::set_current(trust::AppTrust::default());
+    if !list {
+        if let Some((project, language, _entry, _dir, _kind)) = &meta {
+            if let Some(permissions) =
+                trust::wrapper_permissions(&source).map_err(user_error_message)?
+            {
+                trust::ensure_consent(project, language, &source, &permissions)?;
+                let secrets = trust::load_declared_secrets(project, &permissions);
+                if language != "openwork" {
+                    trust::prepare_child_env(&permissions, &secrets);
+                }
+                trust::set_current(trust::AppTrust {
+                    permissions: Some(permissions),
+                    secrets,
+                });
+            }
+        } else if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
+            if let Some(permissions) = trust::load_manifest(parent).map_err(user_error_message)? {
+                let app = path
+                    .file_stem()
+                    .map(|stem| stem.to_string_lossy().into_owned())
+                    .unwrap_or_default();
+                let secrets = trust::load_declared_secrets(&app, &permissions);
+                trust::set_current(trust::AppTrust {
+                    permissions: Some(permissions),
+                    secrets,
+                });
             }
         }
     }
@@ -3392,7 +3646,22 @@ fn run_file(path: &str, args: &[String], timed: bool, list: bool) -> Result<i32,
                 ));
             }
         }
+        // Embedded projects run from the bundle: `.ow` modules execute
+        // in memory, other languages extract to the cache once and run
+        // from there, dependencies included.
+        let project_dir = match &bundle {
+            Some(bundle) if language != "openwork" => embed::extract(bundle, &cache_root())
+                .map_err(|message| user_error("run", &message, ""))?
+                .to_string_lossy()
+                .into_owned(),
+            _ => project_dir,
+        };
         let run = |path: &Path, project: &str, entry: &str, args: &[String]| {
+            if language == "openwork" {
+                if let Some(bundle) = &bundle {
+                    return run_embedded_openwork(path, bundle, entry, args);
+                }
+            }
             match language.as_str() {
             "python" => run_python_project(path, project, entry, args),
             "javascript" => run_javascript_project(path, project, entry, args),
@@ -6364,6 +6633,33 @@ fn check_one(path: &str) -> Result<(), String> {
     let source = read_source(path, "check")?;
     // The whole import graph, not just this file.
     openwork_framework::check_file(path).map_err(|error| report(path, &source, &error))?;
+    // A single-file app checks its embedded bundle: digest first, then
+    // the embedded program itself, with no project folder needed.
+    let bundle = embed::parse(&source)
+        .map_err(|message| user_error("check", &message, "recompile the app"))?;
+    if let Some(bundle) = &bundle {
+        if let Some((_project, language, entry, _dir, _kind)) = parse_wrapper_meta(&source) {
+            if bundle.get(&entry).is_none() {
+                return Err(user_error(
+                    "check",
+                    &format!("the embedded entry `{entry}` is missing from this app"),
+                    "recompile the app with `ow compile --force`",
+                ));
+            }
+            if language == "openwork" {
+                let sources = bundle.ow_sources();
+                let entry_source = sources
+                    .iter()
+                    .find(|(name, _)| name == &entry)
+                    .map(|(_, text)| text.clone())
+                    .unwrap_or_default();
+                openwork_framework::check_embedded(&sources, &entry).map_err(|error| {
+                    report_with_sources(Path::new(&entry), &entry_source, &error, &sources)
+                })?;
+            }
+        }
+        return Ok(());
+    }
     // A wrapper for an `.ow` project also checks the project it points at,
     // so a broken module is caught before the app is handed out.
     if let Some((_project, language, entry, project_dir, _kind)) = parse_wrapper_meta(&source) {
@@ -6393,11 +6689,25 @@ fn project_name(directory: &Path) -> Result<std::ffi::OsString, String> {
 
 /// Add the source line to an error, so the user sees where it failed.
 fn report(path: &Path, source: &str, error: &openwork_framework::Error) -> String {
+    report_with_sources(path, source, error, &[])
+}
+
+fn report_with_sources(
+    path: &Path,
+    source: &str,
+    error: &openwork_framework::Error,
+    bundle_sources: &[(String, String)],
+) -> String {
     // An error inside an imported module names that module's file; show its
-    // source line, not the entry file's.
+    // source line, not the entry file's. Embedded modules have no file on
+    // disk, so their source comes from the bundle.
     let (shown_path, shown_source) = match &error.source {
         Some(name) if name != &path.display().to_string() => {
-            let text = fs::read_to_string(name).unwrap_or_default();
+            let text = bundle_sources
+                .iter()
+                .find(|(file, _)| file == name)
+                .map(|(_, text)| text.clone())
+                .unwrap_or_else(|| fs::read_to_string(name).unwrap_or_default());
             (name.clone(), text)
         }
         _ => (path.display().to_string(), source.to_owned()),
@@ -7236,7 +7546,72 @@ fn quote_wrapper(value: &str) -> String {
     result
 }
 
-fn compile_directory(directory: &str, output: Option<&str>, force: bool) -> Result<i32, String> {
+/// Parse `ow compile` options: the folder, `-o`, `--force` and
+/// `--no-embed` in any order, each flag once.
+fn compile_command(args: &[String]) -> Result<i32, String> {
+    let mut directory: Option<String> = None;
+    let mut output: Option<String> = None;
+    let mut force = false;
+    let mut embed = true;
+    let mut strict_secrets = false;
+    let mut index = 0;
+    while index < args.len() {
+        match args[index].as_str() {
+            "--force" | "-f" if !force => force = true,
+            "--force" | "-f" => {
+                return Err("`--force` is given more than once: keep one copy".to_owned())
+            }
+            "--no-embed" if embed => embed = false,
+            "--no-embed" => {
+                return Err("`--no-embed` is given more than once: keep one copy".to_owned())
+            }
+            "--strict-secrets" if !strict_secrets => strict_secrets = true,
+            "--strict-secrets" => {
+                return Err("`--strict-secrets` is given more than once: keep one copy".to_owned())
+            }
+            "-o" => {
+                if output.is_some() {
+                    return Err("`-o` is given more than once: keep one output".to_owned());
+                }
+                index += 1;
+                let Some(value) = args.get(index) else {
+                    return Err("`-o` needs an output file: use `-o app.ow`".to_owned());
+                };
+                output = Some(value.clone());
+            }
+            flag if flag.starts_with('-') => {
+                return Err(user_error(
+                    "compile",
+                    &format!("unknown option `{flag}` for `compile`"),
+                    "known options are -o, --force, --no-embed and --strict-secrets. Run `ow compile --help`",
+                ));
+            }
+            other => {
+                if let Some(existing) = &directory {
+                    return Err(user_error(
+                        "compile",
+                        &format!("`compile` takes one folder, but got `{existing}` and `{other}`"),
+                        "pass one project folder",
+                    ));
+                }
+                directory = Some(other.to_owned());
+            }
+        }
+        index += 1;
+    }
+    let Some(directory) = directory else {
+        return Err("`compile` needs a project folder: use `ow compile demo`".to_owned());
+    };
+    compile_directory(&directory, output.as_deref(), force, embed, strict_secrets)
+}
+
+fn compile_directory(
+    directory: &str,
+    output: Option<&str>,
+    force: bool,
+    embed: bool,
+    strict_secrets: bool,
+) -> Result<i32, String> {
     let directory = Path::new(directory);
     let project = project_name(directory)?.to_string_lossy().into_owned();
     let output_path = match output {
@@ -7286,6 +7661,85 @@ fn compile_directory(directory: &str, output: Option<&str>, force: bool) -> Resu
                         }
                     }
                 }
+            }
+        }
+    }
+    // Record the permission manifest in the wrapper, covered by the
+    // certificate: the first run asks consent for exactly this set,
+    // and the .ow built-ins enforce it.
+    let manifest = trust::load_manifest(directory).map_err(user_error_message)?;
+    if let Some(permissions) = &manifest {
+        if !generated.contains("let permissions = ") {
+            let line = format!(
+                "let permissions = {}\n",
+                quote_wrapper(&trust::permissions_to_json(permissions))
+            );
+            let anchor = if generated.contains("let dependencies = ") {
+                "let dependencies = "
+            } else if generated.contains("let kind = ") {
+                "let kind = "
+            } else {
+                "let language = "
+            };
+            if let Some(position) = generated.find(anchor) {
+                if let Some(line_end) = generated[position..].find('\n') {
+                    generated.insert_str(position + line_end + 1, &line);
+                }
+            }
+        }
+    }
+    // Secret scan of the project being compiled: findings are
+    // warnings with values redacted, and `--strict-secrets` turns
+    // them into a failed compile before anything is written. A
+    // secret baked into a single-file app ships to every recipient.
+    let findings = trust::scan_path(directory).map_err(user_error_message)?;
+    if !findings.is_empty() {
+        trust::print_findings(&findings, false);
+        if strict_secrets {
+            return Err(user_error_message(format!(
+                "compile refused by --strict-secrets: {} likely secret(s) in {}; move them to `ow secret set` or mark false positives with `ow:allow-secret`",
+                findings.len(),
+                directory.display()
+            )));
+        }
+        note(format_args!(
+            "ow: warning: {} likely secret(s) in this project (values redacted above); they would ship inside the app. Use `ow scan` to check, `--strict-secrets` to block",
+            findings.len()
+        ));
+    }
+    // Embed the project in the wrapper: the single file then runs on
+    // its own, with no project folder next to it. `--no-embed` keeps
+    // the old reference-only wrapper.
+    let mut embed_report: Vec<String> = Vec::new();
+    if embed {
+        if let Some((_project, language, entry, _dir, _kind)) = parse_wrapper_meta(&generated) {
+            if entry.is_empty() {
+                return Err(user_error_message(format!(
+                    "cannot embed {}: the project has no startup file; add one or use `ow compile --no-embed`",
+                    directory.display()
+                )));
+            }
+            let collected = embed::collect(directory, &language, &entry, &output_path)
+                .map_err(user_error_message)?;
+            let bundle = embed::build(collected.files).map_err(user_error_message)?;
+            generated = generated.replace(
+                "# Created by ow compile. The source code is not copied and not translated.\n# The code stays in its own files: build and run it with its own tools.\n",
+                "# Created by ow compile. The project is embedded below, so this\n# single file runs on its own; the code is not translated.\n",
+            );
+            let section = embed::render(&bundle);
+            if let Some(position) = generated.find("\nprint \"Project: \"") {
+                generated.insert_str(position + 1, &section);
+            } else {
+                generated.push_str(&section);
+            }
+            embed_report.push(format!(
+                "Embedded {} files ({} bytes, {})",
+                bundle.files.len(),
+                bundle.total_bytes,
+                bundle.digest
+            ));
+            for excluded in &collected.excluded {
+                embed_report.push(format!("Excluded: {excluded}"));
             }
         }
     }
@@ -7425,14 +7879,47 @@ fn compile_directory(directory: &str, output: Option<&str>, force: bool) -> Resu
         certificate_path.display(),
         signed.sha256
     ));
+    for line in &embed_report {
+        out_line(line);
+    }
     Ok(0)
+}
+
+/// Verify one app: the embedded bundle digest when the app is a
+/// single file, and the certificate when one sits next to it. A
+/// single-file app verifies on its own, with no certificate file.
+fn verify_one(path: &Path) -> Result<String, String> {
+    let source = read_source(path, "verify")?;
+    let bundle = embed::parse(&source)
+        .map_err(|message| user_error("verify", &message, "recompile the app"))?;
+    let certificate_path = certificate::path_for(path);
+    if certificate_path.exists() {
+        let message = certificate::verify(path)?;
+        return Ok(match &bundle {
+            Some(bundle) => format!(
+                "{message}; embedded bundle of {} files matches its digest",
+                bundle.files.len()
+            ),
+            None => message,
+        });
+    }
+    match bundle {
+        Some(bundle) => Ok(format!(
+            "{}: embedded bundle of {} files ({} bytes) matches its digest {}",
+            path.display(),
+            bundle.files.len(),
+            bundle.total_bytes,
+            bundle.digest
+        )),
+        None => certificate::verify(path),
+    }
 }
 
 fn verify_files(paths: &[String]) -> Result<i32, String> {
     let mut errors = Vec::new();
     for path in paths {
         let path = Path::new(path);
-        match validate_extension(path).and_then(|()| certificate::verify(path)) {
+        match validate_extension(path).and_then(|()| verify_one(path)) {
             Ok(message) => out_line(format_args!("OK {message}")),
             Err(message) => errors.push(message),
         }
@@ -7463,7 +7950,7 @@ fn info_one(path: &str) -> Result<String, String> {
     let resolved_path: String = if Path::new(path).is_dir() {
         let ow = Path::new(path).with_extension("ow");
         if !ow.exists() {
-            compile_directory(path, Some(&ow.to_string_lossy()), false)?;
+            compile_directory(path, Some(&ow.to_string_lossy()), false, true, false)?;
         }
         ow.to_string_lossy().into_owned()
     } else {
@@ -7471,21 +7958,44 @@ fn info_one(path: &str) -> Result<String, String> {
     };
     let path = Path::new(&resolved_path);
     validate_extension(path)?;
-    let certificate = certificate::Certificate::read(&certificate::path_for(path))?;
+    let source_text = fs::read_to_string(path).unwrap_or_default();
+    let bundle = embed::parse(&source_text)
+        .map_err(|message| user_error("info", &message, "recompile the app"))?;
+    let certificate = optional_certificate(path, bundle.is_some())?;
     let mut text = String::new();
-    text.push_str(&format!("app:       {}\n", certificate.app));
-    text.push_str(&format!("project:   {}\n", certificate.project));
+    let app_name = certificate
+        .as_ref()
+        .map(|certificate| certificate.app.clone())
+        .unwrap_or_else(|| {
+            path.file_name()
+                .map(|name| name.to_string_lossy().into_owned())
+                .unwrap_or_default()
+        });
+    text.push_str(&format!("app:       {app_name}\n"));
+    if let Some(certificate) = &certificate {
+        text.push_str(&format!("project:   {}\n", certificate.project));
+    } else if let Some((project, _, _, _, _)) = parse_wrapper_meta(&source_text) {
+        text.push_str(&format!("project:   {project}\n"));
+    }
     if let Ok(source) = fs::read_to_string(path) {
         if let Some((project, language, _, project_dir, kind)) = parse_wrapper_meta(&source) {
             let resolved = find_project_dir(path, &project_dir, "");
             text.push_str(&format!("language:  {}\n", language));
             text.push_str(&format!("kind:      {}\n", kind));
-            text.push_str(&format!("project dir: {}\n", resolved.display()));
+            if bundle.is_some() {
+                text.push_str("project dir: embedded in this file\n");
+            } else {
+                text.push_str(&format!("project dir: {}\n", resolved.display()));
+            }
             let _ = project;
             if language == "openwork" {
                 text.push_str("tool:      ow (found)\n");
             } else if let Some(row) = language_row(&language) {
-                if let Some(line) = deps::info_line(
+                if bundle.is_some() {
+                    if let Some(recorded) = parse_wrapper_dependencies(&source) {
+                        text.push_str(&format!("deps:      {recorded} (embedded)\n"));
+                    }
+                } else if let Some(line) = deps::info_line(
                     &language,
                     &resolved,
                     &resolved.join(
@@ -7509,14 +8019,58 @@ fn info_one(path: &str) -> Result<String, String> {
             }
         }
     }
-    text.push_str(&format!("size:      {} bytes\n", certificate.size));
-    text.push_str(&format!("sha256:    {}\n", certificate.sha256));
-    text.push_str(&format!("created:   {}\n", certificate.created));
-    text.push_str(&format!("built by:  ow {}\n", certificate.built_by));
-    text.push_str(&format!("signature: {}\n", certificate.signature));
-    match certificate::check(path) {
-        Ok(_) => text.push_str("status:    OK, the app matches its certificate\n"),
-        Err(message) => text.push_str(&format!("status:    NOT OK ({message})\n")),
+    match trust::wrapper_permissions(&source_text) {
+        Ok(Some(permissions)) => {
+            text.push_str("permissions:\n");
+            for line in trust::describe_permissions(&permissions) {
+                text.push_str(&format!("  {line}\n"));
+            }
+        }
+        Ok(None) => {
+            if parse_wrapper_meta(&source_text).is_some() {
+                text.push_str("permissions: none declared (legacy unrestricted app)\n");
+            }
+        }
+        Err(message) => text.push_str(&format!("permissions: invalid ({message})\n")),
+    }
+    if let Some(bundle) = &bundle {
+        text.push_str(&format!(
+            "embedded:  {} files, {} bytes\n",
+            bundle.files.len(),
+            bundle.total_bytes
+        ));
+        for file in &bundle.files {
+            text.push_str(&format!("  {} ({} bytes)\n", file.path, file.bytes.len()));
+        }
+        text.push_str(&format!("digest:    {}\n", bundle.digest));
+    }
+    let file_bytes = fs::read(path).unwrap_or_default();
+    text.push_str(&format!(
+        "size:      {} bytes\n",
+        certificate
+            .as_ref()
+            .map(|certificate| certificate.size)
+            .unwrap_or(file_bytes.len() as u64)
+    ));
+    text.push_str(&format!(
+        "sha256:    {}\n",
+        certificate
+            .as_ref()
+            .map(|certificate| certificate.sha256.clone())
+            .unwrap_or_else(|| certificate::hex(&certificate::digest(&file_bytes)))
+    ));
+    if let Some(certificate) = &certificate {
+        text.push_str(&format!("created:   {}\n", certificate.created));
+        text.push_str(&format!("built by:  ow {}\n", certificate.built_by));
+        text.push_str(&format!("signature: {}\n", certificate.signature));
+    }
+    match (&certificate, &bundle) {
+        (Some(_), _) => match certificate::check(path) {
+            Ok(_) => text.push_str("status:    OK, the app matches its certificate\n"),
+            Err(message) => text.push_str(&format!("status:    NOT OK ({message})\n")),
+        },
+        (None, Some(_)) => text.push_str("status:    OK, the embedded bundle matches its digest\n"),
+        (None, None) => text.push_str("status:    NOT OK (no certificate)\n"),
     }
     Ok(text)
 }
@@ -8078,7 +8632,7 @@ fn escape_json(value: &str) -> String {
 fn print_command_help(command: &str) {
     let text = match command {
         "run" => {
-            "ow run <file.ow> [--time] [--list] [--show-command] [--watch] [--no-deps|--offline] [-- <app arguments>]\n\
+            "ow run <file.ow> [--time] [--list] [--show-command] [--watch] [--no-deps|--offline] [--yes|--deny] [-- <app arguments>]\n\
              \n\
              Run an app. A wrapper file runs the project it points to; any other file runs on\n\
              its own. `ow run -` reads the app from standard input.\n\
@@ -8091,11 +8645,17 @@ fn print_command_help(command: &str) {
              --watch         Rerun when the app or a file it uses changes; Ctrl-C stops\n\
              --no-deps       Do not prepare Python/JavaScript dependencies\n\
              --offline       Only reuse prepared dependencies (OW_OFFLINE=1 works too)\n\
+             --yes           Allow the app its declared permissions and remember it\n\
+             --deny          Refuse the app its declared permissions for this run\n\
              \n\
              The options can come in any order, and app arguments go after `--`.\n\
              Python projects (PEP 723 metadata, requirements.txt, pyproject.toml) and\n\
              JavaScript projects (package.json) get their dependencies installed once\n\
              into an isolated cache environment and reused; see docs/dependencies.md.\n\
+             An app that declares [permissions] in openwork.toml asks consent on its\n\
+             first compiled run and remembers the decision for that exact app and\n\
+             permission set; see docs/trust.md. Declared secrets are loaded from the\n\
+             vault (`ow secret set <app> NAME`).\n\
              With --watch, a plain .ow app reruns when it or an imported module changes;\n\
              a wrapper reruns when its project sources change. Errors do not stop the\n\
              watcher: fix the file and it runs again.\n\
@@ -8185,13 +8745,21 @@ fn print_command_help(command: &str) {
              ow new demo --lang rust --kind gui\n"
         }
         "compile" => {
-            "ow compile <folder> [-o <file.ow>] [--force]\n\
+            "ow compile <folder> [-o <file.ow>] [--force] [--no-embed] [--strict-secrets]\n\
              \n\
-             Compile a project folder into a `.ow` wrapper and write `certificate.json`.\n\
+             Compile a project folder into a single `.ow` file with the project\n\
+             embedded in it, and write `certificate.json`. The file runs on its own:\n\
+             `ow run app.ow` needs no project folder. Build output, dependency\n\
+             folders, hidden files and symlinks are excluded and reported.\n\
              \n\
              Options:\n\
-             -o <file.ow>  Write the wrapper here instead of next to the folder\n\
-             --force       Replace an existing wrapper and certificate\n\
+             -o <file.ow>  Write the app here instead of next to the folder\n\
+             --force       Replace an existing app and certificate\n\
+             --no-embed    Old wrapper that references the project folder\n\
+             --strict-secrets  Fail when the secret scan finds likely secrets\n\
+             \n\
+             The [permissions] section of openwork.toml is recorded in the wrapper,\n\
+             and the project is scanned for likely secrets (values redacted).\n\
              \n\
              Example:\n\
              ow compile demo -o demo.ow\n"
@@ -8286,6 +8854,43 @@ fn print_command_help(command: &str) {
              Example:\n\
              ow clean --dry-run\n"
         }
+        "scan" => {
+            "ow scan [file|folder] [--json]\n\
+             \n\
+             Scan for likely secrets: known token shapes (AWS, GitHub, OpenAI-style\n\
+             sk- keys, Slack, Google, JWT, private keys, passwords in URLs) and\n\
+             hard-coded password/secret assignments. Values are always redacted.\n\
+             A .env file is reported by key name only. Mark a false positive with\n\
+             `ow:allow-secret` on the line, or list paths in .owignore-secrets.\n\
+             Exit code 1 when anything is found, so CI can gate on it.\n\
+             \n\
+             Example:\n\
+             ow scan\n\
+             ow scan demo --json\n"
+        }
+        "secret" => {
+            "ow secret set <app> <NAME>\n\
+             ow secret list <app>\n\
+             ow secret remove <app> <NAME>\n\
+             \n\
+             Per-app secrets, declared under [permissions] secrets in openwork.toml\n\
+             and read with secret(\"NAME\") in .ow or as an environment variable in\n\
+             other languages. `set` reads the value from a hidden prompt, or from\n\
+             stdin when piped; never from the command line. Values live in the OS\n\
+             keychain when available, else in ~/.openwork/secrets (mode 0600,\n\
+             unencrypted, and the command says so). `list` shows names only.\n\
+             \n\
+             Example:\n\
+             ow secret set demo API_KEY\n\
+             ow secret list demo\n"
+        }
+        "trust" => {
+            "ow trust list\n\
+             ow trust forget <app>\n\
+             \n\
+             Remembered permission decisions for compiled apps. `forget` makes the\n\
+             next run ask consent again.\n"
+        }
         _ => "",
     };
     if text.is_empty() {
@@ -8329,6 +8934,9 @@ USAGE:\n\
   ow search <word>                      Search package names and descriptions\n\
   ow update-check                       Check for a newer ow version\n\
   ow doctor [--json] [--lang <language>] Check every language tool, version and install steps\n\
+  ow scan [file|folder] [--json]        Scan for likely secrets (values redacted)\n\
+  ow secret <set|list|remove> <app> [NAME] Manage per-app secrets\n\
+  ow trust <list|forget <app>>          Remembered permission decisions\n\
   ow register                           Install the .ow file association for the current user\n\
   ow unregister                         Remove the .ow file association\n\
   ow service <subcommand>               Manage the background daemon (install, uninstall, start, stop, restart, status, run)\n\
@@ -8345,6 +8953,8 @@ OPTIONS:\n\
   --watch       Rerun `ow run` when the app or a file it uses changes\n\
   --no-deps     Do not prepare Python/JavaScript dependencies\n\
   --offline     Only reuse prepared dependencies (no downloads)\n\
+  --yes         Allow declared permissions and remember the decision\n\
+  --deny        Refuse declared permissions for this run\n\
 \n\
 The `run` options can come in any order, before or after the file, and\n\
 `--show-command` can be used together with `--time`, `--list` and `--watch`. App\n\
@@ -9352,6 +9962,8 @@ mod tests {
                 watch: true,
                 no_deps: false,
                 offline: false,
+                yes: false,
+                deny: false,
             }
         );
         // Flags after the file work the same way.
