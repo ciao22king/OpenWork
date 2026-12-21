@@ -1,0 +1,15 @@
+# Run with: ow test examples/stdlib_test.ow
+fn test_sort_and_reverse() {
+  assert_eq([10, 20, 30], sort([30, 10, 20]))
+  assert_eq([3, 2, 1], reverse([1, 2, 3]))
+}
+
+fn test_maps_and_json() {
+  let person = {"name": "Ada", "age": 41}
+  assert_eq("Ada", person["name"])
+  assert_eq(person, json_parse(json_stringify(person)))
+}
+
+fn test_report_snapshot() {
+  assert_snapshot("report", "sorted: [10, 20, 30]\n")
+}

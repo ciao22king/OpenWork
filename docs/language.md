@@ -235,6 +235,120 @@ at most 32 deep, and 16 MB of source in total.
 See `examples/modules/` for a runnable three-file program:
 `ow run examples/modules/main.ow`.
 
+## The development loop: test, repl, watch
+
+Three commands cover the edit-run cycle without leaving `ow`.
+
+### `ow test`
+
+Tests live in files named `*_test.ow`. Every top-level `fn test_name()`
+with no arguments is a test; other functions are helpers. Test files can
+import modules like any program, so the code under test stays in its own
+file:
+
+```ow
+# math_test.ow
+fn double(x) { return x * 2 }
+
+fn test_double() {
+  assert_eq(42, double(21))
+  assert(double(0) == 0, "zero stays zero")
+  assert_ne(double(1), double(2))
+  assert_approx(0.3, 0.1 + 0.2, 0.001)
+}
+```
+
+`ow test` searches the current folder recursively (hidden folders and
+`target`, `build`, `dist`, `vendor`, `node_modules` are skipped);
+`ow test <file|folder>...` runs only what you name. Files run in sorted
+order, each isolated in a fresh runtime, and tests inside a file run in
+definition order and share that file's top-level state. Printed output
+is captured and shown for failures, or for every test with `--verbose`.
+The summary counts passes and failures, the exit code is 0 or 1, and
+`--json` prints the same report as JSON for scripts and CI. A test file
+with no `test_*` functions is a failure, not a silent pass.
+
+A failing assertion names the file and line; `assert_eq(expected,
+actual)` shows both values. Assertions are ordinary built-ins, so they
+also work in a program, and a call can stand alone as a statement
+anywhere: `greet.hello("Ada")` discards the returned value.
+
+Standard input is empty during tests: `input()` reads end of file and
+returns `""` instead of blocking the suite. The usual execution and
+call-depth limits apply per test.
+
+For output that is easier to eyeball than to assert value by value,
+`assert_snapshot(name, text)` compares text against
+`__snapshots__/<test-file>-<name>.snap` next to the test file:
+
+```ow
+fn test_report() {
+  assert_snapshot("report", "double 21 = 42\n")
+}
+```
+
+A missing snapshot fails and says how to create it; a changed one fails
+with a line diff (`-` is the snapshot, `+` is the new output).
+`ow test -u` (or `--update-snapshots`) writes snapshots instead of
+comparing them: check the written files before committing them, and
+never pass `-u` in CI, so a missing or changed snapshot stays red
+there. Snapshot comparison ignores line-ending differences.
+
+### `ow repl`
+
+`ow repl` is an interactive session. Expressions print their value
+(strings quoted), statements run, and variables, functions and imports
+persist between lines. Blocks can span lines: the prompt shows `...`
+until the brackets close. Imports resolve against the current folder,
+an imported module runs once, and redefining a variable or function
+replaces it, which is how you fix a definition without restarting.
+`:help` lists the commands, `:clear` forgets everything (including
+loaded modules, so edited files reload), `:quit` and Ctrl-D exit, and
+an error never ends the session. Ctrl-C stops the REPL.
+
+Piped input runs the same way without prompts, which makes the REPL
+usable in scripts: the exit code is 1 if any chunk failed.
+
+```text
+$ ow repl
+OpenWork REPL - type code, :help for commands, :quit to exit
+ow> let total = 40
+ow> total + 2
+42
+ow> fn double(x) {
+...   return x * 2
+... }
+ow> double(total)
+80
+```
+
+### `ow run --watch`
+
+`ow run --watch app.ow` runs the app, then reruns it whenever a file it
+uses changes, until Ctrl-C. Each run is announced on standard error
+with the time (UTC) and the exit code, and the changed files are named.
+A syntax or runtime error is reported and watching continues: fix the
+file and it runs again. `--watch` combines with `--time`,
+`--show-command`, `--list` and app arguments after `--`.
+
+What is watched depends on the target:
+
+- a plain `.ow` file: the file and everything it imports, including a
+  module that does not exist yet, so creating it reruns;
+- a wrapper for an `.ow` project: the wrapper, the entry file and its
+  modules;
+- a wrapper for another language: the wrapper, the project's source
+  files for that language and its manifests (`Cargo.toml`, `go.mod`,
+  `package.json`, `requirements.txt`, and friends), so adding a source
+  file also reruns;
+- a project folder: its wrapper and every source file in it.
+
+The watcher polls a few times a second and waits for saves to settle
+before rerunning, so an editor's atomic save or a save-all is one
+rerun, not several. It does not restart an app that is still running:
+a long-running app finishes (or is stopped with Ctrl-C) before the next
+run starts.
+
 ## Maps
 
 Read a value with its key: `person["name"]`, or with a dot when the key
@@ -422,6 +536,16 @@ print format_time(3661)
 print format_date(1709164800)
 ```
 
+### Testing
+
+| Name | Arguments | Returns | Error |
+| --- | --- | --- | --- |
+| `assert(cond)` / `assert(cond, message)` | boolean, optional text | `true` | condition is false, or not a boolean |
+| `assert_eq(expected, actual)` / with message | two values, optional text | `true` | values differ; the error shows expected and actual |
+| `assert_ne(a, b)` / with message | two values, optional text | `true` | values are equal |
+| `assert_approx(expected, actual, epsilon)` / with message | three numbers, optional text | `true` | difference above `epsilon`, or `epsilon` negative |
+| `assert_snapshot(name, text)` / with message | two texts, optional text | `true` | snapshot missing or different; only under `ow test` |
+
 ### Running
 
 | Name | Arguments | Returns | Error |
@@ -441,7 +565,8 @@ print format_date(1709164800)
 ## Exit codes
 
 `ow run` returns 0 when the app ends normally, 1 when `ow` itself reports an
-error, and the code the app returns otherwise. On Linux and macOS an app
+error, and the code the app returns otherwise. `ow test` returns 0 when
+every test passes and 1 otherwise. On Linux and macOS an app
 stopped by a signal returns 128 plus the signal number, as a shell does:
 `SIGTERM` gives 143, `SIGINT` gives 130. `ow` also prints the signal name on
 standard error.

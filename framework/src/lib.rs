@@ -19,7 +19,7 @@ use std::fmt;
 use std::io::Write;
 use std::path::Path;
 
-pub use runtime::{Runtime, Value, DEFAULT_EXECUTION_LIMIT};
+pub use runtime::{Runtime, Session, TestOutcome, TestRun, Value, DEFAULT_EXECUTION_LIMIT};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Error {
@@ -87,6 +87,30 @@ impl std::error::Error for Error {}
 /// others. Modules run once each, dependencies first.
 pub struct Program {
     pub(crate) graph: modules::ProgramGraph,
+}
+
+impl Program {
+    /// The files this program was loaded from, entry file first, then its
+    /// modules in the order they run. A program compiled from a bare
+    /// source string names only what it imported, if anything. A file
+    /// watcher uses this to know what to watch.
+    pub fn source_files(&self) -> Vec<std::path::PathBuf> {
+        let mut files = Vec::new();
+        let entry = &self.graph.modules[self.graph.entry];
+        if !entry.name.is_empty() {
+            files.push(std::path::PathBuf::from(&entry.name));
+        }
+        for &index in &self.graph.order {
+            if index == self.graph.entry {
+                continue;
+            }
+            let name = &self.graph.modules[index].name;
+            if !name.is_empty() {
+                files.push(std::path::PathBuf::from(name));
+            }
+        }
+        files
+    }
 }
 
 /// Parse and validate a complete `.ow` program from a source string.
@@ -2347,5 +2371,188 @@ print now() > 1700000000
             "{}",
             error.message
         );
+    }
+    #[test]
+    fn assertions_pass_and_report_expected_and_actual() {
+        assert_eq!(
+            run_output(
+                "assert(1 < 2)\nassert_eq(42, 40 + 2)\nassert_ne(\"a\", \"b\")\nassert_approx(0.3, 0.1 + 0.2, 0.001)\nprint \"ok\"\n"
+            ),
+            "ok\n"
+        );
+        let error = error_of("assert_eq(42, 41, \"the answer\")\n");
+        assert_eq!(error.line, 1);
+        assert!(
+            error.message.contains("expected 42, got 41: the answer"),
+            "{}",
+            error.message
+        );
+        let error = error_of("assert_eq(\"1\", 1)\n");
+        assert!(
+            error.message.contains("expected \"1\", got 1"),
+            "{}",
+            error.message
+        );
+        assert!(error_of("assert(false)\n")
+            .message
+            .contains("assertion failed"));
+        assert!(error_of("assert_ne(2, 2)\n").message.contains("differ"));
+        assert!(error_of("assert_approx(1, 2, 0.5)\n")
+            .message
+            .contains("within 0.5"));
+        assert!(error_of("assert(1)\n").message.contains("true or false"));
+        // A call can stand alone as a statement, discarding its value.
+        assert_eq!(run_output("fn greet() { print \"hi\" }\ngreet()\n"), "hi\n");
+    }
+
+    #[test]
+    fn execute_tests_runs_each_test_and_captures_output() {
+        let program = super::compile(
+            "print \"setup\"\nfn helper() { return 2 }\nfn test_adds() { print \"inside\" \n assert_eq(4, helper() + 2) }\nfn test_fails() { assert_eq(1, 2) }\nfn test_after_failure() { assert(true) }\nfn test_needs_arg(x) { assert(true) }\n",
+        )
+        .unwrap();
+        let run = super::Runtime::default()
+            .with_input(Box::new(std::io::Cursor::new(Vec::new())))
+            .execute_tests(&program, &[])
+            .unwrap();
+        assert_eq!(run.setup_output, "setup\n");
+        let names: Vec<&str> = run.outcomes.iter().map(|o| o.name.as_str()).collect();
+        assert_eq!(
+            names,
+            [
+                "test_adds",
+                "test_fails",
+                "test_after_failure",
+                "test_needs_arg"
+            ]
+        );
+        assert!(run.outcomes[0].passed);
+        assert_eq!(run.outcomes[0].output, "inside\n");
+        assert!(!run.outcomes[1].passed);
+        assert!(run.outcomes[1]
+            .error
+            .as_ref()
+            .unwrap()
+            .message
+            .contains("expected 1, got 2"));
+        assert!(run.outcomes[2].passed, "a failure does not stop the rest");
+        assert!(!run.outcomes[3].passed);
+        assert!(run.outcomes[3]
+            .error
+            .as_ref()
+            .unwrap()
+            .message
+            .contains("must take no arguments"));
+    }
+
+    #[test]
+    fn snapshots_are_created_compared_and_diffed() {
+        let dir = std::env::temp_dir().join(format!("openwork-snapshots-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let source = "fn test_report() { assert_snapshot(\"report\", \"one\\ntwo\\n\") }\n";
+        let program = super::compile(source).unwrap();
+        // Missing snapshot fails with instructions.
+        let run = super::Runtime::default()
+            .with_snapshots(dir.clone(), "sample_test", false)
+            .execute_tests(&program, &[])
+            .unwrap();
+        assert!(!run.outcomes[0].passed);
+        assert!(run.outcomes[0]
+            .error
+            .as_ref()
+            .unwrap()
+            .message
+            .contains("ow test -u"));
+        // Update writes it; then it compares clean.
+        let run = super::Runtime::default()
+            .with_snapshots(dir.clone(), "sample_test", true)
+            .execute_tests(&program, &[])
+            .unwrap();
+        assert!(run.outcomes[0].passed);
+        assert_eq!(
+            std::fs::read_to_string(dir.join("sample_test-report.snap")).unwrap(),
+            "one\ntwo\n"
+        );
+        let run = super::Runtime::default()
+            .with_snapshots(dir.clone(), "sample_test", false)
+            .execute_tests(&program, &[])
+            .unwrap();
+        assert!(run.outcomes[0].passed);
+        // A changed output diffs.
+        let changed = super::compile(
+            "fn test_report() { assert_snapshot(\"report\", \"one\\nthree\\n\") }\n",
+        )
+        .unwrap();
+        let run = super::Runtime::default()
+            .with_snapshots(dir.clone(), "sample_test", false)
+            .execute_tests(&changed, &[])
+            .unwrap();
+        let message = &run.outcomes[0].error.as_ref().unwrap().message;
+        assert!(message.contains("- two"), "{message}");
+        assert!(message.contains("+ three"), "{message}");
+        // Outside a test run there is nowhere for snapshots to live.
+        assert!(error_of("assert_snapshot(\"x\", \"y\")\n")
+            .message
+            .contains("ow test"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn session_keeps_variables_functions_and_imports() {
+        let project = Project::new(
+            "session",
+            &[(
+                "lib.ow",
+                "let visits = 0\nfn hello(name) { set visits = visits + 1\n return \"Hello, \" + name }\n",
+            )],
+        );
+        let mut session = super::Session::new(project.0.clone());
+        let mut output = Vec::new();
+        assert_eq!(session.eval("let total = 40", &mut output).unwrap(), None);
+        assert_eq!(
+            session.eval("total + 2", &mut output).unwrap(),
+            Some(Value::Number(42.0))
+        );
+        session
+            .eval("fn double(x) {\n  return x * 2\n}", &mut output)
+            .unwrap();
+        assert_eq!(
+            session.eval("double(total)", &mut output).unwrap(),
+            Some(Value::Number(80.0))
+        );
+        // Redefinition replaces, in the REPL only.
+        session.eval("let total = 1", &mut output).unwrap();
+        session
+            .eval("fn double(x) { return x * 3 }", &mut output)
+            .unwrap();
+        assert_eq!(
+            session.eval("double(total)", &mut output).unwrap(),
+            Some(Value::Number(3.0))
+        );
+        session.eval("import \"lib.ow\"", &mut output).unwrap();
+        assert_eq!(
+            session.eval("lib.hello(\"Ada\")", &mut output).unwrap(),
+            Some(Value::String("Hello, Ada".to_owned()))
+        );
+        assert_eq!(
+            session.eval("lib.visits", &mut output).unwrap(),
+            Some(Value::Number(1.0))
+        );
+        // Re-importing does not run the module again.
+        session.eval("import \"lib.ow\"", &mut output).unwrap();
+        assert_eq!(
+            session.eval("lib.visits", &mut output).unwrap(),
+            Some(Value::Number(1.0))
+        );
+        // Errors do not end the session or lose definitions.
+        assert!(session.eval("print missing", &mut output).is_err());
+        assert_eq!(
+            session.eval("total", &mut output).unwrap(),
+            Some(Value::Number(1.0))
+        );
+        session.eval("print total", &mut output).unwrap();
+        assert_eq!(String::from_utf8(output).unwrap(), "1\n");
+        session.clear();
+        assert!(session.eval("total", &mut Vec::new()).is_err());
     }
 }

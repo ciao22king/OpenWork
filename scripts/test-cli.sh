@@ -408,6 +408,41 @@ case "$(uname -s)" in
     ;;
 esac
 
+# The development loop: test, repl, watch.
+mkdir -p devloop/lib
+printf 'fn double(x) { return x * 2 }\n' >devloop/lib/math.ow
+cat >devloop/math_test.ow <<'EOF'
+import "lib/math.ow" as math
+fn test_double() {
+  assert_eq(42, math.double(21))
+  assert_snapshot("report", "double 21 = 42\n")
+}
+fn test_input_is_eof() { assert_eq("", input()) }
+EOF
+if "$OW" test devloop >devloop-test.txt 2>&1; then
+  fail "test passes with a missing snapshot"
+fi
+grep -q 'ow test -u' devloop-test.txt || fail "test does not explain snapshots"
+"$OW" test -u devloop >/dev/null 2>&1 || fail "test -u does not create snapshots"
+[ -f devloop/__snapshots__/math_test-report.snap ] || fail "snapshot file missing"
+"$OW" test devloop | grep -q '2 passed; 0 failed' || fail "test summary wrong"
+"$OW" test --json devloop | grep -q '"passed":2' || fail "test --json wrong"
+printf 'let total = 40\ntotal + 2\nfn double(x) {\n  return x * 2\n}\ndouble(total)\n:quit\n' |
+  "$OW" repl >devloop-repl.txt || fail "repl piped input fails"
+grep -qx '42' devloop-repl.txt || fail "repl does not print expression values"
+grep -qx '80' devloop-repl.txt || fail "repl does not keep functions"
+printf 'print "one"\n' >devloop/app.ow
+"$OW" run --watch devloop/app.ow >devloop-watch.txt 2>devloop-watch.err &
+watch_pid=$!
+sleep 1
+printf 'print "two"\n' >devloop/app.ow
+sleep 2
+kill "$watch_pid" 2>/dev/null || true
+wait "$watch_pid" 2>/dev/null || true
+grep -qx 'one' devloop-watch.txt || fail "watch does not run the app first"
+grep -qx 'two' devloop-watch.txt || fail "watch does not rerun on change"
+grep -q 'ow watch' devloop-watch.err || fail "watch does not announce runs"
+
 # `ow doctor` reports the environment and never crashes.
 "$OW" doctor --allow-missing >doctor.txt || fail "doctor --allow-missing exits 1"
 grep -q 'tools found' doctor.txt || fail "doctor does not summarize the tools"

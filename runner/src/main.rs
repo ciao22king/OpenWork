@@ -8,6 +8,7 @@ use std::process::ExitCode;
 use std::time::Instant;
 
 mod certificate;
+mod dev;
 // FFI calls into the Go translator live in this module.
 #[allow(unsafe_code)]
 mod translator;
@@ -205,6 +206,8 @@ fn execute(args: &[String]) -> Result<i32, String> {
                 && matches!(
                     command.as_str(),
                     "run"
+                        | "test"
+                        | "repl"
                         | "check"
                         | "verify"
                         | "info"
@@ -230,6 +233,8 @@ fn execute(args: &[String]) -> Result<i32, String> {
             Ok(0)
         }
         [command, rest @ ..] if command == "run" => run_command(rest),
+        [command, rest @ ..] if command == "test" => dev::test_command(rest),
+        [command, rest @ ..] if command == "repl" => dev::repl_command(rest),
         [command, rest @ ..] if command == "doctor" => doctor_command(rest),
         [command] if command == "clean" => clean_cache(false),
         [command, flag] if command == "clean" && flag == "--dry-run" => clean_cache(true),
@@ -328,6 +333,9 @@ fn execute(args: &[String]) -> Result<i32, String> {
         _ => Err(
             "usage: ow <run|check|verify> <file.ow> [-- <app arguments>]\n\
              \u{20}      ow run - [-- <app arguments>]\n\
+             \u{20}      ow run --watch <file.ow> [-- <app arguments>]\n\
+             \u{20}      ow test [file|folder]... [-u] [--verbose] [--json]\n\
+             \u{20}      ow repl\n\
              \u{20}      ow check <file.ow>...\n\
              \u{20}      ow verify <file.ow>...\n\
              \u{20}      ow info <file.ow>...\n\
@@ -1674,12 +1682,15 @@ fn completions_command(shell: &str) -> Result<i32, String> {
 const BASH_COMPLETION: &str = r#"# bash completion for ow
 _ow() {
   local cur="${COMP_WORDS[COMP_CWORD]}"
-  local commands="run check verify info new compile fmt clean install installed uninstall launch completions languages doctor"
+  local commands="run test repl check verify info new compile fmt clean install installed uninstall launch completions languages doctor"
   if [[ $COMP_CWORD -eq 1 ]]; then
     COMPREPLY=( $(compgen -W "$commands --version --help" -- "$cur") )
     return 0
   fi
   case "${COMP_WORDS[1]}" in
+    run) COMPREPLY=( $(compgen -W "--time --list --show-command --watch --help" -- "$cur") ) ;;
+    test) COMPREPLY=( $(compgen -W "-u --update-snapshots --verbose --json --help" -- "$cur") ) ;;
+    repl) COMPREPLY=( $(compgen -W "--help" -- "$cur") ) ;;
     info|verify|check|fmt) COMPREPLY=( $(compgen -W "--json --help" -- "$cur") ) ;;
     doctor) COMPREPLY=( $(compgen -W "--json --lang --allow-missing --help" -- "$cur") ) ;;
     languages) COMPREPLY=( $(compgen -W "--json --wide --help" -- "$cur") ) ;;
@@ -1696,6 +1707,8 @@ _ow() {
   local -a commands
   commands=(
     'run:Run an app'
+    'test:Run *_test.ow tests'
+    'repl:Interactive .ow session'
     'check:Validate apps'
     'verify:Check certificate'
     'info:Show certificate'
@@ -1718,7 +1731,9 @@ compdef _ow ow
 
 const FISH_COMPLETION: &str = r#"# fish completion for ow
 complete -c ow -f
-complete -c ow -n '__fish_use_subcommand' -a 'run check verify info new compile fmt clean install installed uninstall launch completions languages doctor'
+complete -c ow -n '__fish_use_subcommand' -a 'run test repl check verify info new compile fmt clean install installed uninstall launch completions languages doctor'
+complete -c ow -n '__fish_seen_subcommand_from run' -l time -l list -l show-command -l watch
+complete -c ow -n '__fish_seen_subcommand_from test' -s u -l update-snapshots -l verbose -l json
 complete -c ow -n '__fish_seen_subcommand_from info verify check fmt' -l json
 complete -c ow -n '__fish_seen_subcommand_from doctor' -l json -l lang -l allow-missing
 complete -c ow -n '__fish_seen_subcommand_from languages' -l json -l wide
@@ -3175,14 +3190,16 @@ struct RunOptions {
     timed: bool,
     list: bool,
     show_command: bool,
+    watch: bool,
 }
 
-/// Parse `ow run` options. The three flags can come in any order, before or
+/// Parse `ow run` options. The four flags can come in any order, before or
 /// after the file, and each one only once. Every error says what to do.
 fn parse_run_options(args: &[String]) -> Result<RunOptions, String> {
     let mut timed = false;
     let mut list = false;
     let mut show_command = false;
+    let mut watch = false;
     let mut path: Option<String> = None;
     let mut arguments: Vec<String> = Vec::new();
     let mut after_separator = false;
@@ -3212,9 +3229,15 @@ fn parse_run_options(args: &[String]) -> Result<RunOptions, String> {
                         .to_owned(),
                 )
             }
+            "--watch" if !watch => watch = true,
+            "--watch" => {
+                return Err(
+                    "`--watch` is given more than once: keep one copy and run again".to_owned(),
+                )
+            }
             // `-` alone means standard input, so it is a path and not a flag.
             flag if flag.starts_with('-') && flag != "-" => {
-                return Err(user_error("run", &format!("unknown option `{flag}` for `run`"), "known options are --time, --list and --show-command; app arguments go after `--`. Run `ow --help`"));
+                return Err(user_error("run", &format!("unknown option `{flag}` for `run`"), "known options are --time, --list, --show-command and --watch; app arguments go after `--`. Run `ow --help`"));
             }
             other => {
                 if let Some(existing) = &path {
@@ -3233,6 +3256,12 @@ fn parse_run_options(args: &[String]) -> Result<RunOptions, String> {
             "`run` needs a file: use `ow run app.ow`, or `ow run -` to read the app from standard input".to_owned(),
         );
     };
+    if path == "-" && watch {
+        return Err(
+            "`--watch` needs a file to watch: use `ow run --watch app.ow` instead of standard input"
+                .to_owned(),
+        );
+    }
     if path == "-" && list {
         return Err(
             "`--list` needs a project file: read the app from standard input with `ow run -` instead"
@@ -3245,6 +3274,7 @@ fn parse_run_options(args: &[String]) -> Result<RunOptions, String> {
         timed,
         list,
         show_command,
+        watch,
     })
 }
 
@@ -3255,6 +3285,14 @@ fn run_command(args: &[String]) -> Result<i32, String> {
     }
     if options.path == "-" {
         return run_standard_input(&options.arguments, options.timed);
+    }
+    if options.watch {
+        return dev::watch_command(
+            &options.path,
+            &options.arguments,
+            options.timed,
+            options.list,
+        );
     }
     run_file(
         &options.path,
@@ -7860,7 +7898,7 @@ fn escape_json(value: &str) -> String {
 fn print_command_help(command: &str) {
     let text = match command {
         "run" => {
-            "ow run <file.ow> [--time] [--list] [--show-command] [-- <app arguments>]\n\
+            "ow run <file.ow> [--time] [--list] [--show-command] [--watch] [-- <app arguments>]\n\
              \n\
              Run an app. A wrapper file runs the project it points to; any other file runs on\n\
              its own. `ow run -` reads the app from standard input.\n\
@@ -7870,13 +7908,55 @@ fn print_command_help(command: &str) {
              --list          Do not start the project: print its name, language, entry file\n\
                              and source files\n\
              --show-command  Print the working directory and the command before running\n\
+             --watch         Rerun when the app or a file it uses changes; Ctrl-C stops\n\
              \n\
-             The three options can come in any order, and app arguments go after `--`.\n\
+             The four options can come in any order, and app arguments go after `--`.\n\
+             With --watch, a plain .ow app reruns when it or an imported module changes;\n\
+             a wrapper reruns when its project sources change. Errors do not stop the\n\
+             watcher: fix the file and it runs again.\n\
              \n\
              Examples:\n\
              ow run app.ow --time\n\
              ow run --show-command app.ow -- one two\n\
+             ow run --watch app.ow\n\
              ow run - < app.ow\n"
+        }
+        "test" => {
+            "ow test [file|folder]... [-u] [--verbose] [--json]\n\
+             \n\
+             Run the tests in `*_test.ow` files: every `fn test_name()` with no arguments.\n\
+             With no path, the current folder is searched recursively, skipping hidden\n\
+             folders and build output. Each file runs isolated, with empty standard\n\
+             input; printed output is shown for failures, or for every test with\n\
+             --verbose. The exit code is 0 when all tests pass and 1 otherwise.\n\
+             \n\
+             Assertions: assert(cond), assert_eq(expected, actual), assert_ne(a, b),\n\
+             assert_approx(expected, actual, epsilon), each with an optional message,\n\
+             and assert_snapshot(name, text), compared against\n\
+             __snapshots__/<file>-<name>.snap next to the test file.\n\
+             \n\
+             Options:\n\
+             -u, --update-snapshots  Write snapshots instead of comparing them\n\
+             --verbose               Show every test and its printed output\n\
+             --json                  Print the report as JSON, for a script\n\
+             \n\
+             Examples:\n\
+             ow test\n\
+             ow test tests/math_test.ow --verbose\n\
+             ow test -u\n"
+        }
+        "repl" => {
+            "ow repl\n\
+             \n\
+             An interactive .ow session. Expressions print their value; variables,\n\
+             functions and imports persist between lines, and blocks can span lines.\n\
+             Imports resolve against the current folder. Redefining a variable or\n\
+             function replaces it. Commands: :help, :clear, :quit. Ctrl-D exits.\n\
+             When input is piped instead of typed, lines run the same way without a\n\
+             prompt, and the exit code is 1 if any chunk failed.\n\
+             \n\
+             Example:\n\
+             ow repl\n"
         }
         "check" => {
             "ow check <file.ow>...\n\
@@ -8039,6 +8119,9 @@ USAGE:\n\
   ow run <file.ow> [--time] [-- <app arguments>]  Run an app\n\
   ow run --list <file.ow> [--time]      Run a wrapper file as a plain .ow app and print its listing\n\
   ow run - [-- <app arguments>]         Run an app from standard input\n\
+  ow run --watch <file.ow>              Rerun the app when it or its files change\n\
+  ow test [file|folder]... [-u]         Run *_test.ow tests (update snapshots with -u)\n\
+  ow repl                               Interactive .ow session\n\
   ow check <file.ow>...                 Validate one or more apps\n\
   ow verify <file.ow>...                 Check apps against their certificate.json\n\
   ow info <file.ow>...                   Show the certificate of one or more apps\n\
@@ -8073,14 +8156,18 @@ OPTIONS:\n\
                 the project name, language, entry file and source files\n\
   --force       Replace an existing .ow file and its certificate\n\
   --show-command Print the working directory and the command before running\n\
+  --watch       Rerun `ow run` when the app or a file it uses changes\n\
 \n\
-The three `run` options can come in any order, before or after the file, and\n\
-`--show-command` can be used together with `--time` and `--list`. App\n\
+The four `run` options can come in any order, before or after the file, and\n\
+`--show-command` can be used together with `--time`, `--list` and `--watch`. App\n\
 arguments go after `--`.\n\
 \n\
 Examples:\n\
   ow run app.ow --time                Run an app and print how long it took\n\
   ow run --show-command app.ow -- a b Show the command, then run with arguments\n\
+  ow run --watch app.ow               Rerun on every save until Ctrl-C\n\
+  ow test                             Run every *_test.ow under this folder\n\
+  ow repl                             Try .ow code interactively\n\
   ow new demo --lang python           Create a minimal Python project in demo/\n\
   ow compile demo                     Build the .ow wrapper and its certificate\n\
   ow clean --dry-run                  List the cache folders a clean would remove",
@@ -9060,6 +9147,7 @@ mod tests {
             "--time".to_owned(),
             "--show-command".to_owned(),
             "--list".to_owned(),
+            "--watch".to_owned(),
             "app.ow".to_owned(),
             "--".to_owned(),
             "a".to_owned(),
@@ -9073,6 +9161,7 @@ mod tests {
                 timed: true,
                 list: true,
                 show_command: true,
+                watch: true,
             }
         );
         // Flags after the file work the same way.
@@ -9100,6 +9189,8 @@ mod tests {
         assert!(none.contains("needs a file"));
         let list_stdin = parse_run_options(&["--list".to_owned(), "-".to_owned()]).unwrap_err();
         assert!(list_stdin.contains("--list` needs a project file"));
+        let watch_stdin = parse_run_options(&["--watch".to_owned(), "-".to_owned()]).unwrap_err();
+        assert!(watch_stdin.contains("--watch` needs a file"));
     }
 
     #[test]

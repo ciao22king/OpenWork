@@ -215,7 +215,7 @@ fn an_unknown_command_fails_with_the_usage() {
 #[test]
 fn every_subcommand_shows_the_help() {
     for command in [
-        "run", "check", "verify", "info", "new", "compile", "fmt", "install",
+        "run", "test", "repl", "check", "verify", "info", "new", "compile", "fmt", "install",
     ] {
         let output = ow(&[command, "--help"]);
 
@@ -1018,5 +1018,178 @@ fn compiling_an_openwork_project_with_a_broken_graph_fails() {
         stderr(&compiled)
     );
     assert!(!app.exists(), "no wrapper for a broken project");
+    let _ = std::fs::remove_dir_all(&directory);
+}
+
+#[test]
+fn test_command_discovers_runs_and_reports() {
+    let directory = temporary("openwork-cli-test-command");
+    std::fs::create_dir_all(directory.join("lib")).unwrap();
+    std::fs::write(
+        directory.join("lib/math.ow"),
+        "fn double(x) { return x * 2 }\n",
+    )
+    .unwrap();
+    std::fs::write(
+        directory.join("math_test.ow"),
+        "import \"lib/math.ow\" as math\nfn test_double() {\n  print \"checking\"\n  assert_eq(42, math.double(21))\n  assert_snapshot(\"report\", \"double 21 = 42\\n\")\n}\nfn test_input_is_eof() { assert_eq(\"\", input()) }\n",
+    )
+    .unwrap();
+
+    // A missing snapshot fails with instructions, then -u creates it.
+    let missing = ow(&["test", &directory.to_string_lossy()]);
+    assert_eq!(missing.status.code(), Some(1));
+    assert!(stdout(&missing).contains("FAIL"), "{}", stdout(&missing));
+    assert!(
+        stdout(&missing).contains("ow test -u"),
+        "{}",
+        stdout(&missing)
+    );
+    assert!(
+        stdout(&missing).contains("checking"),
+        "captured output shows on failure"
+    );
+    let updated = ow(&["test", "-u", &directory.to_string_lossy()]);
+    assert!(updated.status.success(), "{}", stderr(&updated));
+    assert!(directory
+        .join("__snapshots__/math_test-report.snap")
+        .is_file());
+    let passing = ow(&["test", "--verbose", &directory.to_string_lossy()]);
+    assert!(passing.status.success(), "{}", stdout(&passing));
+    assert!(stdout(&passing).contains("2 passed; 0 failed"));
+    let json = ow(&["test", "--json", &directory.to_string_lossy()]);
+    assert!(json.status.success());
+    assert!(stdout(&json).contains("\"passed\":2"), "{}", stdout(&json));
+
+    // A failing assertion reports expected and actual and exits 1.
+    std::fs::write(
+        directory.join("math_test.ow"),
+        "fn test_wrong() { assert_eq(42, 41) }\n",
+    )
+    .unwrap();
+    let failing = ow(&["test", &directory.to_string_lossy()]);
+    assert_eq!(failing.status.code(), Some(1));
+    assert!(
+        stdout(&failing).contains("expected 42, got 41"),
+        "{}",
+        stdout(&failing)
+    );
+    let _ = std::fs::remove_dir_all(&directory);
+}
+
+#[test]
+fn repl_runs_piped_lines_and_keeps_state() {
+    let directory = temporary("openwork-cli-repl");
+    std::fs::create_dir_all(directory.join("lib")).unwrap();
+    std::fs::write(
+        directory.join("lib/greet.ow"),
+        "fn hello(name) { return \"Hello, \" + name }\n",
+    )
+    .unwrap();
+    let mut child = Command::new(env!("CARGO_BIN_EXE_ow"))
+        .arg("repl")
+        .current_dir(&directory)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    child
+        .stdin
+        .as_mut()
+        .unwrap()
+        .write_all(
+            b"let total = 40\ntotal + 2\nfn double(x) {\n  return x * 2\n}\ndouble(total)\nimport \"lib/greet.ow\" as greet\ngreet.hello(\"Ada\")\n:quit\n",
+        )
+        .unwrap();
+    let output = child.wait_with_output().unwrap();
+    assert!(output.status.success(), "{}", stderr(&output));
+    assert_eq!(
+        normalize_newlines(&stdout(&output)),
+        "42\n80\n\"Hello, Ada\"\n"
+    );
+
+    // An error in piped input exits 1 but later lines still run.
+    let mut child = Command::new(env!("CARGO_BIN_EXE_ow"))
+        .arg("repl")
+        .current_dir(&directory)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    child
+        .stdin
+        .as_mut()
+        .unwrap()
+        .write_all(b"print missing\nprint \"still here\"\n")
+        .unwrap();
+    let output = child.wait_with_output().unwrap();
+    assert_eq!(output.status.code(), Some(1));
+    assert!(stdout(&output).contains("still here"));
+    assert!(stderr(&output).contains("missing"));
+    let _ = std::fs::remove_dir_all(&directory);
+}
+
+#[test]
+fn watch_reruns_on_change_and_survives_a_syntax_error() {
+    use std::io::BufRead;
+    use std::sync::mpsc;
+    let directory = temporary("openwork-cli-watch");
+    let app = directory.join("app.ow");
+    std::fs::write(&app, "print \"one\"\n").unwrap();
+    let mut child = Command::new(env!("CARGO_BIN_EXE_ow"))
+        .args(["run", "--watch", &app.to_string_lossy()])
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let (sender, receiver) = mpsc::channel::<String>();
+    let stdout_pipe = child.stdout.take().unwrap();
+    std::thread::spawn(move || {
+        for line in std::io::BufReader::new(stdout_pipe).lines() {
+            let Ok(line) = line else { break };
+            if sender.send(line).is_err() {
+                break;
+            }
+        }
+    });
+    let (err_sender, err_receiver) = mpsc::channel::<String>();
+    let stderr_pipe = child.stderr.take().unwrap();
+    std::thread::spawn(move || {
+        for line in std::io::BufReader::new(stderr_pipe).lines() {
+            let Ok(line) = line else { break };
+            if err_sender.send(line).is_err() {
+                break;
+            }
+        }
+    });
+    let wait_line = |receiver: &mpsc::Receiver<String>, wanted: &str| {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+        loop {
+            let remaining = deadline.saturating_duration_since(std::time::Instant::now());
+            match receiver.recv_timeout(remaining) {
+                Ok(line) if line.trim() == wanted => return,
+                Ok(_) => continue,
+                Err(error) => panic!("waiting for {wanted:?}: {error}"),
+            }
+        }
+    };
+    wait_line(&receiver, "one");
+    // Break it: the watcher reports the error and keeps watching.
+    std::fs::write(&app, "print \"broken\n").unwrap();
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    let mut saw_error = false;
+    while std::time::Instant::now() < deadline && !saw_error {
+        if let Ok(line) = err_receiver.recv_timeout(std::time::Duration::from_secs(1)) {
+            saw_error = line.contains("exit code 1");
+        }
+    }
+    assert!(saw_error, "watcher did not report the syntax error");
+    std::fs::write(&app, "print \"two\"\n").unwrap();
+    wait_line(&receiver, "two");
+    child.kill().unwrap();
+    let _ = child.wait();
     let _ = std::fs::remove_dir_all(&directory);
 }
