@@ -180,6 +180,10 @@ fn readme_commands_run() {
             eprintln!("skip: a block that builds the workspace (the Rust jobs run it)");
             continue;
         }
+        if block.trim_start().starts_with("code --install-extension") {
+            eprintln!("skip: a block that installs the VS Code extension (needs VS Code)");
+            continue;
+        }
         if block.contains("./setup.sh") || block.contains("curl -fsSL") {
             eprintln!("skip: a block that installs ow (the setup job runs it)");
             continue;

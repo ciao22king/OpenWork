@@ -276,6 +276,23 @@ modules for a plain `.ow` file, the project sources for a wrapper — and
 keeps watching through errors until Ctrl-C. See the development loop
 section of [docs/language.md](docs/language.md).
 
+Python and JavaScript dependencies are prepared automatically. A Python
+project declares them in PEP 723 inline metadata in the entry file, in
+`requirements.txt`, or in `pyproject.toml` (`[project] dependencies`); a
+JavaScript or TypeScript project declares them in `package.json`
+(`dependencies`, locked by `package-lock.json` when present). The first
+`ow run` installs the set once into an isolated environment in the
+OpenWork cache (a `venv` for Python, a cached `node_modules` for
+JavaScript), announces it on standard error, and later runs reuse it
+while nothing changed. `ow run --offline` only reuses a prepared
+environment, `ow run --no-deps` skips preparation, `OW_CACHE_DIR` moves
+the cache, and `ow clean` removes the prepared environments. `ow compile`
+records the dependency manifest hash in the wrapper, so the certificate
+covers it, and `ow info` reports the declared set and cache state. A
+Python or Node runtime must already be installed; `requires-python` and
+`engines.node` are checked and a mismatch is a clear error. See
+[docs/dependencies.md](docs/dependencies.md).
+
 `ow compile` creates one small `.ow` wrapper for a project. It finds the source
 files of every supported language (`.py`, `.js`, `.ts`, `.rb`, `.pl`, `.php`,
 `.java`, `.kt`, `.cs`, `.swift`, `.dart`, `.go`, `.c`, `.cc`, `.cpp`, `.cxx`,

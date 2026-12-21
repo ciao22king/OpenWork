@@ -461,4 +461,72 @@ grep -q 'ow doctor --help' doctor-flag.txt || fail "doctor does not point at its
 grep -q '"languages"' doctor.json || fail "doctor --json has no languages field"
 grep -q '"missing"' doctor.json || fail "doctor --json has no missing field"
 
+# Automatic dependencies: local fixtures only, no network.
+if command -v python3 >/dev/null 2>&1; then
+  mkdir -p deps-py/vendor deps-out-py
+  python3 - <<'PYEOF'
+import zipfile
+with zipfile.ZipFile("deps-py/vendor/owhello-1.0-py3-none-any.whl", "w") as z:
+    z.writestr("owhello/__init__.py", 'VALUE = "hello from local wheel"\n')
+    z.writestr("owhello-1.0.dist-info/METADATA", "Metadata-Version: 2.1\nName: owhello\nVersion: 1.0\n")
+    z.writestr("owhello-1.0.dist-info/WHEEL", "Wheel-Version: 1.0\nRoot-Is-Purelib: true\nTag: py3-none-any\n")
+    z.writestr("owhello-1.0.dist-info/RECORD", "")
+PYEOF
+  cat >deps-py/main.py <<'EOF'
+# /// script
+# requires-python = ">=3.9"
+# dependencies = ["./vendor/owhello-1.0-py3-none-any.whl"]
+# ///
+import owhello
+print(owhello.VALUE)
+EOF
+  OW_CACHE_DIR="$PWD/deps-cache" "$OW" compile deps-py -o deps-out-py/deps-py.ow >/dev/null ||
+    fail "compile python deps project"
+  grep -q 'let dependencies = "python:' deps-out-py/deps-py.ow ||
+    fail "wrapper does not record python dependencies"
+  OW_CACHE_DIR="$PWD/deps-cache" "$OW" run deps-out-py/deps-py.ow >deps-py.txt 2>deps-py.err ||
+    fail "run python deps project"
+  grep -qx 'hello from local wheel' deps-py.txt || fail "python dependency not importable"
+  grep -q 'installing 1 python dependency' deps-py.err ||
+    fail "first run does not announce the install"
+  OW_CACHE_DIR="$PWD/deps-cache" "$OW" run --offline deps-out-py/deps-py.ow >deps-py2.txt 2>deps-py2.err ||
+    fail "offline rerun of python deps project"
+  grep -qx 'hello from local wheel' deps-py2.txt || fail "offline rerun output wrong"
+  if grep -q 'installing' deps-py2.err; then
+    fail "second run reinstalls python dependencies"
+  fi
+  OW_CACHE_DIR="$PWD/deps-cache" "$OW" info deps-out-py/deps-py.ow >deps-info.txt ||
+    fail "info python deps project"
+  grep -q 'deps:' deps-info.txt || fail "info does not report dependencies"
+  OW_CACHE_DIR="$PWD/deps-cache" "$OW" clean >deps-clean.txt || fail "clean dependency cache"
+  grep -q 'dependency environments' deps-clean.txt || fail "clean does not report dependency environments"
+fi
+if command -v node >/dev/null 2>&1 && command -v npm >/dev/null 2>&1; then
+  mkdir -p deps-js/local-left deps-out-js
+  printf '%s\n' '{"name":"deps-js","private":true,"type":"module","dependencies":{"ow-left":"file:./local-left"}}' >deps-js/package.json
+  printf '%s\n' 'import { value } from "ow-left";' 'console.log(value);' >deps-js/main.js
+  printf '%s\n' '{"name":"ow-left","version":"1.0.0","type":"module","exports":"./index.js"}' >deps-js/local-left/package.json
+  printf '%s\n' 'export const value = "hello from local npm package";' >deps-js/local-left/index.js
+  OW_CACHE_DIR="$PWD/deps-cache" "$OW" compile deps-js -o deps-out-js/deps-js.ow >/dev/null ||
+    fail "compile js deps project"
+  OW_CACHE_DIR="$PWD/deps-cache" "$OW" run deps-out-js/deps-js.ow >deps-js.txt 2>deps-js.err ||
+    fail "run js deps project"
+  grep -qx 'hello from local npm package' deps-js.txt || fail "js dependency not importable"
+  OW_CACHE_DIR="$PWD/deps-cache" "$OW" run --offline deps-out-js/deps-js.ow >deps-js2.txt 2>deps-js2.err ||
+    fail "offline rerun of js deps project"
+  if grep -q 'installing' deps-js2.err; then
+    fail "second run reinstalls js dependencies"
+  fi
+fi
+# Offline with no prepared cache is a clear error, never a download.
+mkdir -p deps-remote deps-out-remote
+printf 'print("hi")\n' >deps-remote/main.py
+printf 'requests==2.32.3\n' >deps-remote/requirements.txt
+OW_CACHE_DIR="$PWD/deps-cache-empty" "$OW" compile deps-remote -o deps-out-remote/deps-remote.ow >/dev/null ||
+  fail "compile remote deps project"
+if OW_CACHE_DIR="$PWD/deps-cache-empty" "$OW" run --offline deps-out-remote/deps-remote.ow >/dev/null 2>deps-offline.err; then
+  fail "offline run without cache succeeds"
+fi
+grep -q 'offline mode' deps-offline.err || fail "offline error is not clear"
+
 echo "All CLI checks passed."
