@@ -37,6 +37,9 @@ pub(crate) struct Module {
     pub(crate) statements: Vec<Statement>,
     pub(crate) imports: Vec<ImportBinding>,
     pub(crate) exports: ModuleExports,
+    /// Canonical path of the file, when it came from one. Sessions use it
+    /// to run an imported module once however it is reached again.
+    pub(crate) identity: Option<PathBuf>,
 }
 
 /// A whole program: every module, the entry module, and the order modules
@@ -145,6 +148,7 @@ impl Loader {
             statements,
             imports: Vec::new(),
             exports,
+            identity: identity.clone(),
         });
         self.states.push(LoadState::Loading);
         if let Some(identity) = identity {
@@ -245,7 +249,7 @@ impl Loader {
 
 /// The alias an import gets without `as`: the file name without `.ow`, when
 /// that is a usable identifier.
-fn default_alias(import_path: &str) -> Option<String> {
+pub(crate) fn default_alias(import_path: &str) -> Option<String> {
     let file_name = import_path.rsplit(['/', '\\']).next()?;
     let stem = file_name.strip_suffix(".ow")?;
     let mut characters = stem.chars();
@@ -266,7 +270,7 @@ fn default_alias(import_path: &str) -> Option<String> {
 /// must be relative and name a `.ow` file; `..` is allowed so a project can
 /// share modules between folders in development. The result is normalized
 /// lexically for display; identity and cycle checks use the canonical path.
-fn resolve_import_path(base_dir: &Path, import_path: &str) -> Result<PathBuf, String> {
+pub(crate) fn resolve_import_path(base_dir: &Path, import_path: &str) -> Result<PathBuf, String> {
     if import_path.is_empty() {
         return Err("import path is empty".to_owned());
     }

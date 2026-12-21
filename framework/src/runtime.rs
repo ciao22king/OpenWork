@@ -1,16 +1,18 @@
 use std::cell::RefCell;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::env;
 use std::fmt;
 use std::io::{BufRead, Write};
+use std::path::PathBuf;
 use std::rc::Rc;
 
 use crate::json;
 use crate::logic::{self, LogicError, Operation};
 use crate::parser::{
-    BinaryOperator, Expression, ExpressionKind, Literal, Statement, UnaryOperator,
+    self, BinaryOperator, Expression, ExpressionKind, Literal, ModuleExports, Statement,
+    UnaryOperator,
 };
-use crate::{Error, Program};
+use crate::{lexer, modules, Error, Program};
 
 pub const DEFAULT_EXECUTION_LIMIT: usize = 1_000_000;
 
@@ -128,6 +130,37 @@ pub struct Runtime {
     input: Option<Box<dyn BufRead + Send>>,
     opener: fn(&str) -> bool,
     random_seed: Option<u64>,
+    snapshots: Option<SnapshotContext>,
+}
+
+/// Where `assert_snapshot` reads and writes, set by `ow test`: a
+/// `__snapshots__` folder next to the test file, one
+/// `<prefix>-<name>.snap` file per snapshot.
+#[derive(Clone)]
+struct SnapshotContext {
+    directory: PathBuf,
+    prefix: String,
+    update: bool,
+}
+
+/// The result of one `test_*` function run by [`Runtime::execute_tests`].
+#[derive(Debug, Clone)]
+pub struct TestOutcome {
+    pub name: String,
+    pub passed: bool,
+    /// The failure, with file and line, when the test did not pass.
+    pub error: Option<Error>,
+    /// Everything the test printed, captured instead of shown.
+    pub output: String,
+}
+
+/// The result of running every test in one program.
+#[derive(Debug, Clone)]
+pub struct TestRun {
+    /// What the top level of the program and its modules printed while
+    /// loading, before any test ran.
+    pub setup_output: String,
+    pub outcomes: Vec<TestOutcome>,
 }
 
 impl Default for Runtime {
@@ -143,6 +176,7 @@ impl Runtime {
             input: None,
             opener: open_path,
             random_seed: None,
+            snapshots: None,
         }
     }
 
@@ -158,6 +192,24 @@ impl Runtime {
     /// The generator is not cryptographic, seeded or not.
     pub fn with_random_seed(mut self, seed: u64) -> Self {
         self.random_seed = Some(seed);
+        self
+    }
+
+    /// Let `assert_snapshot(name, text)` compare against files in
+    /// `directory`, named `<prefix>-<name>.snap`. With `update`, snapshots
+    /// are written instead of compared. Without this, `assert_snapshot`
+    /// is an error: snapshots belong to a test run, not to an app.
+    pub fn with_snapshots(
+        mut self,
+        directory: impl Into<PathBuf>,
+        prefix: impl Into<String>,
+        update: bool,
+    ) -> Self {
+        self.snapshots = Some(SnapshotContext {
+            directory: directory.into(),
+            prefix: prefix.into(),
+            update,
+        });
         self
     }
 
@@ -179,38 +231,23 @@ impl Runtime {
         args: &[String],
         output: &mut (impl Write + Send),
     ) -> Result<(), Error> {
-        std::thread::scope(|scope| {
-            // Check that a thread with this stack size can start at all: a
-            // host may forbid threads or cap virtual memory. The check uses
-            // an empty thread because, once the real closure is handed to
-            // `spawn_scoped`, a failed spawn cannot give the borrows back
-            // for an inline run.
-            let probe = std::thread::Builder::new()
-                .stack_size(RUNTIME_STACK_SIZE)
-                .spawn_scoped(scope, || {});
-            let Ok(probe) = probe else {
-                return self.execute_inner(program, args, output);
-            };
-            let _ = probe.join();
-            let runtime = &mut *self;
-            let output = &mut *output;
-            let spawned = std::thread::Builder::new()
-                .name("openwork-runtime".to_owned())
-                .stack_size(RUNTIME_STACK_SIZE)
-                .spawn_scoped(scope, move || runtime.execute_inner(program, args, output));
-            match spawned {
-                Ok(handle) => match handle.join() {
-                    Ok(result) => result,
-                    // Keep the panic visible to the host, as it would be if
-                    // the program had run on the host thread.
-                    Err(payload) => std::panic::resume_unwind(payload),
-                },
-                Err(error) => Err(Error::new(
-                    0,
-                    format!("could not start the runtime thread: {error}"),
-                )),
-            }
-        })
+        let runtime = &mut *self;
+        let output = &mut *output;
+        on_runtime_thread(move || runtime.execute_inner(program, args, output))
+    }
+
+    /// Run the `test_*` functions of a program, in definition order: the
+    /// top level of every module runs once first (dependencies first, as
+    /// in [`Runtime::execute`]), then each top-level function whose name
+    /// starts with `test_` and that takes no required arguments is called
+    /// on its own. Printed output is captured per test, the execution
+    /// limit applies per test, and a failing test does not stop the rest.
+    /// An error from the top level itself is returned as `Err`, since no
+    /// test could run. Tests in one program share its module state; run
+    /// each test file as its own program for isolation between files.
+    pub fn execute_tests(&mut self, program: &Program, args: &[String]) -> Result<TestRun, Error> {
+        let runtime = &mut *self;
+        on_runtime_thread(move || runtime.execute_tests_inner(program, args))
     }
 
     fn execute_inner(
@@ -220,21 +257,6 @@ impl Runtime {
         output: &mut impl Write,
     ) -> Result<(), Error> {
         let graph = &program.graph;
-        let mut modules = Vec::with_capacity(graph.modules.len());
-        for (index, module) in graph.modules.iter().enumerate() {
-            let mut functions = HashMap::new();
-            collect_functions(&module.statements, index, &mut functions);
-            modules.push(ModuleInstance {
-                name: module.name.clone(),
-                globals: Rc::new(RefCell::new(HashMap::new())),
-                functions,
-                imports: module
-                    .imports
-                    .iter()
-                    .map(|import| (import.alias.clone(), import.module))
-                    .collect(),
-            });
-        }
         let mut engine = Engine {
             scopes: Vec::new(),
             args,
@@ -243,24 +265,180 @@ impl Runtime {
             scope_pool: Vec::new(),
             steps: 0,
             execution_limit: self.execution_limit,
-            modules,
+            modules: build_modules(graph),
             current_module: graph.entry,
             call_depth: 0,
             opener: self.opener,
             random: Random::new(self.random_seed),
+            snapshots: self.snapshots.clone(),
         };
-        // Dependencies first, entry last; each module's top level runs once,
-        // in its own namespace, however many files imported it.
-        for &index in &graph.order {
-            engine.current_module = index;
-            engine.scopes = vec![engine.modules[index].globals.clone()];
-            let name = engine.modules[index].name.clone();
-            engine
-                .execute_statements(&graph.modules[index].statements)
-                .map_err(|error| error.in_source(&name))?;
-        }
-        Ok(())
+        run_module_top_levels(&mut engine, graph)
     }
+
+    fn execute_tests_inner(
+        &mut self,
+        program: &Program,
+        args: &[String],
+    ) -> Result<TestRun, Error> {
+        let graph = &program.graph;
+        let mut captured: Vec<u8> = Vec::new();
+        let mut engine = Engine {
+            scopes: Vec::new(),
+            args,
+            output: &mut captured,
+            input: self.input.as_deref_mut(),
+            scope_pool: Vec::new(),
+            steps: 0,
+            execution_limit: self.execution_limit,
+            modules: build_modules(graph),
+            current_module: graph.entry,
+            call_depth: 0,
+            opener: self.opener,
+            random: Random::new(self.random_seed),
+            snapshots: self.snapshots.clone(),
+        };
+        run_module_top_levels(&mut engine, graph)?;
+        let setup_output = String::from_utf8_lossy(engine.output).into_owned();
+        engine.output.clear();
+
+        let mut outcomes = Vec::new();
+        for statement in &graph.modules[graph.entry].statements {
+            let Statement::Function {
+                name,
+                params,
+                defaults,
+                line,
+                ..
+            } = statement
+            else {
+                continue;
+            };
+            if !name.starts_with("test_") {
+                continue;
+            }
+            let required = defaults.iter().filter(|default| default.is_none()).count();
+            if required > 0 {
+                outcomes.push(TestOutcome {
+                    name: name.clone(),
+                    passed: false,
+                    error: Some(
+                        Error::new(
+                            *line,
+                            format!(
+                                "test function `{name}` must take no arguments, but it requires {required}"
+                            ),
+                        )
+                        .in_source(&graph.modules[graph.entry].name),
+                    ),
+                    output: String::new(),
+                });
+                continue;
+            }
+            let _ = params;
+            engine.output.clear();
+            engine.steps = 0;
+            engine.call_depth = 0;
+            engine.current_module = graph.entry;
+            engine.scopes = vec![engine.modules[graph.entry].globals.clone()];
+            let result = engine.call_function_values(graph.entry, name, Vec::new(), *line);
+            let output = String::from_utf8_lossy(engine.output).into_owned();
+            outcomes.push(match result {
+                Ok(_) => TestOutcome {
+                    name: name.clone(),
+                    passed: true,
+                    error: None,
+                    output,
+                },
+                Err(error) => TestOutcome {
+                    name: name.clone(),
+                    passed: false,
+                    error: Some(error),
+                    output,
+                },
+            });
+        }
+        Ok(TestRun {
+            setup_output,
+            outcomes,
+        })
+    }
+}
+
+/// Run `work` on a dedicated thread with a large stack, so deep `.ow`
+/// recursion reaches the call-depth limit and reports an error instead of
+/// overflowing whatever stack the host happened to call from. If such a
+/// thread cannot start at all, `work` runs on the current thread instead.
+/// The check uses an empty thread because, once the real closure is handed
+/// to `spawn_scoped`, a failed spawn cannot give the borrows back for an
+/// inline run.
+fn on_runtime_thread<T: Send>(work: impl FnOnce() -> Result<T, Error> + Send) -> Result<T, Error> {
+    std::thread::scope(|scope| {
+        let probe = std::thread::Builder::new()
+            .stack_size(RUNTIME_STACK_SIZE)
+            .spawn_scoped(scope, || {});
+        let Ok(probe) = probe else {
+            return work();
+        };
+        let _ = probe.join();
+        let spawned = std::thread::Builder::new()
+            .name("openwork-runtime".to_owned())
+            .stack_size(RUNTIME_STACK_SIZE)
+            .spawn_scoped(scope, work);
+        match spawned {
+            Ok(handle) => match handle.join() {
+                Ok(result) => result,
+                // Keep the panic visible to the host, as it would be if the
+                // program had run on the host thread.
+                Err(payload) => std::panic::resume_unwind(payload),
+            },
+            Err(error) => Err(Error::new(
+                0,
+                format!("could not start the runtime thread: {error}"),
+            )),
+        }
+    })
+}
+
+/// One running instance per module in the graph.
+fn build_modules(graph: &modules::ProgramGraph) -> Vec<ModuleInstance> {
+    graph
+        .modules
+        .iter()
+        .enumerate()
+        .map(|(index, module)| {
+            let mut functions = HashMap::new();
+            collect_functions(&module.statements, index, &mut functions);
+            ModuleInstance {
+                name: module.name.clone(),
+                globals: Rc::new(RefCell::new(HashMap::new())),
+                functions,
+                imports: module
+                    .imports
+                    .iter()
+                    .map(|import| (import.alias.clone(), import.module))
+                    .collect(),
+                executed: false,
+            }
+        })
+        .collect()
+}
+
+/// Dependencies first, entry last; each module's top level runs once, in
+/// its own namespace, however many files imported it.
+fn run_module_top_levels<W: Write>(
+    engine: &mut Engine<'_, '_, W>,
+    graph: &modules::ProgramGraph,
+) -> Result<(), Error> {
+    for &index in &graph.order {
+        engine.current_module = index;
+        engine.scopes = vec![engine.modules[index].globals.clone()];
+        engine.modules[index].executed = true;
+        let name = engine.modules[index].name.clone();
+        engine
+            .execute_statements(&graph.modules[index].statements)
+            .map_err(|error| error.in_source(&name))?;
+    }
+    Ok(())
 }
 
 /// One running module: its own globals and functions, plus the aliases it
@@ -271,6 +449,9 @@ struct ModuleInstance {
     globals: Rc<RefCell<HashMap<String, Value>>>,
     functions: HashMap<String, Rc<Function>>,
     imports: HashMap<String, usize>,
+    /// Whether the top level already ran. A session imports a module once;
+    /// a module whose top level failed is not run again on a retry.
+    executed: bool,
 }
 
 struct Engine<'a, 'input, W> {
@@ -288,6 +469,7 @@ struct Engine<'a, 'input, W> {
     call_depth: usize,
     opener: fn(&str) -> bool,
     random: Random,
+    snapshots: Option<SnapshotContext>,
 }
 
 /// A function body, shared between calls instead of cloned for each one.
@@ -471,6 +653,9 @@ impl<W: Write> Engine<'_, '_, W> {
                             }
                         }
                     }
+                }
+                Statement::Expression { value, .. } => {
+                    self.evaluate(value)?;
                 }
                 Statement::Function { .. } => {}
                 Statement::Return { value, line: _ } => {
@@ -1205,7 +1390,183 @@ impl<W: Write> Engine<'_, '_, W> {
                 let epoch = self.number_argument(&arguments[0], line, name)?;
                 format_time(epoch, line).map(Value::String)
             }
+            "assert" => {
+                let condition = self
+                    .evaluate(&arguments[0])?
+                    .as_boolean(line)
+                    .map_err(|_| {
+                        Error::new(line, "`assert` expects true or false as its first argument")
+                    })?;
+                if condition {
+                    Ok(Value::Boolean(true))
+                } else {
+                    Err(assertion_error(
+                        line,
+                        "assertion failed".to_owned(),
+                        self.optional_message(arguments, 1, line, name)?,
+                    ))
+                }
+            }
+            "assert_eq" | "assert_ne" => {
+                let expected = self.evaluate(&arguments[0])?;
+                let actual = self.evaluate(&arguments[1])?;
+                let equal = expected == actual;
+                if equal == (name == "assert_eq") {
+                    Ok(Value::Boolean(true))
+                } else {
+                    let detail = if name == "assert_eq" {
+                        format!(
+                            "assertion failed: expected {}, got {}",
+                            value_repr(&expected),
+                            value_repr(&actual)
+                        )
+                    } else {
+                        format!(
+                            "assertion failed: expected values to differ, both were {}",
+                            value_repr(&expected)
+                        )
+                    };
+                    Err(assertion_error(
+                        line,
+                        detail,
+                        self.optional_message(arguments, 2, line, name)?,
+                    ))
+                }
+            }
+            "assert_approx" => {
+                let expected = self.number_argument(&arguments[0], line, name)?;
+                let actual = self.number_argument(&arguments[1], line, name)?;
+                let epsilon = self.number_argument(&arguments[2], line, name)?;
+                if !epsilon.is_finite() || epsilon < 0.0 {
+                    return Err(Error::new(
+                        line,
+                        "`assert_approx` epsilon must be a non-negative number",
+                    ));
+                }
+                if (expected - actual).abs() <= epsilon {
+                    Ok(Value::Boolean(true))
+                } else {
+                    Err(assertion_error(
+                        line,
+                        format!(
+                            "assertion failed: expected {expected} within {epsilon}, got {actual}"
+                        ),
+                        self.optional_message(arguments, 3, line, name)?,
+                    ))
+                }
+            }
+            "assert_snapshot" => {
+                let snapshot_name = self.text_argument(&arguments[0], line, name)?;
+                let text = self.text_argument(&arguments[1], line, name)?;
+                let message = self.optional_message(arguments, 2, line, name)?;
+                self.check_snapshot(&snapshot_name, &text, line).map_err(
+                    |error| match message {
+                        Some(message) => Error {
+                            message: format!("{}: {message}", error.message),
+                            ..error
+                        },
+                        None => error,
+                    },
+                )?;
+                Ok(Value::Boolean(true))
+            }
             _ => Err(Error::new(line, format!("unknown function `{name}`"))),
+        }
+    }
+
+    /// The optional trailing message of an assertion, when present.
+    fn optional_message(
+        &mut self,
+        arguments: &[Expression],
+        index: usize,
+        line: usize,
+        function: &str,
+    ) -> Result<Option<String>, Error> {
+        match arguments.get(index) {
+            Some(expression) => match self.evaluate(expression)? {
+                Value::String(text) => Ok(Some(text)),
+                _ => Err(Error::new(
+                    line,
+                    format!("`{function}` expects a string message"),
+                )),
+            },
+            None => Ok(None),
+        }
+    }
+
+    fn check_snapshot(&self, name: &str, text: &str, line: usize) -> Result<(), Error> {
+        let Some(context) = &self.snapshots else {
+            return Err(Error::new(
+                line,
+                "`assert_snapshot` only works under `ow test`, where snapshots live next to the test file",
+            ));
+        };
+        if name.is_empty()
+            || !name.chars().all(|character| {
+                character.is_ascii_alphanumeric() || character == '-' || character == '_'
+            })
+        {
+            return Err(Error::new(
+                line,
+                format!("snapshot name `{name}` must use only letters, digits, `-` and `_`"),
+            ));
+        }
+        if text.len() > MAX_WRITE_LENGTH {
+            return Err(Error::new(line, "snapshot text is too large"));
+        }
+        let path = context
+            .directory
+            .join(format!("{}-{name}.snap", context.prefix));
+        // Line endings are not part of a snapshot: a checkout on Windows
+        // must compare the same as one on Linux.
+        let actual = text.replace("\r\n", "\n");
+        if context.update {
+            std::fs::create_dir_all(&context.directory).map_err(|error| {
+                Error::new(
+                    line,
+                    format!(
+                        "could not create the snapshot folder {}: {error}",
+                        context.directory.display()
+                    ),
+                )
+            })?;
+            std::fs::write(&path, &actual).map_err(|error| {
+                Error::new(
+                    line,
+                    format!("could not write snapshot {}: {error}", path.display()),
+                )
+            })?;
+            return Ok(());
+        }
+        let expected = match std::fs::read_to_string(&path) {
+            Ok(contents) => contents.replace("\r\n", "\n"),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                return Err(Error::new(
+                    line,
+                    format!(
+                        "snapshot `{name}` does not exist yet ({}): run `ow test -u` to create it, then check the file before committing it\nactual:\n{actual}",
+                        path.display()
+                    ),
+                ));
+            }
+            Err(error) => {
+                return Err(Error::new(
+                    line,
+                    format!("could not read snapshot {}: {error}", path.display()),
+                ));
+            }
+        };
+        if expected == actual {
+            Ok(())
+        } else {
+            Err(Error::new(
+                line,
+                format!(
+                    "snapshot `{name}` does not match {}:\n{}\nrun `ow test -u` to update it if the new output is right",
+                    path.display(),
+                    snapshot_diff(&expected, &actual)
+                ),
+            ))
         }
     }
 
@@ -1216,10 +1577,33 @@ impl<W: Write> Engine<'_, '_, W> {
         arguments: &[Expression],
         line: usize,
     ) -> Result<Value, Error> {
-        if self.call_depth >= MAX_CALL_DEPTH {
-            return Err(Error::new(line, "function call depth limit exceeded"));
+        let function = self.function(module, name, line)?;
+        check_arity(&function, name, arguments.len(), line)?;
+        // Arguments are evaluated where the call is written, in the caller's
+        // module and scopes.
+        let mut arg_values = Vec::with_capacity(arguments.len());
+        for argument in arguments {
+            arg_values.push(self.evaluate(argument)?);
         }
-        let function = self.modules[module]
+        self.invoke_function(function, name, arg_values, line)
+    }
+
+    /// Call a function with values already evaluated: how `ow test` calls
+    /// a `test_*` function, which takes no arguments from source.
+    fn call_function_values(
+        &mut self,
+        module: usize,
+        name: &str,
+        arg_values: Vec<Value>,
+        line: usize,
+    ) -> Result<Value, Error> {
+        let function = self.function(module, name, line)?;
+        check_arity(&function, name, arg_values.len(), line)?;
+        self.invoke_function(function, name, arg_values, line)
+    }
+
+    fn function(&self, module: usize, name: &str, line: usize) -> Result<Rc<Function>, Error> {
+        self.modules[module]
             .functions
             .get(name)
             .cloned()
@@ -1231,51 +1615,20 @@ impl<W: Write> Engine<'_, '_, W> {
                         self.modules[module].name
                     ),
                 )
-            })?;
-        let required = function.defaults.iter().filter(|d| d.is_none()).count();
-        let has_defaults = required < function.params.len();
-        if !has_defaults {
-            // no default parameters: keep the original strict arity message
-            if arguments.len() != function.params.len() {
-                return Err(Error::new(
-                    line,
-                    format!(
-                        "function `{name}` expects {} argument{}",
-                        function.params.len(),
-                        if function.params.len() == 1 { "" } else { "s" }
-                    ),
-                ));
-            }
-        } else {
-            if arguments.len() > function.params.len() {
-                return Err(Error::new(
-                    line,
-                    format!(
-                        "function `{name}` expects at most {} argument{}",
-                        function.params.len(),
-                        if function.params.len() == 1 { "" } else { "s" }
-                    ),
-                ));
-            }
-            if arguments.len() < required {
-                let missing_index = arguments.len();
-                let param_name = function
-                    .params
-                    .get(missing_index)
-                    .cloned()
-                    .unwrap_or_default();
-                return Err(Error::new(
-                    line,
-                    format!("function `{name}` is missing argument `{param_name}`"),
-                ));
-            }
+            })
+    }
+
+    fn invoke_function(
+        &mut self,
+        function: Rc<Function>,
+        name: &str,
+        arg_values: Vec<Value>,
+        line: usize,
+    ) -> Result<Value, Error> {
+        if self.call_depth >= MAX_CALL_DEPTH {
+            return Err(Error::new(line, "function call depth limit exceeded"));
         }
-        // Arguments are evaluated where the call is written, in the caller's
-        // module and scopes.
-        let mut arg_values = Vec::with_capacity(arguments.len());
-        for argument in arguments {
-            arg_values.push(self.evaluate(argument)?);
-        }
+        let _ = name;
         // The body runs in its defining module: its globals and imports,
         // never the caller's locals. Defaults are evaluated there too, with
         // the earlier parameters already in scope.
@@ -1470,6 +1823,133 @@ fn logic_value(result: Result<f64, LogicError>, line: usize) -> Result<Value, Er
             "numeric result is outside the supported range",
         )),
     }
+}
+
+fn check_arity(function: &Function, name: &str, count: usize, line: usize) -> Result<(), Error> {
+    let required = function.defaults.iter().filter(|d| d.is_none()).count();
+    let has_defaults = required < function.params.len();
+    if !has_defaults {
+        // no default parameters: keep the original strict arity message
+        if count != function.params.len() {
+            return Err(Error::new(
+                line,
+                format!(
+                    "function `{name}` expects {} argument{}",
+                    function.params.len(),
+                    if function.params.len() == 1 { "" } else { "s" }
+                ),
+            ));
+        }
+    } else {
+        if count > function.params.len() {
+            return Err(Error::new(
+                line,
+                format!(
+                    "function `{name}` expects at most {} argument{}",
+                    function.params.len(),
+                    if function.params.len() == 1 { "" } else { "s" }
+                ),
+            ));
+        }
+        if count < required {
+            let param_name = function.params.get(count).cloned().unwrap_or_default();
+            return Err(Error::new(
+                line,
+                format!("function `{name}` is missing argument `{param_name}`"),
+            ));
+        }
+    }
+    Ok(())
+}
+
+fn assertion_error(line: usize, detail: String, message: Option<String>) -> Error {
+    match message {
+        Some(message) => Error::new(line, format!("{detail}: {message}")),
+        None => Error::new(line, detail),
+    }
+}
+
+/// A value as an assertion failure shows it: strings quoted, so `"1"` and
+/// `1` cannot be confused, and nested strings quoted too.
+fn value_repr(value: &Value) -> String {
+    match value {
+        Value::String(text) => quoted(text),
+        Value::List(items) => {
+            let parts: Vec<String> = items.iter().map(value_repr).collect();
+            format!("[{}]", parts.join(", "))
+        }
+        Value::Map(entries) => {
+            let parts: Vec<String> = entries
+                .iter()
+                .map(|(key, value)| format!("{}: {}", quoted(key), value_repr(value)))
+                .collect();
+            format!("{{{}}}", parts.join(", "))
+        }
+        other => other.to_string(),
+    }
+}
+
+/// A readable line diff for a snapshot mismatch: `-` lines are what the
+/// snapshot holds, `+` lines are what the test produced. Longest common
+/// subsequence for ordinary sizes; very large snapshots show only the
+/// first differing lines instead of building a huge table.
+fn snapshot_diff(expected: &str, actual: &str) -> String {
+    let expected_lines: Vec<&str> = expected.lines().collect();
+    let actual_lines: Vec<&str> = actual.lines().collect();
+    let mut out = String::from("--- expected (snapshot)\n+++ actual");
+    if expected_lines.len() > 400 || actual_lines.len() > 400 {
+        for (index, (left, right)) in expected_lines.iter().zip(actual_lines.iter()).enumerate() {
+            if left != right {
+                out.push_str(&format!(
+                    "\nfirst difference at line {}:\n- {left}\n+ {right}",
+                    index + 1
+                ));
+                return out;
+            }
+        }
+        out.push_str(&format!(
+            "\nexpected {} lines, got {} lines",
+            expected_lines.len(),
+            actual_lines.len()
+        ));
+        return out;
+    }
+    // lengths[i][j] = LCS length of expected_lines[i..] and actual_lines[j..]
+    let mut lengths = vec![vec![0usize; actual_lines.len() + 1]; expected_lines.len() + 1];
+    for i in (0..expected_lines.len()).rev() {
+        for j in (0..actual_lines.len()).rev() {
+            lengths[i][j] = if expected_lines[i] == actual_lines[j] {
+                lengths[i + 1][j + 1] + 1
+            } else {
+                lengths[i + 1][j].max(lengths[i][j + 1])
+            };
+        }
+    }
+    let (mut i, mut j) = (0, 0);
+    while i < expected_lines.len() && j < actual_lines.len() {
+        if expected_lines[i] == actual_lines[j] {
+            out.push_str(&format!("\n  {}", expected_lines[i]));
+            i += 1;
+            j += 1;
+        } else if lengths[i + 1][j] >= lengths[i][j + 1] {
+            out.push_str(&format!("\n- {}", expected_lines[i]));
+            i += 1;
+        } else {
+            out.push_str(&format!("\n+ {}", actual_lines[j]));
+            j += 1;
+        }
+    }
+    for line in &expected_lines[i..] {
+        out.push_str(&format!("\n- {line}"));
+    }
+    for line in &actual_lines[j..] {
+        out.push_str(&format!("\n+ {line}"));
+    }
+    // A trailing-newline-only difference has no differing lines to show.
+    if expected_lines == actual_lines {
+        out.push_str("\n(the lines match; the trailing newline differs)");
+    }
+    out
 }
 
 fn type_error(line: usize, message: &str) -> Error {
@@ -1760,6 +2240,7 @@ fn statement_line(statement: &Statement) -> usize {
         Statement::Let { line, .. }
         | Statement::Set { line, .. }
         | Statement::Print { line, .. }
+        | Statement::Expression { line, .. }
         | Statement::If { line, .. }
         | Statement::While { line, .. }
         | Statement::For { line, .. }
@@ -1817,6 +2298,390 @@ fn collect_functions(
             }
             _ => {}
         }
+    }
+}
+
+/// An interactive session: variables, functions and imports persist from
+/// one [`Session::eval`] chunk to the next, which is what `ow repl` runs
+/// on. A chunk is either one expression (its value is returned) or any
+/// number of statements. Redefining a top-level variable or function
+/// replaces it, and importing a module runs it once; [`Session::clear`]
+/// forgets everything, including loaded modules, so edited files reload.
+///
+/// A session runs on the caller's thread: a host that expects deep
+/// recursion should call `eval` from a thread with a large stack, as
+/// `ow repl` does, so the call-depth limit reports an error instead of
+/// overflowing a small host stack.
+pub struct Session {
+    base_dir: PathBuf,
+    modules: Vec<ModuleInstance>,
+    exports: Vec<ModuleExports>,
+    identities: HashMap<PathBuf, usize>,
+    execution_limit: usize,
+    input: Option<Box<dyn BufRead + Send>>,
+    opener: fn(&str) -> bool,
+    random: Random,
+    args: Vec<String>,
+}
+
+impl Session {
+    /// A session whose `import` paths resolve against `base_dir`.
+    pub fn new(base_dir: impl Into<PathBuf>) -> Self {
+        let mut session = Self {
+            base_dir: base_dir.into(),
+            modules: Vec::new(),
+            exports: Vec::new(),
+            identities: HashMap::new(),
+            execution_limit: DEFAULT_EXECUTION_LIMIT,
+            input: None,
+            opener: open_path,
+            random: Random::new(None),
+            args: Vec::new(),
+        };
+        session.reset_modules();
+        session
+    }
+
+    pub fn with_execution_limit(mut self, execution_limit: usize) -> Self {
+        self.execution_limit = execution_limit;
+        self
+    }
+
+    /// Read `input()` from a custom reader instead of standard input.
+    pub fn with_input(mut self, input: Box<dyn BufRead + Send>) -> Self {
+        self.input = Some(input);
+        self
+    }
+
+    /// Seed `random()` and `random_int()` deterministically.
+    pub fn with_random_seed(mut self, seed: u64) -> Self {
+        self.random = Random::new(Some(seed));
+        self
+    }
+
+    /// Use a custom function for `open()`.
+    pub fn with_opener(mut self, opener: fn(&str) -> bool) -> Self {
+        self.opener = opener;
+        self
+    }
+
+    /// Arguments available through `arg(index)`.
+    pub fn with_args(mut self, args: Vec<String>) -> Self {
+        self.args = args;
+        self
+    }
+
+    /// Forget every variable, function and imported module.
+    pub fn clear(&mut self) {
+        self.reset_modules();
+    }
+
+    fn reset_modules(&mut self) {
+        self.modules = vec![ModuleInstance {
+            name: "<repl>".to_owned(),
+            globals: Rc::new(RefCell::new(HashMap::new())),
+            functions: HashMap::new(),
+            imports: HashMap::new(),
+            executed: true,
+        }];
+        self.exports = vec![ModuleExports::default()];
+        self.identities.clear();
+    }
+
+    fn initial_scope(&self) -> HashSet<String> {
+        self.modules[0].globals.borrow().keys().cloned().collect()
+    }
+
+    fn function_arities(&self) -> HashMap<String, (usize, usize)> {
+        self.exports[0].functions.clone()
+    }
+
+    /// Evaluate one chunk. Returns the value when the chunk is a single
+    /// expression, `None` for statements. Printed output goes to
+    /// `output`. An error leaves earlier definitions in place, so the
+    /// session can continue after it.
+    pub fn eval(&mut self, source: &str, output: &mut impl Write) -> Result<Option<Value>, Error> {
+        let source = source.strip_prefix('\u{feff}').unwrap_or(source);
+        let tokens = lexer::lex(source)?;
+        let meaningful: Vec<_> = tokens
+            .iter()
+            .filter(|token| {
+                !matches!(
+                    token.kind,
+                    crate::lexer::TokenKind::Newline
+                        | crate::lexer::TokenKind::Semicolon
+                        | crate::lexer::TokenKind::Eof
+                )
+            })
+            .collect();
+        if meaningful.is_empty() {
+            return Ok(None);
+        }
+        let starts_statement = matches!(
+            &meaningful[0].kind,
+            crate::lexer::TokenKind::Identifier(keyword)
+                if matches!(
+                    keyword.as_str(),
+                    "import" | "let" | "set" | "print" | "if" | "while" | "for" | "fn" | "try"
+                        | "catch" | "return" | "break" | "continue"
+                )
+        );
+        if !starts_statement {
+            // One expression on its own: separators around it are fine,
+            // anything between tokens is not.
+            let mut trimmed: Vec<_> = tokens.clone();
+            while matches!(
+                trimmed.first().map(|token| &token.kind),
+                Some(crate::lexer::TokenKind::Newline | crate::lexer::TokenKind::Semicolon)
+            ) {
+                trimmed.remove(0);
+            }
+            while trimmed.len() > 1
+                && matches!(
+                    trimmed.get(trimmed.len() - 2).map(|token| &token.kind),
+                    Some(crate::lexer::TokenKind::Newline | crate::lexer::TokenKind::Semicolon)
+                )
+            {
+                trimmed.remove(trimmed.len() - 2);
+            }
+            if let Ok(expression) =
+                parser::parse_expression_from_tokens(trimmed, meaningful[0].line)
+            {
+                parser::validate_chunk_expression(
+                    &expression,
+                    &self.modules[0].imports,
+                    &self.exports,
+                    &self.function_arities(),
+                    self.initial_scope(),
+                )?;
+                let value = self.with_engine(output, |engine| {
+                    engine.current_module = 0;
+                    engine.scopes = vec![engine.modules[0].globals.clone()];
+                    engine.evaluate(&expression)
+                })?;
+                return Ok(Some(value));
+            }
+            // Not a single expression: fall through to statements, which
+            // either run (several calls) or report the real error.
+        }
+        let statements = parser::parse(tokens)?;
+        self.eval_statements(&statements, output)?;
+        Ok(None)
+    }
+
+    fn eval_statements(
+        &mut self,
+        statements: &[Statement],
+        output: &mut impl Write,
+    ) -> Result<(), Error> {
+        // Resolve and load imports first, but run nothing yet: a chunk
+        // that fails validation must not execute module top levels.
+        let mut new_bindings: Vec<(String, usize)> = Vec::new();
+        let mut to_run: Vec<(usize, Vec<Statement>)> = Vec::new();
+        for statement in statements {
+            let Statement::Import { path, alias, line } = statement else {
+                continue;
+            };
+            let target = modules::resolve_import_path(&self.base_dir, path)
+                .map_err(|message| Error::new(*line, message))?;
+            let alias = match alias {
+                Some(alias) => alias.clone(),
+                None => modules::default_alias(path).ok_or_else(|| {
+                    Error::new(
+                        *line,
+                        format!(
+                            "cannot use `{path}` as a module name: add an alias, as in import \"{path}\" as name"
+                        ),
+                    )
+                })?,
+            };
+            if parser::is_keyword(&alias) || parser::is_builtin(&alias) {
+                return Err(Error::new(
+                    *line,
+                    format!("module alias `{alias}` is a reserved name"),
+                ));
+            }
+            if new_bindings.iter().any(|(name, _)| name == &alias) {
+                return Err(Error::new(
+                    *line,
+                    format!("module alias `{alias}` is already used"),
+                ));
+            }
+            if !self.modules[0].imports.contains_key(&alias)
+                && (self.modules[0].globals.borrow().contains_key(&alias)
+                    || self.modules[0].functions.contains_key(&alias))
+            {
+                return Err(Error::new(
+                    *line,
+                    format!("module alias `{alias}` collides with a name defined in this session"),
+                ));
+            }
+            let identity = std::fs::canonicalize(&target).map_err(|error| {
+                Error::new(
+                    *line,
+                    format!("cannot find module `{}`: {error}", target.display()),
+                )
+            })?;
+            if let Some(&index) = self.identities.get(&identity) {
+                if !self.modules[index].executed {
+                    // Loaded by an earlier chunk that never ran it (its
+                    // validation failed); run it now, once.
+                    let source = std::fs::read_to_string(&identity).map_err(|error| {
+                        Error::new(
+                            *line,
+                            format!("cannot read module `{}`: {error}", target.display()),
+                        )
+                    })?;
+                    let base = target.parent().unwrap_or_else(|| std::path::Path::new("."));
+                    let graph = modules::load(
+                        &source,
+                        &target.display().to_string(),
+                        base,
+                        Some(identity),
+                    )?;
+                    self.merge_graph(&graph, &mut to_run);
+                }
+                new_bindings.push((alias, index));
+                continue;
+            }
+            let source = std::fs::read_to_string(&identity).map_err(|error| {
+                Error::new(
+                    *line,
+                    format!("cannot read module `{}`: {error}", target.display()),
+                )
+            })?;
+            let base = target.parent().unwrap_or_else(|| std::path::Path::new("."));
+            let graph =
+                modules::load(&source, &target.display().to_string(), base, Some(identity))?;
+            let entry = self.merge_graph(&graph, &mut to_run);
+            new_bindings.push((alias, entry));
+        }
+
+        let chunk_exports = parser::collect_exports(statements)?;
+        let mut functions = self.function_arities();
+        for (name, arity) in &chunk_exports.functions {
+            functions.insert(name.clone(), *arity);
+        }
+        let mut imports = self.modules[0].imports.clone();
+        for (alias, index) in &new_bindings {
+            imports.insert(alias.clone(), *index);
+        }
+        parser::validate_chunk(
+            statements,
+            &imports,
+            &self.exports,
+            &functions,
+            self.initial_scope(),
+        )?;
+
+        // Valid: bind aliases, register functions (replacing older ones),
+        // then run new module top levels before the chunk itself.
+        for (alias, index) in new_bindings {
+            self.modules[0].imports.insert(alias, index);
+        }
+        collect_functions(statements, 0, &mut self.modules[0].functions);
+        for name in chunk_exports.variables {
+            self.exports[0].variables.insert(name);
+        }
+        for (name, arity) in chunk_exports.functions {
+            self.exports[0].functions.insert(name, arity);
+        }
+        let statements = statements.to_vec();
+        self.with_engine(output, |engine| {
+            for (index, module_statements) in &to_run {
+                engine.current_module = *index;
+                engine.scopes = vec![engine.modules[*index].globals.clone()];
+                engine.modules[*index].executed = true;
+                let name = engine.modules[*index].name.clone();
+                engine
+                    .execute_statements(module_statements)
+                    .map_err(|error| error.in_source(&name))?;
+            }
+            engine.current_module = 0;
+            engine.scopes = vec![engine.modules[0].globals.clone()];
+            engine.execute_statements(&statements)?;
+            Ok(())
+        })
+    }
+
+    /// Add every module of a loaded graph that the session does not hold
+    /// yet, queueing new top levels in `to_run` (dependencies first).
+    /// Returns the session index of the graph entry module.
+    fn merge_graph(
+        &mut self,
+        graph: &modules::ProgramGraph,
+        to_run: &mut Vec<(usize, Vec<Statement>)>,
+    ) -> usize {
+        let mut mapping: HashMap<usize, usize> = HashMap::new();
+        for &graph_index in &graph.order {
+            let module = &graph.modules[graph_index];
+            if let Some(identity) = &module.identity {
+                if let Some(&existing) = self.identities.get(identity) {
+                    mapping.insert(graph_index, existing);
+                    if !self.modules[existing].executed
+                        && !to_run.iter().any(|(index, _)| *index == existing)
+                    {
+                        to_run.push((existing, module.statements.clone()));
+                    }
+                    continue;
+                }
+            }
+            let mut functions = HashMap::new();
+            let session_index = self.modules.len();
+            collect_functions(&module.statements, session_index, &mut functions);
+            self.modules.push(ModuleInstance {
+                name: module.name.clone(),
+                globals: Rc::new(RefCell::new(HashMap::new())),
+                functions,
+                imports: module
+                    .imports
+                    .iter()
+                    .filter_map(|import| {
+                        mapping
+                            .get(&import.module)
+                            .map(|index| (import.alias.clone(), *index))
+                    })
+                    .collect(),
+                executed: false,
+            });
+            self.exports.push(module.exports.clone());
+            if let Some(identity) = &module.identity {
+                self.identities.insert(identity.clone(), session_index);
+            }
+            mapping.insert(graph_index, session_index);
+            to_run.push((session_index, module.statements.clone()));
+        }
+        mapping[&graph.entry]
+    }
+
+    fn with_engine<T>(
+        &mut self,
+        output: &mut impl Write,
+        run: impl FnOnce(&mut Engine<'_, '_, &mut dyn Write>) -> Result<T, Error>,
+    ) -> Result<T, Error> {
+        let args = self.args.clone();
+        let modules = std::mem::take(&mut self.modules);
+        let random = std::mem::replace(&mut self.random, Random::new(Some(0)));
+        let mut output: &mut dyn Write = output;
+        let mut engine = Engine {
+            scopes: Vec::new(),
+            args: &args,
+            output: &mut output,
+            input: self.input.as_deref_mut(),
+            scope_pool: Vec::new(),
+            steps: 0,
+            execution_limit: self.execution_limit,
+            modules,
+            current_module: 0,
+            call_depth: 0,
+            opener: self.opener,
+            random,
+            snapshots: None,
+        };
+        let result = run(&mut engine);
+        self.modules = engine.modules;
+        self.random = engine.random;
+        result
     }
 }
 

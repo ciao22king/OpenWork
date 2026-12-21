@@ -106,6 +106,12 @@ pub(crate) enum Statement {
         value: Expression,
         line: usize,
     },
+    /// A function call standing alone, its value discarded:
+    /// `assert_eq(total, 42)`, `greet.hello("Ada")`.
+    Expression {
+        value: Expression,
+        line: usize,
+    },
     If {
         condition: Expression,
         then_branch: Vec<Statement>,
@@ -155,7 +161,7 @@ pub(crate) enum Statement {
 
 /// What a module exports to its importers: top-level variables and every
 /// function it defines, with function arity as (required, total).
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone)]
 pub(crate) struct ModuleExports {
     pub(crate) variables: HashSet<String>,
     pub(crate) functions: HashMap<String, (usize, usize)>,
@@ -258,6 +264,7 @@ pub(crate) fn validate_module(
         functions: &exports.functions,
         imports: &aliases,
         all_exports,
+        allow_top_level_redefine: false,
     };
     let mut scopes = vec![HashSet::new()];
     validate_statements(statements, &mut scopes, &context)
@@ -267,6 +274,47 @@ struct ValidateContext<'a> {
     functions: &'a HashMap<String, (usize, usize)>,
     imports: &'a HashMap<String, usize>,
     all_exports: &'a [ModuleExports],
+    /// In a REPL session, `let x = ...` again replaces `x` instead of
+    /// failing: retyping a definition is the normal way to fix one there.
+    allow_top_level_redefine: bool,
+}
+
+/// Validate one chunk of an interactive session against everything the
+/// session already defined: earlier variables (`initial_scope`), earlier
+/// and new functions, and import aliases. Unlike a whole module, a chunk
+/// may redefine a top-level variable.
+pub(crate) fn validate_chunk(
+    statements: &[Statement],
+    imports: &HashMap<String, usize>,
+    all_exports: &[ModuleExports],
+    functions: &HashMap<String, (usize, usize)>,
+    initial_scope: HashSet<String>,
+) -> Result<(), Error> {
+    let context = ValidateContext {
+        functions,
+        imports,
+        all_exports,
+        allow_top_level_redefine: true,
+    };
+    let mut scopes = vec![initial_scope];
+    validate_statements(statements, &mut scopes, &context)
+}
+
+/// Validate a bare expression typed in an interactive session.
+pub(crate) fn validate_chunk_expression(
+    expression: &Expression,
+    imports: &HashMap<String, usize>,
+    all_exports: &[ModuleExports],
+    functions: &HashMap<String, (usize, usize)>,
+    initial_scope: HashSet<String>,
+) -> Result<(), Error> {
+    let context = ValidateContext {
+        functions,
+        imports,
+        all_exports,
+        allow_top_level_redefine: true,
+    };
+    validate_expression(expression, &[initial_scope], &context)
 }
 
 impl ValidateContext<'_> {
@@ -367,7 +415,8 @@ fn validate_statements(
                     ));
                 }
                 let current_scope = top_scope(scopes, *line)?;
-                if !current_scope.insert(name.clone()) {
+                let already_defined = !current_scope.insert(name.clone());
+                if already_defined && !(scopes.len() == 1 && context.allow_top_level_redefine) {
                     return Err(Error::new(
                         *line,
                         format!("variable `{name}` is already defined in this block"),
@@ -383,7 +432,9 @@ fn validate_statements(
                     ));
                 }
             }
-            Statement::Print { value, .. } => validate_expression(value, scopes, context)?,
+            Statement::Print { value, .. } | Statement::Expression { value, .. } => {
+                validate_expression(value, scopes, context)?
+            }
             Statement::If {
                 condition,
                 then_branch,
@@ -704,6 +755,36 @@ impl Parser {
     }
 
     fn parse_statement(&mut self, top_level: bool) -> Result<Statement, Error> {
+        // A call can stand alone as a statement, discarding its value.
+        // Anything else that is not a keyword statement is an error that
+        // says what to write instead.
+        let starts_statement = matches!(
+            &self.peek().kind,
+            TokenKind::Identifier(keyword)
+                if matches!(
+                    keyword.as_str(),
+                    "import" | "let" | "set" | "print" | "if" | "while" | "for" | "fn" | "try"
+                        | "catch" | "return" | "break" | "continue"
+                )
+        );
+        if !starts_statement {
+            let token = self.peek().clone();
+            let value = self.parse_expression()?;
+            return match value.kind {
+                ExpressionKind::Call { .. } | ExpressionKind::CallMember { .. } => {
+                    Ok(Statement::Expression {
+                        line: value.line,
+                        value,
+                    })
+                }
+                ExpressionKind::Variable(name) => Err(Error::at(
+                    token.line,
+                    token.column,
+                    format!("unknown statement `{name}`"),
+                )),
+                _ => Err(Error::at(token.line, token.column, "expected a statement")),
+            };
+        }
         let token = self.advance().clone();
         let keyword = match token.kind {
             TokenKind::Identifier(keyword) => keyword,
@@ -1469,7 +1550,11 @@ fn builtin_arity(name: &str, count: usize) -> Option<(&'static str, bool)> {
         "replace" | "sub" | "clamp" | "put" => ("3 arguments", count == 3),
         "input" => ("0 or 1 argument", count <= 1),
         "os" | "home" | "sep" | "cwd" | "random" | "now" => ("0 arguments", count == 0),
-        "split" | "json_stringify" => ("1 or 2 arguments", count == 1 || count == 2),
+        "split" | "json_stringify" | "assert" => ("1 or 2 arguments", count == 1 || count == 2),
+        "assert_eq" | "assert_ne" | "assert_snapshot" => {
+            ("2 or 3 arguments", count == 2 || count == 3)
+        }
+        "assert_approx" => ("3 or 4 arguments", count == 3 || count == 4),
         _ => return None,
     };
     Some((expected, allowed))

@@ -1,0 +1,151 @@
+{
+  "Function": {
+    "prefix": "fn",
+    "body": [
+      "fn ${1:name}(${2:args}) {",
+      "  $0",
+      "}"
+    ],
+    "description": "Define a function"
+  },
+  "Function with default": {
+    "prefix": "fnd",
+    "body": [
+      "fn ${1:name}(${2:arg}, ${3:option} = ${4:\"\"}) {",
+      "  $0",
+      "}"
+    ],
+    "description": "Define a function with a default parameter"
+  },
+  "If": {
+    "prefix": "if",
+    "body": [
+      "if ${1:condition} {",
+      "  $0",
+      "}"
+    ],
+    "description": "If block"
+  },
+  "If else": {
+    "prefix": "ifelse",
+    "body": [
+      "if ${1:condition} {",
+      "  $2",
+      "} else {",
+      "  $0",
+      "}"
+    ],
+    "description": "If / else block"
+  },
+  "While": {
+    "prefix": "while",
+    "body": [
+      "while ${1:condition} {",
+      "  $0",
+      "}"
+    ],
+    "description": "While loop"
+  },
+  "For range": {
+    "prefix": "for",
+    "body": [
+      "for ${1:i} in ${2:0}..${3:10} {",
+      "  $0",
+      "}"
+    ],
+    "description": "For loop over a range"
+  },
+  "For list": {
+    "prefix": "forin",
+    "body": [
+      "for ${1:item} in ${2:items} {",
+      "  $0",
+      "}"
+    ],
+    "description": "For loop over a list, text, or map keys"
+  },
+  "Try catch": {
+    "prefix": "try",
+    "body": [
+      "try {",
+      "  $1",
+      "} catch ${2:e} {",
+      "  print \"error: \" + ${2:e}",
+      "  $0",
+      "}"
+    ],
+    "description": "Try / catch block"
+  },
+  "Import": {
+    "prefix": "import",
+    "body": [
+      "import \"${1:lib/util.ow}\" as ${2:util}",
+      "$0"
+    ],
+    "description": "Import a module under a name"
+  },
+  "Print": {
+    "prefix": "print",
+    "body": [
+      "print ${1:value}"
+    ],
+    "description": "Print a value"
+  },
+  "Let": {
+    "prefix": "let",
+    "body": [
+      "let ${1:name} = ${2:value}"
+    ],
+    "description": "Declare a variable"
+  },
+  "Test function": {
+    "prefix": "test",
+    "body": [
+      "fn test_${1:name}() {",
+      "  assert_eq(${2:expected}, ${3:actual})",
+      "  $0",
+      "}"
+    ],
+    "description": "A test for `ow test` in a *_test.ow file"
+  },
+  "Snapshot test": {
+    "prefix": "testsnap",
+    "body": [
+      "fn test_${1:name}() {",
+      "  assert_snapshot(\"${2:name}\", ${3:text})",
+      "}"
+    ],
+    "description": "A snapshot test for `ow test`"
+  },
+  "Map": {
+    "prefix": "map",
+    "body": [
+      "let ${1:person} = {\"${2:name}\": ${3:\"Ada\"}, \"${4:age}\": ${5:41}}",
+      "$0"
+    ],
+    "description": "Map literal"
+  },
+  "JSON round trip": {
+    "prefix": "json",
+    "body": [
+      "let ${1:data} = json_parse(read(\"${2:data.json}\"))",
+      "print ${1:data}[\"${3:name}\"]",
+      "write(\"${2:data.json}\", json_stringify(${1:data}, true))"
+    ],
+    "description": "Read, use, and write JSON"
+  },
+  "App template": {
+    "prefix": "app",
+    "body": [
+      "# ${1:App name} - run with: ow run ${TM_FILENAME}",
+      "",
+      "fn main() {",
+      "  let name = input(\"Your name: \")",
+      "  print \"Hello, ${name}!\"",
+      "}",
+      "",
+      "main()"
+    ],
+    "description": "A small command-line app"
+  }
+}

@@ -18,6 +18,8 @@ See [docs/install.md](docs/install.md) for install instructions.
 - [`go/`](go): the translator. It scans a project with goroutines and builds
   the `.ow` wrapper.
 - [`examples/`](examples): runnable `.ow` programs.
+- [`editors/vscode/`](editors/vscode): the VS Code extension for `.ow`
+  files.
 
 ## Build and test
 
@@ -39,6 +41,30 @@ CI workflow runs it on Linux, macOS, and Windows.
 
 Go is needed only for the build. `runner/build.rs` builds the translator and
 links it into the `ow` binary, so `ow compile` works with no extra file.
+
+## Editor support
+
+[![Get it on the VS Code Marketplace](https://img.shields.io/badge/Get%20it%20on-VS%20Code%20Marketplace-007ACC?logo=visualstudiocode&logoColor=white)](https://marketplace.visualstudio.com/items?itemName=openwork.openwork-ext)
+[![Marketplace version](https://img.shields.io/visual-studio-marketplace/v/openwork.openwork-ext?label=OpenWork%20Runner)](https://marketplace.visualstudio.com/items?itemName=openwork.openwork-ext)
+[![Marketplace installs](https://img.shields.io/visual-studio-marketplace/i/openwork.openwork-ext)](https://marketplace.visualstudio.com/items?itemName=openwork.openwork-ext)
+
+Get the **OpenWork Runner** extension on the
+[VS Code Marketplace](https://marketplace.visualstudio.com/items?itemName=openwork.openwork-ext)
+(`openwork.openwork-ext`), or install it from the command line:
+
+```sh
+code --install-extension openwork.openwork-ext
+```
+
+The VS Code extension in [`editors/vscode/`](editors/vscode) adds syntax
+highlighting, snippets, hover and completion for every built-in,
+diagnostics from `ow check`, formatting through `ow fmt`, run / watch /
+test / REPL commands, and an OpenWork sidebar with quick actions, the
+workspace examples, and compile / verify / info for the current project.
+It needs the `ow` command on the `PATH` (or the `openwork.owPath`
+setting) for diagnostics and commands; highlighting works without it.
+See [`editors/vscode/README.md`](editors/vscode/README.md) for settings
+and development instructions.
 
 ## Automatic updates
 
@@ -214,6 +240,8 @@ ow run --time hello.ow
 ow run app.ow -- first-argument second-argument
 ow fmt app.ow
 ow fmt -w app.ow
+ow test examples/stdlib_test.ow
+printf '40 + 2\n' | ow repl
 printf 'Ada\n41\n' | ow run examples/input.ow
 ow compile ./my-project
 ow compile ./my-project --force
@@ -235,6 +263,18 @@ milliseconds on standard error. A syntax error shows its line, its column, and
 a caret under the wrong character. `ow fmt app.ow` prints the app with two-space
 indentation; `ow fmt -w app.ow` writes the file in place and keeps its line
 endings.
+
+The development loop is three commands. `ow test` runs the `fn test_name()`
+functions in `*_test.ow` files (searched recursively from the current
+folder, or named explicitly), with `assert`, `assert_eq`, `assert_ne`,
+`assert_approx` and `assert_snapshot` built-ins; snapshots live in
+`__snapshots__` next to the test file and `ow test -u` updates them.
+`ow repl` is an interactive session where expressions print their value and
+variables, functions and imports persist between lines. `ow run --watch
+app.ow` reruns the app when it or a file it uses changes — its imported
+modules for a plain `.ow` file, the project sources for a wrapper — and
+keeps watching through errors until Ctrl-C. See the development loop
+section of [docs/language.md](docs/language.md).
 
 `ow compile` creates one small `.ow` wrapper for a project. It finds the source
 files of every supported language (`.py`, `.js`, `.ts`, `.rb`, `.pl`, `.php`,
@@ -367,6 +407,7 @@ Try the included examples:
 - `printf 'Ada\n41\n' | ow run examples/input.ow`: standard input.
 - `ow run examples/stdlib.ow`: maps, JSON, sorting, and dates.
 - `ow run examples/modules/main.ow`: a program split over three files with `import`.
+- `ow test examples/stdlib_test.ow`: tests with assertions and a snapshot.
 
 ## `.ow` language
 
@@ -399,7 +440,11 @@ Runtime::default().execute(&program, &[], &mut std::io::stdout())?;
 ```
 
 A Rust host can give `input()` its own reader with
-`Runtime::with_input(Box::new(reader))`; `execute` takes `&mut self`. The
+`Runtime::with_input(Box::new(reader))`; `execute` takes `&mut self`.
+`Runtime::execute_tests` runs a program's `test_*` functions with captured
+output, and `Session` is the incremental evaluator behind `ow repl`:
+variables, functions and imports persist from one `eval` chunk to the
+next. The
 program runs on a dedicated thread with a large stack, so deep recursion
 reaches the call-depth limit instead of overflowing the host stack; the
 output writer and the input reader must therefore be `Send`.
