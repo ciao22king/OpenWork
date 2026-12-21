@@ -60,13 +60,16 @@ code --install-extension openwork.openwork-ext
 
 The VS Code extension in [`editors/vscode/`](editors/vscode) adds syntax
 highlighting, snippets, hover and completion for every built-in,
-diagnostics from `ow check`, formatting through `ow fmt`, run / watch /
-test / REPL commands, and an OpenWork sidebar with quick actions, the
-workspace examples, and compile / verify / info for the current project.
-It needs the `ow` command on the `PATH` (or the `openwork.owPath`
-setting) for diagnostics and commands; highlighting works without it.
-See [`editors/vscode/README.md`](editors/vscode/README.md) for settings
-and development instructions.
+diagnostics, go-to-definition, document symbols and formatting from the
+`ow lsp` language server (with a built-in fallback when `ow` is missing
+or old), run / watch / test / REPL commands, and an OpenWork sidebar
+with quick actions, the workspace examples, and compile / verify / info
+for the current project. Any other editor can use `ow lsp` directly; see
+[`docs/lsp.md`](docs/lsp.md). It needs the `ow` command on the `PATH`
+(or the `openwork.owPath` setting) for diagnostics and commands;
+highlighting works without it. See
+[`editors/vscode/README.md`](editors/vscode/README.md) for settings and
+development instructions.
 
 ## Automatic updates
 

@@ -9,11 +9,17 @@ the same `ow` binary on macOS, Linux, and Windows.
 - **Syntax highlighting** for the full language: comments, strings with
   `${...}` interpolation, maps and lists, modules (`import ... as ...`),
   member access, and every built-in, from `json_parse` to `assert_snapshot`.
-- **Diagnostics**: `ow check` runs when you open or save a file, and problems
-  appear inline with the right file and line, including errors inside
-  imported modules.
-- **Formatting** through `ow fmt`, so Format Document and format on save use
-  the same rules as the command line.
+- **Language server**: the extension starts `ow lsp` and gets diagnostics
+  as you type (imports included, errors inside imported modules land on
+  the right file), hover, completion with parameter snippets,
+  go-to-definition (including `alias.member` into modules), document
+  symbols and formatting. The client is hand-written; there is no
+  `vscode-languageclient` dependency. Turn it off with
+  `openwork.useLanguageServer`, or when `ow` is missing or too old the
+  extension falls back to `ow check` on open/save and its built-in
+  hover/completion tables.
+- **Formatting** through the language server or `ow fmt`, so Format
+  Document and format on save use the same rules as the command line.
 - **Run, watch, test, check, REPL** commands in the editor title bar, the
   Explorer and editor context menus, and the Command Palette. Run and watch
   use the integrated terminal; a status bar button runs the current file.
@@ -67,6 +73,7 @@ says so once instead of failing on every save.
 | `openwork.checkOnOpen` | `true` | Run `ow check` when a file opens |
 | `openwork.saveBeforeRun` | `true` | Save before run, watch, check, and test |
 | `openwork.runArguments` | `[]` | Arguments passed to the app after `--` |
+| `openwork.useLanguageServer` | `true` | Use `ow lsp` for diagnostics, hover, completion, definition, symbols and formatting, with built-in fallback |
 
 Format on save is the standard editor setting: enable
 `editor.formatOnSave` for the `openwork` language and the extension formats

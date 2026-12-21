@@ -5,6 +5,7 @@ import * as os from "os";
 import * as path from "path";
 import { BUILTINS, KEYWORDS, builtinByName, signatureParams } from "./builtins";
 import { hasUnplacedError, parseOwCheckOutput } from "./errors";
+import { LspClient } from "./lspClient";
 import {
   ExampleFile,
   NEW_FILE_TEMPLATE,
@@ -25,6 +26,161 @@ let terminal: vscode.Terminal | undefined;
 let warnedMissingOw = false;
 /** Files each checked entry last reported problems in, so they can clear. */
 const reportedByEntry = new Map<string, Set<string>>();
+
+/** The `ow lsp` client, when the language server is enabled and up.
+ * Providers ask it first and fall back to the built-in tables and
+ * `ow check` when it is absent (missing or old ow). */
+let lsp: LspClient | undefined;
+let lspStarting: Promise<void> | undefined;
+const lspVersions = new Map<string, number>();
+const lspChangeTimers = new Map<string, ReturnType<typeof setTimeout>>();
+
+function lspReady(): boolean {
+  return lsp !== undefined && lsp.ready;
+}
+
+interface LspRange {
+  start: { line: number; character: number };
+  end: { line: number; character: number };
+}
+
+function toVsRange(range: LspRange): vscode.Range {
+  return new vscode.Range(
+    range.start.line,
+    range.start.character,
+    range.end.line,
+    range.end.character,
+  );
+}
+
+function lspParams(document: vscode.TextDocument, position?: vscode.Position): unknown {
+  return {
+    textDocument: { uri: document.uri.toString() },
+    ...(position
+      ? { position: { line: position.line, character: position.character } }
+      : {}),
+  };
+}
+
+async function lspRequest(
+  method: string,
+  document: vscode.TextDocument,
+  position?: vscode.Position,
+): Promise<unknown> {
+  if (!lspReady() || !lsp) {
+    return undefined;
+  }
+  try {
+    return await lsp.request(method, lspParams(document, position));
+  } catch {
+    return undefined;
+  }
+}
+
+function lspDidOpen(document: vscode.TextDocument): void {
+  if (!lspReady() || !lsp || !isOwDocument(document)) {
+    return;
+  }
+  const uri = document.uri.toString();
+  const version = (lspVersions.get(uri) ?? 0) + 1;
+  lspVersions.set(uri, version);
+  lsp.notify("textDocument/didOpen", {
+    textDocument: {
+      uri,
+      languageId: LANGUAGE,
+      version,
+      text: document.getText(),
+    },
+  });
+}
+
+function lspDidChange(document: vscode.TextDocument): void {
+  if (!lspReady() || !lsp || !isOwDocument(document)) {
+    return;
+  }
+  const uri = document.uri.toString();
+  const existing = lspChangeTimers.get(uri);
+  if (existing) {
+    clearTimeout(existing);
+  }
+  lspChangeTimers.set(
+    uri,
+    setTimeout(() => {
+      lspChangeTimers.delete(uri);
+      if (!lspReady() || !lsp) {
+        return;
+      }
+      const version = (lspVersions.get(uri) ?? 0) + 1;
+      lspVersions.set(uri, version);
+      lsp.notify("textDocument/didChange", {
+        textDocument: { uri, version },
+        contentChanges: [{ text: document.getText() }],
+      });
+    }, 300),
+  );
+}
+
+async function startLsp(): Promise<void> {
+  if (!config().get<boolean>("useLanguageServer", true) || lspStarting) {
+    return lspStarting;
+  }
+  const client = new LspClient(owPath(), workspaceCwd(), (line) =>
+    output.appendLine(line),
+  );
+  lsp = client;
+  client.onNotification((method, params) => {
+    if (method !== "textDocument/publishDiagnostics") {
+      return;
+    }
+    const published = params as {
+      uri: string;
+      diagnostics: { range: LspRange; severity?: number; source?: string; message: string }[];
+    };
+    const list = published.diagnostics.map((entry) => {
+      const diagnostic = new vscode.Diagnostic(
+        toVsRange(entry.range),
+        entry.message,
+        entry.severity === 2
+          ? vscode.DiagnosticSeverity.Warning
+          : vscode.DiagnosticSeverity.Error,
+      );
+      diagnostic.source = entry.source ?? "ow";
+      return diagnostic;
+    });
+    diagnostics.set(vscode.Uri.parse(published.uri), list);
+  });
+  client.onExit(() => {
+    if (lsp === client) {
+      lsp = undefined;
+    }
+  });
+  const root = vscode.workspace.workspaceFolders?.[0]?.uri.toString();
+  lspStarting = client
+    .start(root)
+    .then(() => {
+      for (const document of vscode.workspace.textDocuments) {
+        lspDidOpen(document);
+      }
+    })
+    .catch((error: Error) => {
+      output.appendLine(
+        `OpenWork: language server unavailable (${error.message}); using built-in providers.`,
+      );
+      if (lsp === client) {
+        lsp = undefined;
+      }
+    })
+    .finally(() => {
+      lspStarting = undefined;
+    });
+  return lspStarting;
+}
+
+async function stopLsp(): Promise<void> {
+  const client = lsp;
+  lsp = undefined;
+  await client?.dispose();
+}
 
 function config(): vscode.WorkspaceConfiguration {
   return vscode.workspace.getConfiguration("openwork");
@@ -113,6 +269,9 @@ async function warnMissingOw(): Promise<void> {
 async function checkDocument(document: vscode.TextDocument, announce: boolean): Promise<void> {
   if (!isOwDocument(document)) {
     return;
+  }
+  if (!announce && lspReady()) {
+    return; // The language server publishes diagnostics as you type.
   }
   const file = document.uri.fsPath;
   const result = await runOw(["check", file], workspaceCwd(document.uri));
@@ -335,6 +494,7 @@ export function activate(context: vscode.ExtensionContext): void {
   };
   context.subscriptions.push(vscode.window.onDidChangeActiveTextEditor(syncStatus));
   syncStatus();
+  void startLsp();
 
   context.subscriptions.push(
     vscode.commands.registerCommand("openwork.runFile", async (uri?: vscode.Uri | SidebarItem) => {
@@ -400,6 +560,12 @@ export function activate(context: vscode.ExtensionContext): void {
         warnedMissingOw = false;
         void refreshOwStatus();
       }
+      if (
+        event.affectsConfiguration("openwork.owPath") ||
+        event.affectsConfiguration("openwork.useLanguageServer")
+      ) {
+        void stopLsp().then(() => startLsp());
+      }
     }),
   );
   const exampleWatcher = vscode.workspace.createFileSystemWatcher("**/examples/**/*.ow");
@@ -461,6 +627,14 @@ export function activate(context: vscode.ExtensionContext): void {
   context.subscriptions.push(
     vscode.languages.registerDocumentFormattingEditProvider(LANGUAGE, {
       async provideDocumentFormattingEdits(document) {
+        const fromServer = (await lspRequest("textDocument/formatting", document)) as
+          | { range: LspRange; newText: string }[]
+          | undefined;
+        if (fromServer) {
+          return fromServer.map((edit) =>
+            vscode.TextEdit.replace(toVsRange(edit.range), edit.newText),
+          );
+        }
         const formatted = await formatWithOw(document);
         if (formatted === undefined || formatted === document.getText()) {
           return [];
@@ -476,7 +650,17 @@ export function activate(context: vscode.ExtensionContext): void {
 
   context.subscriptions.push(
     vscode.languages.registerHoverProvider(LANGUAGE, {
-      provideHover(document, position) {
+      async provideHover(document, position) {
+        const fromServer = (await lspRequest("textDocument/hover", document, position)) as
+          | { contents: { value: string }; range?: LspRange }
+          | null
+          | undefined;
+        if (fromServer) {
+          return new vscode.Hover(
+            new vscode.MarkdownString(fromServer.contents.value),
+            fromServer.range ? toVsRange(fromServer.range) : undefined,
+          );
+        }
         const range = document.getWordRangeAtPosition(position, /[A-Za-z_][A-Za-z0-9_]*/);
         if (!range) {
           return undefined;
@@ -499,8 +683,45 @@ export function activate(context: vscode.ExtensionContext): void {
         return undefined;
       },
     }),
-    vscode.languages.registerCompletionItemProvider(LANGUAGE, {
-      provideCompletionItems() {
+    vscode.languages.registerCompletionItemProvider(
+      LANGUAGE,
+      {
+        async provideCompletionItems(document, position) {
+          const fromServer = (await lspRequest(
+            "textDocument/completion",
+            document,
+            position,
+          )) as
+            | {
+                label: string;
+                kind?: number;
+                detail?: string;
+                insertText?: string;
+                insertTextFormat?: number;
+                documentation?: { value: string };
+              }[]
+            | undefined;
+          if (fromServer) {
+            return fromServer.map((entry) => {
+              const item = new vscode.CompletionItem(
+                entry.label,
+                entry.kind as vscode.CompletionItemKind | undefined,
+              );
+              item.detail = entry.detail;
+              if (entry.documentation) {
+                item.documentation = new vscode.MarkdownString(
+                  entry.documentation.value,
+                );
+              }
+              if (entry.insertText) {
+                item.insertText =
+                  entry.insertTextFormat === 2
+                    ? new vscode.SnippetString(entry.insertText)
+                    : entry.insertText;
+              }
+              return item;
+            });
+          }
         const items: vscode.CompletionItem[] = [];
         for (const builtin of BUILTINS) {
           const item = new vscode.CompletionItem(
@@ -530,24 +751,87 @@ export function activate(context: vscode.ExtensionContext): void {
           item.documentation = new vscode.MarkdownString(keyword.detail);
           items.push(item);
         }
-        return items;
+          return items;
+        },
+      },
+      ".",
+    ),
+    vscode.languages.registerDefinitionProvider(LANGUAGE, {
+      async provideDefinition(document, position) {
+        const fromServer = (await lspRequest(
+          "textDocument/definition",
+          document,
+          position,
+        )) as { uri: string; range: LspRange } | null | undefined;
+        if (!fromServer) {
+          return undefined;
+        }
+        return new vscode.Location(
+          vscode.Uri.parse(fromServer.uri),
+          toVsRange(fromServer.range),
+        );
+      },
+    }),
+    vscode.languages.registerDocumentSymbolProvider(LANGUAGE, {
+      async provideDocumentSymbols(document) {
+        const fromServer = (await lspRequest(
+          "textDocument/documentSymbol",
+          document,
+        )) as
+          | {
+              name: string;
+              detail?: string;
+              kind: number;
+              range: LspRange;
+              selectionRange: LspRange;
+            }[]
+          | undefined;
+        if (!fromServer) {
+          return undefined;
+        }
+        return fromServer.map(
+          (entry) =>
+            new vscode.DocumentSymbol(
+              entry.name,
+              entry.detail ?? "",
+              entry.kind as vscode.SymbolKind,
+              toVsRange(entry.range),
+              toVsRange(entry.selectionRange),
+            ),
+        );
       },
     }),
   );
 
   context.subscriptions.push(
     vscode.workspace.onDidSaveTextDocument((document) => {
+      if (lspReady() && lsp && isOwDocument(document)) {
+        lsp.notify("textDocument/didSave", {
+          textDocument: { uri: document.uri.toString() },
+          text: document.getText(),
+        });
+      }
       if (config().get<boolean>("checkOnSave", true)) {
         void checkDocument(document, false);
       }
     }),
     vscode.workspace.onDidOpenTextDocument((document) => {
+      lspDidOpen(document);
       if (config().get<boolean>("checkOnOpen", true)) {
         void checkDocument(document, false);
       }
     }),
+    vscode.workspace.onDidChangeTextDocument((event) => {
+      lspDidChange(event.document);
+    }),
     vscode.workspace.onDidCloseTextDocument((document) => {
       if (isOwDocument(document)) {
+        if (lspReady() && lsp) {
+          lsp.notify("textDocument/didClose", {
+            textDocument: { uri: document.uri.toString() },
+          });
+        }
+        lspVersions.delete(document.uri.toString());
         diagnostics.delete(document.uri);
         reportedByEntry.delete(document.uri.fsPath);
       }
@@ -567,5 +851,6 @@ export function activate(context: vscode.ExtensionContext): void {
 }
 
 export function deactivate(): void {
+  void stopLsp();
   // Subscriptions and the diagnostic collection are disposed by VS Code.
 }

@@ -13,6 +13,7 @@ mod certificate;
 mod deps;
 mod dev;
 mod embed;
+mod lsp;
 mod trust;
 mod update;
 // FFI calls into the Go translator live in this module.
@@ -242,6 +243,7 @@ fn execute(args: &[String]) -> Result<i32, String> {
                         | "data"
                         | "update"
                         | "rollback"
+                        | "lsp"
                 ) =>
         {
             print_command_help(command);
@@ -250,6 +252,7 @@ fn execute(args: &[String]) -> Result<i32, String> {
         [command, rest @ ..] if command == "run" => run_command(rest),
         [command, rest @ ..] if command == "test" => dev::test_command(rest),
         [command, rest @ ..] if command == "repl" => dev::repl_command(rest),
+        [command, rest @ ..] if command == "lsp" => lsp::lsp_command(rest),
         [command, rest @ ..] if command == "doctor" => doctor_command(rest),
         [command] if command == "clean" => clean_cache(false),
         [command, flag] if command == "clean" && flag == "--dry-run" => clean_cache(true),
@@ -1830,7 +1833,7 @@ fn completions_command(shell: &str) -> Result<i32, String> {
 const BASH_COMPLETION: &str = r#"# bash completion for ow
 _ow() {
   local cur="${COMP_WORDS[COMP_CWORD]}"
-  local commands="run test repl check verify info new compile fmt clean install installed uninstall launch completions languages doctor scan secret trust data schedule history logs config service open update rollback update-check"
+  local commands="run test repl lsp check verify info new compile fmt clean install installed uninstall launch completions languages doctor scan secret trust data schedule history logs config service open update rollback update-check"
   if [[ $COMP_CWORD -eq 1 ]]; then
     COMPREPLY=( $(compgen -W "$commands --version --help" -- "$cur") )
     return 0
@@ -1839,6 +1842,7 @@ _ow() {
     run) COMPREPLY=( $(compgen -W "--time --list --show-command --watch --no-deps --offline --yes --deny --dry-run --report --report-file --help" -- "$cur") ) ;;
     test) COMPREPLY=( $(compgen -W "-u --update-snapshots --verbose --json --help" -- "$cur") ) ;;
     repl) COMPREPLY=( $(compgen -W "--help" -- "$cur") ) ;;
+    lsp) COMPREPLY=( $(compgen -W "--stdio --help" -- "$cur") ) ;;
     compile) COMPREPLY=( $(compgen -W "-o --force --no-embed --strict-secrets --help" -- "$cur") ) ;;
     scan) COMPREPLY=( $(compgen -W "--json --help" -- "$cur") ) ;;
     secret) COMPREPLY=( $(compgen -W "set list remove --help" -- "$cur") ) ;;
@@ -1868,6 +1872,7 @@ _ow() {
     'run:Run an app'
     'test:Run *_test.ow tests'
     'repl:Interactive .ow session'
+    'lsp:Language server for editors'
     'check:Validate apps'
     'verify:Check certificate'
     'info:Show certificate'
@@ -1902,7 +1907,7 @@ compdef _ow ow
 
 const FISH_COMPLETION: &str = r#"# fish completion for ow
 complete -c ow -f
-complete -c ow -n '__fish_use_subcommand' -a 'run test repl check verify info new compile fmt clean install installed uninstall launch completions languages doctor scan secret trust data schedule history logs config service open update rollback'
+complete -c ow -n '__fish_use_subcommand' -a 'run test repl lsp check verify info new compile fmt clean install installed uninstall launch completions languages doctor scan secret trust data schedule history logs config service open update rollback'
 complete -c ow -n '__fish_seen_subcommand_from run' -l time -l list -l show-command -l watch -l no-deps -l offline -l yes -l deny -l dry-run -l report -l report-file
 complete -c ow -n '__fish_seen_subcommand_from test' -s u -l update-snapshots -l verbose -l json
 complete -c ow -n '__fish_seen_subcommand_from info verify check fmt' -l json
@@ -7688,85 +7693,8 @@ fn format_file(path: &str, write: bool) -> Result<i32, String> {
 }
 
 fn format_source(source: &str) -> String {
-    // Keep the line endings the file already uses, so `fmt -w` on Windows
-    // does not rewrite every line of the file.
-    let newline = if source.contains("\r\n") {
-        "\r\n"
-    } else {
-        "\n"
-    };
-    let mut output = String::with_capacity(source.len());
-    let mut depth: i32 = 0;
-    for raw_line in source.lines() {
-        let trimmed = raw_line.trim();
-        if trimmed.is_empty() {
-            output.push_str(newline);
-            continue;
-        }
-        let leading_closes = leading_closing_braces(trimmed);
-        let line_depth = (depth - leading_closes).max(0);
-        for _ in 0..line_depth {
-            output.push_str("  ");
-        }
-        output.push_str(trimmed);
-        output.push_str(newline);
-        depth += brace_delta(trimmed);
-        if depth < 0 {
-            depth = 0;
-        }
-    }
-    if !source.ends_with('\n') {
-        if output.ends_with("\r\n") {
-            output.truncate(output.len() - 2);
-        } else if output.ends_with('\n') {
-            output.pop();
-        }
-    }
-    output
-}
-
-fn leading_closing_braces(text: &str) -> i32 {
-    let mut count = 0;
-    for character in text.chars() {
-        if character == '}' {
-            count += 1;
-        } else if character == ' ' {
-            continue;
-        } else {
-            break;
-        }
-    }
-    count
-}
-
-fn brace_delta(text: &str) -> i32 {
-    let mut delta = 0;
-    let mut in_string = false;
-    let mut escaped = false;
-    let mut in_comment = false;
-    for character in text.chars() {
-        if in_comment {
-            continue;
-        }
-        if in_string {
-            if escaped {
-                escaped = false;
-            } else if character == '\\' {
-                escaped = true;
-            } else if character == '"' {
-                in_string = false;
-            }
-            continue;
-        }
-        match character {
-            '"' => in_string = true,
-            '#' => in_comment = true,
-            '{' => delta += 1,
-            '}' => delta -= 1,
-            _ => {}
-        }
-    }
-    delta
+    // One formatter for `ow fmt` and the language server.
+    openwork_framework::format_source(source)
 }
 
 fn relative_project_path(from_file: &Path, to_dir: &Path) -> String {
@@ -9094,6 +9022,19 @@ fn print_command_help(command: &str) {
              Example:\n\
              ow repl\n"
         }
+        "lsp" => {
+            "ow lsp [--stdio]\n\
+             \n\
+             A Language Server Protocol server for .ow files, speaking JSON-RPC on\n\
+             standard input/output. Editors start it; there is nothing to type. It\n\
+             serves diagnostics (the `ow check` validation, imports included), hover,\n\
+             completion, go-to-definition, document symbols and formatting.\n\
+             References and rename are not offered. Set OW_LSP_DEBUG=1 to log\n\
+             method names on standard error.\n\
+             \n\
+             Example:\n\
+             ow lsp\n"
+        }
         "check" => {
             "ow check <file.ow>...\n\
              \n\
@@ -9403,6 +9344,7 @@ USAGE:\n\
   ow run --watch <file.ow>              Rerun the app when it or its files change\n\
   ow test [file|folder]... [-u]         Run *_test.ow tests (update snapshots with -u)\n\
   ow repl                               Interactive .ow session\n\
+  ow lsp                                Language server for editors (LSP on stdio)\n\
   ow check <file.ow>...                 Validate one or more apps\n\
   ow verify <file.ow>...                 Check apps against their certificate.json\n\
   ow info <file.ow>...                   Show the certificate of one or more apps\n\

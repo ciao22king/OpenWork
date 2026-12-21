@@ -1083,4 +1083,66 @@ EOF
   grep -q 'skip:' upd/sign.txt || fail "sign-release hid its skips"
 fi
 
+
+# Language server: a scripted LSP session over stdio.
+if command -v python3 >/dev/null 2>&1; then
+  mkdir -p lsp/lib
+  cat >lsp/lib/util.ow <<'EOF'
+fn greet(name) {
+  return "Hello " + name
+}
+EOF
+  cat >lsp/app.ow <<'EOF'
+import "lib/util.ow" as util
+print util.greet("Ada")
+let broken =
+EOF
+  OW_BIN="$OW" LSP_DIR="$PWD/lsp" python3 - <<'PYEOF' || fail "lsp session"
+import json, os, subprocess, sys
+ow = os.environ["OW_BIN"]
+root = os.environ["LSP_DIR"]
+uri = "file://" + root + "/app.ow"
+text = open(root + "/app.ow").read()
+proc = subprocess.Popen([ow, "lsp"], stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+def send(message):
+    body = json.dumps(message).encode()
+    proc.stdin.write(b"Content-Length: %d\r\n\r\n" % len(body) + body)
+    proc.stdin.flush()
+def read():
+    length = None
+    while True:
+        line = proc.stdout.readline().decode().strip()
+        if not line:
+            break
+        if line.lower().startswith("content-length:"):
+            length = int(line.split(":", 1)[1])
+    return json.loads(proc.stdout.read(length))
+send({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}})
+init = read()
+caps = init["result"]["capabilities"]
+assert caps["hoverProvider"] and caps["definitionProvider"], caps
+assert "referencesProvider" not in caps and "renameProvider" not in caps
+send({"jsonrpc": "2.0", "method": "initialized", "params": {}})
+send({"jsonrpc": "2.0", "method": "textDocument/didOpen", "params": {
+    "textDocument": {"uri": uri, "languageId": "openwork", "version": 1, "text": text}}})
+note = read()
+assert note["method"] == "textDocument/publishDiagnostics", note
+diags = note["params"]["diagnostics"]
+assert len(diags) == 1 and diags[0]["source"] == "ow", diags
+send({"jsonrpc": "2.0", "id": 2, "method": "textDocument/definition", "params": {
+    "textDocument": {"uri": uri}, "position": {"line": 1, "character": 12}}})
+definition = read()["result"]
+assert definition["uri"].endswith("/lib/util.ow"), definition
+assert definition["range"]["start"] == {"line": 0, "character": 3}, definition
+send({"jsonrpc": "2.0", "id": 3, "method": "textDocument/completion", "params": {
+    "textDocument": {"uri": uri}, "position": {"line": 1, "character": 11}}})
+items = read()["result"]
+assert [item["label"] for item in items] == ["greet"], items
+send({"jsonrpc": "2.0", "id": 4, "method": "shutdown"})
+assert read()["result"] is None
+send({"jsonrpc": "2.0", "method": "exit"})
+assert proc.wait(timeout=10) == 0
+PYEOF
+fi
+
 echo "All CLI checks passed."

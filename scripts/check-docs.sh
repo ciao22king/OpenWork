@@ -31,7 +31,7 @@ fail() {
   exit 1
 }
 
-commands="new check run test repl fmt compile verify info languages clean doctor"
+commands="new check run test repl lsp fmt compile verify info languages clean doctor"
 blocks=0
 ran=0
 skipped=0

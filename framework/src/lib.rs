@@ -7,6 +7,7 @@
 // instead. The tests use `unwrap` and `panic` on purpose, so the attribute is
 // off for them, and the runner binary is not covered here.
 
+mod analysis;
 mod data;
 // The http built-ins are a clear error on wasm32 (no sockets, no
 // curl in the browser); the module still compiles there so the
@@ -25,6 +26,10 @@ use std::fmt;
 use std::io::Write;
 use std::path::Path;
 
+pub use analysis::{
+    analyze_source, builtin_info, builtins, format_source, keyword_info, keywords, Analysis,
+    BuiltinInfo, Diagnostic, ImportInfo, KeywordInfo, Symbol, SymbolKind,
+};
 pub use runtime::{
     notify_desktop, Permissions, RunPermission, Runtime, Session, TestOutcome, TestRun, Value,
     DEFAULT_EXECUTION_LIMIT,
