@@ -358,16 +358,19 @@ Try the included examples:
 - `ow run examples/functions.ow`: functions and recursion.
 - `ow run examples/lists.ow`: lists and indexing.
 - `printf 'Ada\n41\n' | ow run examples/input.ow`: standard input.
+- `ow run examples/stdlib.ow`: maps, JSON, sorting, and dates.
 
 ## `.ow` language
 
-The complete reference is in [docs/language.md](docs/language.md): variables, types, operators, statements, functions, `try`/`catch`, input/output, files, errors, and every built-in.
+The complete reference is in [docs/language.md](docs/language.md): variables, types, operators, statements, functions, `try`/`catch`, input/output, files, errors, and every built-in. The standard library covers maps, JSON (`json_parse`/`json_stringify`), file writing (`write`/`append_text`), `sort`/`reverse`, `random`/`random_int`, and UTC dates (`now`, `format_date`, `format_time`).
 
 A taste:
 
 ```ow
-let xs = [1, 2, 3]
-for x in xs { print x }
+let person = {"name": "Ada", "scores": [30, 10, 20]}
+print person["name"]
+print sort(person["scores"])
+print json_stringify(person)
 ```
 
 ## Embed the framework

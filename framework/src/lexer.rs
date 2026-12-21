@@ -32,6 +32,7 @@ pub(crate) enum TokenKind {
     LeftBrace,
     RightBrace,
     Comma,
+    Colon,
     DotDot,
     Semicolon,
     Newline,
@@ -152,6 +153,7 @@ pub(crate) fn lex(source: &str) -> Result<Vec<Token>, Error> {
             b'{' => push(&mut tokens, TokenKind::LeftBrace, line, column, &mut index),
             b'}' => push(&mut tokens, TokenKind::RightBrace, line, column, &mut index),
             b',' => push(&mut tokens, TokenKind::Comma, line, column, &mut index),
+            b':' => push(&mut tokens, TokenKind::Colon, line, column, &mut index),
             b';' => push(&mut tokens, TokenKind::Semicolon, line, column, &mut index),
             b'=' => {
                 let kind = if bytes.get(index + 1) == Some(&b'=') {
@@ -455,7 +457,7 @@ mod tests {
     #[test]
     fn lexes_operators_punctuation_and_comments() {
         assert_eq!(
-            kinds("+ - * / % = == ! != < <= > >= ( ) [ ] { } , .. ;"),
+            kinds("+ - * / % = == ! != < <= > >= ( ) [ ] { } , : .. ;"),
             vec![
                 TokenKind::Plus,
                 TokenKind::Minus,
@@ -477,6 +479,7 @@ mod tests {
                 TokenKind::LeftBrace,
                 TokenKind::RightBrace,
                 TokenKind::Comma,
+                TokenKind::Colon,
                 TokenKind::DotDot,
                 TokenKind::Semicolon,
                 TokenKind::Eof,

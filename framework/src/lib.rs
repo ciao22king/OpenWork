@@ -7,6 +7,7 @@
 // instead. The tests use `unwrap` and `panic` on purpose, so the attribute is
 // off for them, and the runner binary is not covered here.
 
+mod json;
 mod lexer;
 #[allow(unsafe_code)]
 mod logic;
@@ -866,7 +867,7 @@ if n == 1 {
     fn reports_type_errors_for_builtins() {
         assert_eq!(
             error_of("print len(42)").message,
-            "`len` expects a string or list argument"
+            "`len` expects a string, list, or map argument"
         );
         assert_eq!(
             error_of("print (1 + \"a\")").message,
@@ -1026,7 +1027,10 @@ if n == 1 {
             error_of("print [1][5]").message,
             "list index 5 is out of range"
         );
-        assert_eq!(error_of("print 1[0]").message, "expected a list or string");
+        assert_eq!(
+            error_of("print 1[0]").message,
+            "expected a list, map, or string"
+        );
     }
 
     #[test]
@@ -1596,5 +1600,303 @@ print sum
     fn interp_in_catch() {
         let source = "try { print num(\"x\") } catch e { print \"err: ${e}\" }\n";
         assert!(run_output(source).contains("err:"));
+    }
+
+    #[test]
+    fn maps_hold_values_in_insertion_order() {
+        let source = r#"
+let person = {"name": "Ada", "age": 41, "tags": ["math", "code"], "address": {"city": "Turin"}}
+print person["name"]
+print person["age"] + 1
+print person["tags"][1]
+print person["address"]["city"]
+print keys(person)
+print values(person)
+print len(person)
+print has(person, "age")
+print contains(person, "missing")
+for key in person { print key }
+print person
+print {}
+print len({})
+"#;
+        assert_eq!(
+            run_output(source),
+            "Ada\n42\ncode\nTurin\n[name, age, tags, address]\n[Ada, 41, [math, code], {\"city\": Turin}]\n4\ntrue\nfalse\nname\nage\ntags\naddress\n{\"name\": Ada, \"age\": 41, \"tags\": [math, code], \"address\": {\"city\": Turin}}\n{}\n0\n"
+        );
+    }
+
+    #[test]
+    fn put_remove_and_merge_return_new_maps() {
+        let source = r#"
+let base = {"a": 1, "b": 2}
+let grown = put(base, "c", 3)
+let updated = put(grown, "a", 10)
+print base
+print grown
+print updated
+print keys(updated)
+print remove(updated, "b")
+print remove(updated, "missing")
+print merge({"a": 1, "b": 2}, {"b": 20, "c": 30})
+print {"a": 1, "b": 2} == {"b": 2, "a": 1}
+print {"a": 1} == {"a": 2}
+print {"a": 1} != [1]
+let dup = {"a": 1, "b": 2, "a": 3}
+print dup
+print keys(dup)
+"#;
+        assert_eq!(
+            run_output(source),
+            "{\"a\": 1, \"b\": 2}\n{\"a\": 1, \"b\": 2, \"c\": 3}\n{\"a\": 10, \"b\": 2, \"c\": 3}\n[a, b, c]\n{\"a\": 10, \"c\": 3}\n{\"a\": 10, \"b\": 2, \"c\": 3}\n{\"a\": 1, \"b\": 20, \"c\": 30}\ntrue\nfalse\ntrue\n{\"a\": 3, \"b\": 2}\n[a, b]\n"
+        );
+    }
+
+    #[test]
+    fn map_errors_are_clear() {
+        assert_eq!(
+            error_of("let m = {\"a\": 1}\nprint m[\"b\"]\n").message,
+            "map has no key `b`"
+        );
+        assert_eq!(
+            error_of("let m = {\"a\": 1}\nprint m[0]\n").message,
+            "map index must be a string key"
+        );
+        assert!(error_of("print put([1], \"a\", 2)\n")
+            .message
+            .contains("expects a map"));
+        assert!(error_of("print keys(42)\n")
+            .message
+            .contains("expects a map"));
+        assert!(error_of("let m = {a: 1}\n")
+            .message
+            .contains("map keys must be strings"));
+        assert!(error_of("let m = {\"a\" 1}\n")
+            .message
+            .contains("expected `:`"));
+        // A missing key can be caught like any other runtime error.
+        assert_eq!(
+            run_output("try { print {\"a\": 1}[\"b\"] } catch e { print e }\n"),
+            "map has no key `b`\n"
+        );
+    }
+
+    #[test]
+    fn null_is_a_value() {
+        let source = r#"
+print null
+print null == null
+print null == 0
+print null != false
+print [1, null, "x"]
+print {"a": null}
+print "value: ${null}"
+"#;
+        assert_eq!(
+            run_output(source),
+            "null\ntrue\nfalse\ntrue\n[1, null, x]\n{\"a\": null}\nvalue: null\n"
+        );
+        assert!(error_of("print null + 1\n").message.contains("expects"));
+        assert!(error_of("if null { print 1 }\n")
+            .message
+            .contains("boolean"));
+    }
+
+    #[test]
+    fn json_round_trips() {
+        let source = r#"
+let data = json_parse("{\"name\": \"Ada\", \"scores\": [10, 2.5, -3], \"ok\": true, \"note\": null}")
+print data["name"]
+print data["scores"][1]
+print data["ok"]
+print data["note"]
+print json_stringify(data)
+print json_stringify({"a": [1, 2], "b": {"c": "x\ny\"z\\"}})
+print json_stringify([1, "two", true, null], true)
+print json_parse(json_stringify(data)) == data
+print json_parse("  [ 1 , 2 ]  ")
+print json_parse("\"a\\u00e9\\ud83d\\ude42\"")
+print json_parse("1e3") + json_parse("-0.5")
+print json_parse("{\"a\": 1, \"a\": 2}")
+"#;
+        assert_eq!(
+            run_output(source),
+            "Ada\n2.5\ntrue\nnull\n{\"name\":\"Ada\",\"scores\":[10,2.5,-3],\"ok\":true,\"note\":null}\n{\"a\":[1,2],\"b\":{\"c\":\"x\\ny\\\"z\\\\\"}}\n[\n  1,\n  \"two\",\n  true,\n  null\n]\ntrue\n[1, 2]\naé🙂\n999.5\n{\"a\": 2}\n"
+        );
+    }
+
+    #[test]
+    fn json_errors_carry_a_position() {
+        for bad in [
+            "",
+            "{",
+            "[1,]",
+            "{\"a\":}",
+            "{a: 1}",
+            "'single'",
+            "01",
+            "1.",
+            "tru",
+            "\"unterminated",
+            "\"bad \\q escape\"",
+            "\"\\ud800 lone\"",
+            "\"\\udc00 lone\"",
+            "[1] extra",
+            "1e999",
+        ] {
+            let source = format!("print json_parse({bad:?})\n");
+            let error = error_of(&source);
+            assert!(
+                error.message.contains("json_parse"),
+                "input {bad:?} gave: {}",
+                error.message
+            );
+        }
+        let deep = "[".repeat(200) + &"]".repeat(200);
+        assert!(error_of(&format!("print json_parse({deep:?})\n"))
+            .message
+            .contains("nested too deeply"));
+        assert!(error_of("print json_stringify(1, \"yes\")\n")
+            .message
+            .contains("true or false"));
+        // JSON errors are catchable.
+        assert!(
+            run_output("try { print json_parse(\"nope\") } catch e { print e }\n")
+                .contains("json_parse")
+        );
+    }
+
+    #[test]
+    fn write_and_append_text_round_trip_through_read() {
+        let dir = std::env::temp_dir().join(format!("openwork-stdlib-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("note.txt");
+        let path_text = path.display().to_string().replace('\\', "/");
+        let source = format!(
+            "print write(\"{path_text}\", \"hello\")\n\
+             print append_text(\"{path_text}\", \" world\\n\")\n\
+             print read(\"{path_text}\")\n\
+             print write(\"{path_text}\", \"again\")\n\
+             print read(\"{path_text}\")\n"
+        );
+        assert_eq!(run_output(&source), "5\n7\nhello world\n\n5\nagain\n");
+        // A missing parent folder is a catchable error, not a new tree.
+        let missing = format!("{path_text}-missing-dir/note.txt");
+        let caught = run_output(&format!(
+            "try {{ print write(\"{missing}\", \"x\") }} catch e {{ print \"caught\" }}\n"
+        ));
+        assert_eq!(caught, "caught\n");
+        assert!(!std::path::Path::new(&missing).exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn sort_and_reverse_lists() {
+        let source = r#"
+print sort([3, 1, 2, 1])
+print sort(["pear", "apple", "Apple"])
+print sort([])
+print sort([7])
+print reverse([1, 2, 3])
+print reverse([])
+let xs = [2, 1]
+print sort(xs)
+print xs
+"#;
+        assert_eq!(
+            run_output(source),
+            "[1, 1, 2, 3]\n[Apple, apple, pear]\n[]\n[7]\n[3, 2, 1]\n[]\n[1, 2]\n[2, 1]\n"
+        );
+        assert!(error_of("print sort([1, \"two\"])\n")
+            .message
+            .contains("list of numbers or a list of strings"));
+        assert!(error_of("print sort([true, false])\n")
+            .message
+            .contains("list of numbers"));
+        assert!(error_of("print reverse(\"abc\")\n")
+            .message
+            .contains("expects a list"));
+    }
+
+    #[test]
+    fn random_is_seeded_and_in_range() {
+        let program = super::compile(
+            "print random_int(1, 6)\nprint random_int(1, 6)\nprint random_int(5, 5)\nlet r = random()\nprint r >= 0 and r < 1\n",
+        )
+        .unwrap();
+        let run_seeded = |seed: u64| {
+            let mut output = Vec::new();
+            super::Runtime::default()
+                .with_random_seed(seed)
+                .execute(&program, &[], &mut output)
+                .unwrap();
+            String::from_utf8(output).unwrap()
+        };
+        // Same seed, same sequence; the dice stay in range.
+        assert_eq!(run_seeded(42), run_seeded(42));
+        let lines: Vec<String> = run_seeded(42).lines().map(str::to_owned).collect();
+        for line in &lines[..2] {
+            let value: i64 = line.parse().unwrap();
+            assert!((1..=6).contains(&value), "dice out of range: {value}");
+        }
+        assert_eq!(lines[2], "5");
+        assert_eq!(lines[3], "true");
+        // Unseeded values are still in range.
+        assert_eq!(
+            run_output(
+                "let r = random()\nprint r >= 0 and r < 1\nprint random_int(-3, -1) >= -3\n"
+            ),
+            "true\ntrue\n"
+        );
+        assert!(error_of("print random_int(6, 1)\n")
+            .message
+            .contains("greater than maximum"));
+        assert!(error_of("print random_int(1.5, 6)\n")
+            .message
+            .contains("whole-number"));
+    }
+
+    #[test]
+    fn datetime_formats_utc_dates_and_times() {
+        let source = r#"
+print format_date(0)
+print format_time(0)
+print format_date(951782400)
+print format_date(1709164800)
+print format_time(3661)
+print format_date(-86400)
+print format_time(-1)
+print format_date(253402300799)
+print now() > 1700000000
+"#;
+        assert_eq!(
+            run_output(source),
+            "1970-01-01\n00:00:00\n2000-02-29\n2024-02-29\n01:01:01\n1969-12-31\n23:59:59\n9999-12-31\ntrue\n"
+        );
+        assert!(error_of("print format_date(253402300800)\n")
+            .message
+            .contains("outside the supported range"));
+        assert!(error_of("print format_time(\"noon\")\n")
+            .message
+            .contains("expects a number"));
+    }
+
+    #[test]
+    fn new_builtins_check_arity_and_can_be_shadowed() {
+        assert!(error_of("print put({\"a\": 1}, \"b\")\n")
+            .message
+            .contains("expects 3 arguments"));
+        assert!(error_of("print random(1)\n")
+            .message
+            .contains("expects 0 arguments"));
+        assert!(error_of("print json_stringify()\n")
+            .message
+            .contains("expects 1 or 2 arguments"));
+        // Like every built-in, a user function with the same name wins.
+        assert_eq!(
+            run_output("fn sort(xs) { return \"mine\" }\nprint sort([2, 1])\n"),
+            "mine\n"
+        );
     }
 }

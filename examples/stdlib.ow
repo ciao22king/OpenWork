@@ -1,0 +1,20 @@
+# Maps, JSON, sorting, and dates from the standard library.
+let person = {"name": "Ada", "age": 41, "scores": [30, 10, 20]}
+print person["name"]
+print sort(person["scores"])
+print keys(person)
+
+let updated = put(person, "age", 42)
+print person["age"]
+print updated["age"]
+print has(updated, "name")
+
+let text = json_stringify(updated)
+print text
+let back = json_parse(text)
+print back == updated
+print json_parse("{\"note\": null}")["note"]
+
+print reverse([1, 2, 3])
+print format_date(1709164800)
+print format_time(3661)

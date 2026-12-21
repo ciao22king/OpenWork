@@ -4,6 +4,7 @@ use std::fmt;
 use std::io::{BufRead, Write};
 use std::rc::Rc;
 
+use crate::json;
 use crate::logic::{self, LogicError, Operation};
 use crate::parser::{
     BinaryOperator, Expression, ExpressionKind, Literal, Statement, UnaryOperator,
@@ -30,12 +31,41 @@ const RUNTIME_STACK_SIZE: usize = 32 * 1024 * 1024;
 /// Largest text `repeat` may build, so a bad count cannot exhaust memory.
 const MAX_REPEAT_LENGTH: usize = 10_000_000;
 
-#[derive(Debug, Clone, PartialEq)]
+/// A value in a running `.ow` program. Maps keep their entries in
+/// insertion order: `keys`, `for`, printing and JSON output are all
+/// deterministic and follow the order keys were first added.
+#[derive(Debug, Clone)]
 pub enum Value {
     String(String),
     Number(f64),
     Boolean(bool),
     List(Vec<Value>),
+    Map(Vec<(String, Value)>),
+    Null,
+}
+
+impl PartialEq for Value {
+    fn eq(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::String(left), Self::String(right)) => left == right,
+            (Self::Number(left), Self::Number(right)) => left == right,
+            (Self::Boolean(left), Self::Boolean(right)) => left == right,
+            (Self::List(left), Self::List(right)) => left == right,
+            // Maps are equal when they hold the same keys and values,
+            // whatever order the keys were added in.
+            (Self::Map(left), Self::Map(right)) => {
+                left.len() == right.len()
+                    && left.iter().all(|(key, value)| {
+                        right
+                            .iter()
+                            .find(|(other_key, _)| other_key == key)
+                            .is_some_and(|(_, other_value)| other_value == value)
+                    })
+            }
+            (Self::Null, Self::Null) => true,
+            _ => false,
+        }
+    }
 }
 
 impl fmt::Display for Value {
@@ -50,6 +80,7 @@ impl fmt::Display for Value {
                 }
             }
             Self::Boolean(value) => write!(f, "{value}"),
+            Self::Null => f.write_str("null"),
             Self::List(values) => {
                 write!(f, "[")?;
                 for (index, value) in values.iter().enumerate() {
@@ -60,14 +91,42 @@ impl fmt::Display for Value {
                 }
                 write!(f, "]")
             }
+            Self::Map(entries) => {
+                write!(f, "{{")?;
+                for (index, (key, value)) in entries.iter().enumerate() {
+                    if index > 0 {
+                        write!(f, ", ")?;
+                    }
+                    write!(f, "{}", quoted(key))?;
+                    write!(f, ": {value}")?;
+                }
+                write!(f, "}}")
+            }
         }
     }
+}
+
+fn quoted(text: &str) -> String {
+    let mut result = String::from("\"");
+    for character in text.chars() {
+        match character {
+            '"' => result.push_str("\\\""),
+            '\\' => result.push_str("\\\\"),
+            '\n' => result.push_str("\\n"),
+            '\r' => result.push_str("\\r"),
+            '\t' => result.push_str("\\t"),
+            other => result.push(other),
+        }
+    }
+    result.push('"');
+    result
 }
 
 pub struct Runtime {
     execution_limit: usize,
     input: Option<Box<dyn BufRead + Send>>,
     opener: fn(&str) -> bool,
+    random_seed: Option<u64>,
 }
 
 impl Default for Runtime {
@@ -82,6 +141,7 @@ impl Runtime {
             execution_limit,
             input: None,
             opener: open_path,
+            random_seed: None,
         }
     }
 
@@ -89,6 +149,14 @@ impl Runtime {
     /// reader must be `Send`: `execute` runs the program on its own thread.
     pub fn with_input(mut self, input: Box<dyn BufRead + Send>) -> Self {
         self.input = Some(input);
+        self
+    }
+
+    /// Seed `random()` and `random_int()` deterministically instead of
+    /// from the operating system. Useful for tests and reproducible runs.
+    /// The generator is not cryptographic, seeded or not.
+    pub fn with_random_seed(mut self, seed: u64) -> Self {
+        self.random_seed = Some(seed);
         self
     }
 
@@ -163,6 +231,7 @@ impl Runtime {
             functions,
             call_depth: 0,
             opener: self.opener,
+            random: Random::new(self.random_seed),
         };
         engine.execute_statements(&program.statements).map(|_| ())
     }
@@ -179,6 +248,7 @@ struct Engine<'a, 'input, W> {
     functions: HashMap<String, Rc<Function>>,
     call_depth: usize,
     opener: fn(&str) -> bool,
+    random: Random,
 }
 
 /// A function body, shared between calls instead of cloned for each one.
@@ -291,7 +361,16 @@ impl<W: Write> Engine<'_, '_, W> {
                             Value::String(text) => {
                                 text.chars().map(|c| Value::String(c.to_string())).collect()
                             }
-                            _ => return Err(Error::new(*line, "`for ... in ...` expects a list")),
+                            Value::Map(entries) => entries
+                                .into_iter()
+                                .map(|(key, _)| Value::String(key))
+                                .collect(),
+                            _ => {
+                                return Err(Error::new(
+                                    *line,
+                                    "`for ... in ...` expects a list, map, or string",
+                                ))
+                            }
                         },
                     };
                     for value in values {
@@ -377,6 +456,7 @@ impl<W: Write> Engine<'_, '_, W> {
                 Literal::String(value) => Value::String(value.clone()),
                 Literal::Number(value) => Value::Number(*value),
                 Literal::Boolean(value) => Value::Boolean(*value),
+                Literal::Null => Value::Null,
             }),
             ExpressionKind::Variable(name) => self
                 .scopes
@@ -410,17 +490,28 @@ impl<W: Write> Engine<'_, '_, W> {
                 }
                 Ok(Value::List(values))
             }
+            ExpressionKind::Map(entries) => {
+                let mut values = Vec::with_capacity(entries.len());
+                for (key, value) in entries {
+                    values.push((key.clone(), self.evaluate(value)?));
+                }
+                Ok(Value::Map(values))
+            }
             ExpressionKind::Index { target, index } => {
                 let target = self.evaluate(target)?;
-                let index = self.evaluate(index)?.as_index(expression.line)?;
+                let index = self.evaluate(index)?;
                 match target {
-                    Value::List(values) => values.get(index).cloned().ok_or_else(|| {
-                        Error::new(
-                            expression.line,
-                            format!("list index {index} is out of range"),
-                        )
-                    }),
+                    Value::List(values) => {
+                        let index = index.as_index(expression.line)?;
+                        values.get(index).cloned().ok_or_else(|| {
+                            Error::new(
+                                expression.line,
+                                format!("list index {index} is out of range"),
+                            )
+                        })
+                    }
                     Value::String(text) => {
+                        let index = index.as_index(expression.line)?;
                         let ch = text.chars().nth(index).ok_or_else(|| {
                             Error::new(
                                 expression.line,
@@ -429,7 +520,28 @@ impl<W: Write> Engine<'_, '_, W> {
                         })?;
                         Ok(Value::String(ch.to_string()))
                     }
-                    _ => Err(type_error(expression.line, "expected a list or string")),
+                    Value::Map(entries) => {
+                        let key = match index {
+                            Value::String(key) => key,
+                            _ => {
+                                return Err(type_error(
+                                    expression.line,
+                                    "map index must be a string key",
+                                ))
+                            }
+                        };
+                        entries
+                            .iter()
+                            .find(|(name, _)| *name == key)
+                            .map(|(_, value)| value.clone())
+                            .ok_or_else(|| {
+                                Error::new(expression.line, format!("map has no key `{key}`"))
+                            })
+                    }
+                    _ => Err(type_error(
+                        expression.line,
+                        "expected a list, map, or string",
+                    )),
                 }
             }
         }
@@ -511,7 +623,11 @@ impl<W: Write> Engine<'_, '_, W> {
             "len" => match self.evaluate(&arguments[0])? {
                 Value::String(value) => Ok(Value::Number(value.chars().count() as f64)),
                 Value::List(value) => Ok(Value::Number(value.len() as f64)),
-                _ => Err(Error::new(line, "`len` expects a string or list argument")),
+                Value::Map(value) => Ok(Value::Number(value.len() as f64)),
+                _ => Err(Error::new(
+                    line,
+                    "`len` expects a string, list, or map argument",
+                )),
             },
             "str" => Ok(Value::String(self.evaluate(&arguments[0])?.to_string())),
             "num" => {
@@ -561,9 +677,21 @@ impl<W: Write> Engine<'_, '_, W> {
                     Value::List(items) => {
                         Ok(Value::Boolean(items.iter().any(|item| item == &right)))
                     }
+                    Value::Map(entries) => {
+                        let key = match right {
+                            Value::String(key) => key,
+                            _ => {
+                                return Err(type_error(
+                                    line,
+                                    "`contains` expects a string key for a map",
+                                ))
+                            }
+                        };
+                        Ok(Value::Boolean(entries.iter().any(|(name, _)| *name == key)))
+                    }
                     _ => Err(type_error(
                         line,
-                        "`contains` expects a string or list as its first argument",
+                        "`contains` expects a string, list, or map as its first argument",
                     )),
                 }
             }
@@ -781,6 +909,156 @@ impl<W: Write> Engine<'_, '_, W> {
                         "`join` expects a list as its first argument",
                     )),
                 }
+            }
+            "put" => {
+                let map = self.evaluate(&arguments[0])?;
+                let key = self.text_argument(&arguments[1], line, name)?;
+                let value = self.evaluate(&arguments[2])?;
+                match map {
+                    Value::Map(mut entries) => {
+                        if let Some(entry) = entries.iter_mut().find(|(name, _)| *name == key) {
+                            entry.1 = value;
+                        } else {
+                            entries.push((key, value));
+                        }
+                        Ok(Value::Map(entries))
+                    }
+                    _ => Err(type_error(
+                        line,
+                        "`put` expects a map as its first argument",
+                    )),
+                }
+            }
+            "remove" => {
+                let map = self.evaluate(&arguments[0])?;
+                let key = self.text_argument(&arguments[1], line, name)?;
+                match map {
+                    Value::Map(entries) => Ok(Value::Map(
+                        entries
+                            .into_iter()
+                            .filter(|(name, _)| *name != key)
+                            .collect(),
+                    )),
+                    _ => Err(type_error(
+                        line,
+                        "`remove` expects a map as its first argument",
+                    )),
+                }
+            }
+            "keys" => match self.evaluate(&arguments[0])? {
+                Value::Map(entries) => Ok(Value::List(
+                    entries
+                        .into_iter()
+                        .map(|(key, _)| Value::String(key))
+                        .collect(),
+                )),
+                _ => Err(type_error(line, "`keys` expects a map argument")),
+            },
+            "values" => match self.evaluate(&arguments[0])? {
+                Value::Map(entries) => Ok(Value::List(
+                    entries.into_iter().map(|(_, value)| value).collect(),
+                )),
+                _ => Err(type_error(line, "`values` expects a map argument")),
+            },
+            "has" => {
+                let map = self.evaluate(&arguments[0])?;
+                let key = self.text_argument(&arguments[1], line, name)?;
+                match map {
+                    Value::Map(entries) => {
+                        Ok(Value::Boolean(entries.iter().any(|(name, _)| *name == key)))
+                    }
+                    _ => Err(type_error(
+                        line,
+                        "`has` expects a map as its first argument",
+                    )),
+                }
+            }
+            "merge" => {
+                let left = self.evaluate(&arguments[0])?;
+                let right = self.evaluate(&arguments[1])?;
+                match (left, right) {
+                    (Value::Map(mut entries), Value::Map(other)) => {
+                        for (key, value) in other {
+                            if let Some(entry) = entries.iter_mut().find(|(name, _)| *name == key) {
+                                entry.1 = value;
+                            } else {
+                                entries.push((key, value));
+                            }
+                        }
+                        Ok(Value::Map(entries))
+                    }
+                    _ => Err(type_error(line, "`merge` expects two map arguments")),
+                }
+            }
+            "json_parse" => {
+                let text = self.text_argument(&arguments[0], line, name)?;
+                json::parse(&text, line)
+            }
+            "json_stringify" => {
+                let value = self.evaluate(&arguments[0])?;
+                let pretty = if arguments.len() == 2 {
+                    self.evaluate(&arguments[1])?
+                        .as_boolean(line)
+                        .map_err(|_| {
+                            Error::new(
+                                line,
+                                "`json_stringify` expects true or false as its second argument",
+                            )
+                        })?
+                } else {
+                    false
+                };
+                json::stringify(&value, pretty, line).map(Value::String)
+            }
+            "write" | "append_text" => {
+                let path = self.text_argument(&arguments[0], line, name)?;
+                let text = self.text_argument(&arguments[1], line, name)?;
+                write_text_file(&path, &text, name == "append_text", line)
+                    .map(|bytes| Value::Number(bytes as f64))
+            }
+            "sort" => match self.evaluate(&arguments[0])? {
+                Value::List(items) => sort_values(items, line).map(Value::List),
+                _ => Err(type_error(line, "`sort` expects a list argument")),
+            },
+            "reverse" => match self.evaluate(&arguments[0])? {
+                Value::List(mut items) => {
+                    items.reverse();
+                    Ok(Value::List(items))
+                }
+                _ => Err(type_error(line, "`reverse` expects a list argument")),
+            },
+            "random" => Ok(Value::Number(self.random.next_f64())),
+            "random_int" => {
+                let minimum = self.number_argument(&arguments[0], line, name)?;
+                let maximum = self.number_argument(&arguments[1], line, name)?;
+                if minimum.fract() != 0.0 || maximum.fract() != 0.0 {
+                    return Err(Error::new(line, "`random_int` expects whole-number bounds"));
+                }
+                if minimum > maximum {
+                    return Err(Error::new(
+                        line,
+                        "`random_int` minimum is greater than maximum",
+                    ));
+                }
+                // Bounds beyond the exact-integer range of a double cannot
+                // name every integer in between, so refuse them instead of
+                // returning a skewed result.
+                const MAX_EXACT: f64 = 9_007_199_254_740_992.0; // 2^53
+                if minimum < -MAX_EXACT || maximum > MAX_EXACT {
+                    return Err(Error::new(line, "`random_int` bounds are too large"));
+                }
+                let span = (maximum - minimum) as u64;
+                let offset = self.random.next_below(span.saturating_add(1));
+                Ok(Value::Number(minimum + offset as f64))
+            }
+            "now" => Ok(Value::Number(epoch_seconds_now())),
+            "format_date" => {
+                let epoch = self.number_argument(&arguments[0], line, name)?;
+                format_date(epoch, line).map(Value::String)
+            }
+            "format_time" => {
+                let epoch = self.number_argument(&arguments[0], line, name)?;
+                format_time(epoch, line).map(Value::String)
             }
             _ => Err(Error::new(line, format!("unknown function `{name}`"))),
         }
@@ -1096,6 +1374,205 @@ fn spawn_opener(program: &str, path: &str) -> bool {
         .arg(path)
         .spawn()
         .is_ok()
+}
+
+/// Largest text `write` and `append_text` accept, matching `repeat`.
+const MAX_WRITE_LENGTH: usize = 10_000_000;
+
+/// Write text to a file, creating or replacing it, or appending to it.
+/// Parent folders are not created: a missing folder is an error the
+/// program can catch, not a surprise directory tree.
+fn write_text_file(path: &str, text: &str, append: bool, line: usize) -> Result<usize, Error> {
+    if text.len() > MAX_WRITE_LENGTH {
+        return Err(Error::new(line, "text to write is too large"));
+    }
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create(true);
+    if append {
+        options.append(true);
+    } else {
+        options.truncate(true);
+    }
+    let verb = if append { "append_text" } else { "write" };
+    let mut file = options
+        .open(path)
+        .map_err(|error| Error::new(line, format!("`{verb}` cannot open `{path}`: {error}")))?;
+    file.write_all(text.as_bytes())
+        .map_err(|error| Error::new(line, format!("`{verb}` cannot write `{path}`: {error}")))?;
+    Ok(text.len())
+}
+
+/// Sort a list of numbers or a list of strings. The sort is stable, so
+/// equal elements keep their order. Mixed or other types are an error
+/// instead of an arbitrary order.
+fn sort_values(items: Vec<Value>, line: usize) -> Result<Vec<Value>, Error> {
+    let all_numbers = items.iter().all(|item| matches!(item, Value::Number(_)));
+    let all_strings = items.iter().all(|item| matches!(item, Value::String(_)));
+    if !all_numbers && !all_strings {
+        return Err(Error::new(
+            line,
+            "`sort` expects a list of numbers or a list of strings",
+        ));
+    }
+    let mut items = items;
+    // sort_by is stable. Numbers are always finite here: the runtime
+    // refuses non-finite results, and JSON parsing does the same.
+    items.sort_by(|left, right| match (left, right) {
+        (Value::Number(left), Value::Number(right)) => {
+            left.partial_cmp(right).unwrap_or(std::cmp::Ordering::Equal)
+        }
+        (Value::String(left), Value::String(right)) => left.cmp(right),
+        _ => std::cmp::Ordering::Equal,
+    });
+    Ok(items)
+}
+
+/// Seconds since the Unix epoch (1970-01-01 00:00:00 UTC), as a whole
+/// number. A clock set before the epoch reports 0 rather than failing.
+fn epoch_seconds_now() -> f64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|duration| duration.as_secs() as f64)
+        .unwrap_or(0.0)
+}
+
+/// Split epoch seconds into days and seconds of day, flooring so negative
+/// values land on the right calendar day.
+fn split_epoch(epoch: f64, line: usize, name: &str) -> Result<(i64, i64), Error> {
+    if !epoch.is_finite() {
+        return Err(Error::new(line, format!("`{name}` expects a finite epoch")));
+    }
+    let seconds = epoch.floor();
+    // Years 0000..=9999 keep the output a fixed-width ISO date.
+    const MIN_EPOCH: f64 = -62_167_219_200.0; // 0000-01-01
+    const MAX_EPOCH: f64 = 253_402_300_799.0; // 9999-12-31 23:59:59
+    if !(MIN_EPOCH..=MAX_EPOCH).contains(&seconds) {
+        return Err(Error::new(
+            line,
+            format!("`{name}` epoch is outside the supported range (years 0000 to 9999)"),
+        ));
+    }
+    let seconds = seconds as i64;
+    Ok((seconds.div_euclid(86_400), seconds.rem_euclid(86_400)))
+}
+
+/// Civil date from days since the epoch, after Howard Hinnant's
+/// `civil_from_days` algorithm. Exact for the whole supported range,
+/// leap years included, with no dependency.
+fn civil_from_days(days: i64) -> (i64, u32, u32) {
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let day_of_era = z.rem_euclid(146_097);
+    let year_of_era =
+        (day_of_era - day_of_era / 1_460 + day_of_era / 36_524 - day_of_era / 146_096) / 365;
+    let year = year_of_era + era * 400;
+    let day_of_year = day_of_era - (365 * year_of_era + year_of_era / 4 - year_of_era / 100);
+    let month_prime = (5 * day_of_year + 2) / 153;
+    let day = (day_of_year - (153 * month_prime + 2) / 5 + 1) as u32;
+    let month = if month_prime < 10 {
+        month_prime + 3
+    } else {
+        month_prime - 9
+    } as u32;
+    (if month <= 2 { year + 1 } else { year }, month, day)
+}
+
+fn format_date(epoch: f64, line: usize) -> Result<String, Error> {
+    let (days, _) = split_epoch(epoch, line, "format_date")?;
+    let (year, month, day) = civil_from_days(days);
+    Ok(format!("{year:04}-{month:02}-{day:02}"))
+}
+
+fn format_time(epoch: f64, line: usize) -> Result<String, Error> {
+    let (_, seconds) = split_epoch(epoch, line, "format_time")?;
+    let hour = seconds / 3_600;
+    let minute = (seconds % 3_600) / 60;
+    let second = seconds % 60;
+    Ok(format!("{hour:02}:{minute:02}:{second:02}"))
+}
+
+/// A small, fast, non-cryptographic random generator (xoshiro256** seeded
+/// through SplitMix64). Good enough for games, shuffling and sampling;
+/// never use it for tokens, passwords, or anything security-shaped.
+struct Random {
+    state: [u64; 4],
+}
+
+impl Random {
+    fn new(seed: Option<u64>) -> Self {
+        let mut splitmix = seed.unwrap_or_else(entropy_seed);
+        let mut next = || {
+            splitmix = splitmix.wrapping_add(0x9e37_79b9_7f4a_7c15);
+            let mut z = splitmix;
+            z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+            z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+            z ^ (z >> 31)
+        };
+        let mut state = [next(), next(), next(), next()];
+        if state.iter().all(|value| *value == 0) {
+            state[0] = 0x9e37_79b9_7f4a_7c15;
+        }
+        Self { state }
+    }
+
+    fn next_u64(&mut self) -> u64 {
+        let result = (self.state[1].wrapping_mul(5))
+            .rotate_left(7)
+            .wrapping_mul(9);
+        let t = self.state[1] << 17;
+        self.state[2] ^= self.state[0];
+        self.state[3] ^= self.state[1];
+        self.state[1] ^= self.state[2];
+        self.state[0] ^= self.state[3];
+        self.state[2] ^= t;
+        self.state[3] = self.state[3].rotate_left(45);
+        result
+    }
+
+    /// A number in [0, 1) with 53 bits of precision, like a double.
+    fn next_f64(&mut self) -> f64 {
+        (self.next_u64() >> 11) as f64 / (1u64 << 53) as f64
+    }
+
+    /// A number in [0, bound), without modulo bias.
+    fn next_below(&mut self, bound: u64) -> u64 {
+        if bound <= 1 {
+            return 0;
+        }
+        // Reject the first `2^64 mod bound` outcomes so every result is
+        // equally likely.
+        let threshold = bound.wrapping_neg() % bound;
+        loop {
+            let value = self.next_u64();
+            if value >= threshold {
+                return value % bound;
+            }
+        }
+    }
+}
+
+/// Seed material from the operating system where std can reach it
+/// (`/dev/urandom` on Unix), falling back to time, process id and a
+/// counter elsewhere. Not cryptographic either way.
+fn entropy_seed() -> u64 {
+    #[cfg(unix)]
+    {
+        use std::io::Read as _;
+        let mut bytes = [0u8; 8];
+        if let Ok(mut file) = std::fs::File::open("/dev/urandom") {
+            if file.read_exact(&mut bytes).is_ok() {
+                return u64::from_le_bytes(bytes);
+            }
+        }
+    }
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static COUNTER: AtomicU64 = AtomicU64::new(0);
+    let counter = COUNTER.fetch_add(1, Ordering::Relaxed);
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|duration| duration.as_nanos() as u64)
+        .unwrap_or(0);
+    nanos ^ (u64::from(std::process::id()) << 32) ^ counter.wrapping_mul(0x9e37_79b9_7f4a_7c15)
 }
 
 fn statement_line(statement: &Statement) -> usize {

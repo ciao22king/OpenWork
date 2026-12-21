@@ -34,6 +34,7 @@ pub(crate) enum ExpressionKind {
         arguments: Vec<Expression>,
     },
     List(Vec<Expression>),
+    Map(Vec<(String, Expression)>),
     Index {
         target: Box<Expression>,
         index: Box<Expression>,
@@ -45,6 +46,7 @@ pub(crate) enum Literal {
     String(String),
     Number(f64),
     Boolean(bool),
+    Null,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -409,70 +411,10 @@ fn validate_expression(
             validate_expression(right, scopes, functions)
         }
         ExpressionKind::Call { name, arguments } => {
-            let is_builtin = matches!(
-                name.as_str(),
-                "arg"
-                    | "len"
-                    | "str"
-                    | "num"
-                    | "upper"
-                    | "lower"
-                    | "trim"
-                    | "abs"
-                    | "sqrt"
-                    | "contains"
-                    | "starts"
-                    | "ends"
-                    | "min"
-                    | "max"
-                    | "index"
-                    | "repeat"
-                    | "pow"
-                    | "append"
-                    | "gcd"
-                    | "lcm"
-                    | "replace"
-                    | "sub"
-                    | "clamp"
-                    | "input"
-                    | "os"
-                    | "home"
-                    | "sep"
-                    | "cwd"
-                    | "env"
-                    | "open"
-                    | "read"
-                    | "split"
-                    | "join"
-            );
             if functions.contains_key(name) {
                 // Arity is checked at runtime so default parameters and their
                 // names can produce a precise error.
-            } else if is_builtin {
-                let expected = match name.as_str() {
-                    "arg" | "len" | "str" | "num" | "upper" | "lower" | "trim" | "abs" | "sqrt" => {
-                        Some("1 argument")
-                    }
-                    "contains" | "starts" | "ends" | "min" | "max" | "index" | "repeat" | "pow"
-                    | "append" | "gcd" | "lcm" | "join" => Some("2 arguments"),
-                    "replace" | "sub" | "clamp" => Some("3 arguments"),
-                    "input" => Some("0 or 1 argument"),
-                    "os" | "home" | "sep" | "cwd" => Some("0 arguments"),
-                    "env" | "open" | "read" => Some("1 argument"),
-                    "split" => Some("1 or 2 arguments"),
-                    _ => None,
-                };
-                let expected = expected.unwrap_or("1 argument");
-                let allowed = match name.as_str() {
-                    "contains" | "starts" | "ends" | "min" | "max" | "index" | "repeat" | "pow"
-                    | "append" | "gcd" | "lcm" | "join" => arguments.len() == 2,
-                    "replace" | "sub" | "clamp" => arguments.len() == 3,
-                    "input" => arguments.len() <= 1,
-                    "os" | "home" | "sep" | "cwd" => arguments.is_empty(),
-                    "env" | "open" | "read" => arguments.len() == 1,
-                    "split" => arguments.len() == 1 || arguments.len() == 2,
-                    _ => arguments.len() == 1,
-                };
+            } else if let Some((expected, allowed)) = builtin_arity(name, arguments.len()) {
                 if !allowed {
                     return Err(Error::new(
                         expression.line,
@@ -493,6 +435,12 @@ fn validate_expression(
         ExpressionKind::List(elements) => {
             for element in elements {
                 validate_expression(element, scopes, functions)?;
+            }
+            Ok(())
+        }
+        ExpressionKind::Map(entries) => {
+            for (_, value) in entries {
+                validate_expression(value, scopes, functions)?;
             }
             Ok(())
         }
@@ -976,6 +924,45 @@ impl Parser {
                     line,
                 }
             }
+            TokenKind::LeftBrace => {
+                self.advance();
+                let line = token.line;
+                let mut entries: Vec<(String, Expression)> = Vec::new();
+                if !self.check(&TokenKind::RightBrace) {
+                    loop {
+                        let key_token = self.advance().clone();
+                        let key = match key_token.kind {
+                            TokenKind::String(key) => key,
+                            _ => {
+                                return Err(Error::at(
+                                    key_token.line,
+                                    key_token.column,
+                                    "map keys must be strings, as in {\"name\": \"Ada\"}",
+                                ))
+                            }
+                        };
+                        self.consume(TokenKind::Colon, "expected `:` after the map key")?;
+                        let value = self.parse_expression()?;
+                        // A repeated key keeps its first position and takes
+                        // the last value, the same rule `put` and JSON use.
+                        if let Some(entry) = entries.iter_mut().find(|(k, _)| *k == key) {
+                            entry.1 = value;
+                        } else {
+                            entries.push((key, value));
+                        }
+                        if self.check(&TokenKind::Comma) {
+                            self.advance();
+                        } else {
+                            break;
+                        }
+                    }
+                }
+                self.consume(TokenKind::RightBrace, "expected `}` after map")?;
+                Expression {
+                    kind: ExpressionKind::Map(entries),
+                    line,
+                }
+            }
             TokenKind::String(value) => {
                 self.advance();
                 Expression {
@@ -1038,6 +1025,13 @@ impl Parser {
                 self.advance();
                 Expression {
                     kind: ExpressionKind::Literal(Literal::Boolean(name == "true")),
+                    line: token.line,
+                }
+            }
+            TokenKind::Identifier(name) if name == "null" => {
+                self.advance();
+                Expression {
+                    kind: ExpressionKind::Literal(Literal::Null),
                     line: token.line,
                 }
             }
@@ -1170,6 +1164,25 @@ fn binary_operator(kind: &TokenKind) -> Option<(BinaryOperator, u8)> {
     Some(operator)
 }
 
+/// Arity of every built-in function: the message fragment and whether the
+/// given argument count is allowed. `None` means the name is not a built-in.
+fn builtin_arity(name: &str, count: usize) -> Option<(&'static str, bool)> {
+    let (expected, allowed) = match name {
+        "arg" | "len" | "str" | "num" | "upper" | "lower" | "trim" | "abs" | "sqrt" | "env"
+        | "open" | "read" | "keys" | "values" | "sort" | "reverse" | "json_parse"
+        | "format_date" | "format_time" => ("1 argument", count == 1),
+        "contains" | "starts" | "ends" | "min" | "max" | "index" | "repeat" | "pow" | "append"
+        | "gcd" | "lcm" | "join" | "has" | "remove" | "merge" | "write" | "append_text"
+        | "random_int" => ("2 arguments", count == 2),
+        "replace" | "sub" | "clamp" | "put" => ("3 arguments", count == 3),
+        "input" => ("0 or 1 argument", count <= 1),
+        "os" | "home" | "sep" | "cwd" | "random" | "now" => ("0 arguments", count == 0),
+        "split" | "json_stringify" => ("1 or 2 arguments", count == 1 || count == 2),
+        _ => return None,
+    };
+    Some((expected, allowed))
+}
+
 fn is_keyword(name: &str) -> bool {
     matches!(
         name,
@@ -1187,6 +1200,7 @@ fn is_keyword(name: &str) -> bool {
             | "continue"
             | "true"
             | "false"
+            | "null"
             | "and"
             | "or"
             | "not"

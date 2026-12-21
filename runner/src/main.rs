@@ -9233,6 +9233,18 @@ mod tests {
     }
 
     #[test]
+    fn formats_map_literals_idempotently() {
+        let source =
+            "let person = {\"name\": \"Ada\", \"age\": 41}\nif true {\nprint person[\"name\"]\n}\n";
+        let formatted = format_source(source);
+        assert_eq!(
+            formatted,
+            "let person = {\"name\": \"Ada\", \"age\": 41}\nif true {\n  print person[\"name\"]\n}\n"
+        );
+        assert_eq!(format_source(&formatted), formatted);
+    }
+
+    #[test]
     fn formats_empty_lines_and_negative_depth() {
         let source = "}\n\nprint 1\n";
         let formatted = format_source(source);
