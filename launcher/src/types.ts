@@ -45,6 +45,8 @@ export interface LauncherState {
   favorites: string[];
   activity: ActivityItem[];
   onboardingDone: boolean;
+  /** Remembered declared-argument values, by project path then name. */
+  argValues?: Record<string, Record<string, string>>;
 }
 
 export interface LanguageInfo {

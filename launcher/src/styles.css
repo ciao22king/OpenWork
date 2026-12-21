@@ -3870,3 +3870,34 @@ button:focus-visible,
     transition-duration: 0.001ms !important;
   }
 }
+
+.args-form {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 16px 18px;
+  margin-bottom: 14px;
+}
+
+.args-form h3 {
+  margin: 0;
+  font-size: 15px;
+}
+
+.args-form-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 12px;
+}
+
+.args-form-actions {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.field-error {
+  color: var(--danger, #c0392b);
+  font-size: 12px;
+  font-weight: 600;
+}

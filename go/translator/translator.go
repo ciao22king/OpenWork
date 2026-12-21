@@ -40,6 +40,7 @@ var supportedExtensions = map[string]bool{
 	".cc":    true,
 	".cpp":   true,
 	".cxx":   true,
+	".ow":    true,
 }
 
 var skippedDirectories = map[string]bool{
@@ -97,6 +98,8 @@ func languageForExtension(extension string) string {
 		return "cpp"
 	case ".rs":
 		return "rust"
+	case ".ow":
+		return "openwork"
 	default:
 		return "unknown"
 	}
@@ -129,7 +132,7 @@ func Generate(root string) (string, error) {
 			)
 		}
 		return "", userError(
-			"no supported source files found in %s (supported: .py, .js, .ts, .rb, .pl, .php, .java, .kt, .cs, .swift, .dart, .go, .c, .cc, .cpp, .cxx, .rs, .lua, .r, .exs, .sh)",
+			"no supported source files found in %s (supported: .ow, .py, .js, .ts, .rb, .pl, .php, .java, .kt, .cs, .swift, .dart, .go, .c, .cc, .cpp, .cxx, .rs, .lua, .r, .exs, .sh)",
 			root,
 		)
 	}
@@ -140,7 +143,7 @@ func Generate(root string) (string, error) {
 	language := projectLanguage(sources, startup)
 	lastSelectedLanguage = language
 	present := []string{}
-	for _, candidate := range []string{"python", "javascript", "typescript", "ruby", "perl", "php", "java", "kotlin", "csharp", "swift", "dart", "go", "c", "cpp", "rust", "lua", "r", "elixir", "shell"} {
+	for _, candidate := range []string{"python", "javascript", "typescript", "ruby", "perl", "php", "java", "kotlin", "csharp", "swift", "dart", "go", "c", "cpp", "rust", "lua", "r", "elixir", "shell", "openwork"} {
 		for _, source := range sources {
 			if source.Language == candidate {
 				present = append(present, candidate)
@@ -163,10 +166,14 @@ func LastIgnoredLanguages() string { return lastIgnoredLanguages }
 
 // decideStartup picks the startup file for a project, using the fixed order
 // Python, JavaScript, TypeScript, Ruby, Perl, PHP, Java, Kotlin, C#, Swift,
-// Dart, Go, C, C++, Rust, Lua, R, Elixir, Shell. It returns an empty string
+// Dart, Go, C, C++, Rust, Lua, R, Elixir, Shell, and finally OpenWork
+// itself: a project that already compiled as another language keeps that
+// language when .ow files appear next to it, and a project made only of
+// .ow files compiles to a wrapper that runs its entry module. It returns
+// an empty string
 // when no runnable language is present.
 func decideStartup(root string, sources []Source) (string, error) {
-	for _, language := range []string{"python", "javascript", "typescript", "ruby", "perl", "php", "java", "kotlin", "csharp", "swift", "dart", "go", "c", "cpp", "rust", "lua", "r", "elixir", "shell"} {
+	for _, language := range []string{"python", "javascript", "typescript", "ruby", "perl", "php", "java", "kotlin", "csharp", "swift", "dart", "go", "c", "cpp", "rust", "lua", "r", "elixir", "shell", "openwork"} {
 		var candidates []Source
 		for _, source := range sources {
 			if source.Language == language {
@@ -497,6 +504,20 @@ func decideForLanguage(root, language string, candidates []Source) (string, erro
 		return "", userError(
 			"cannot determine the startup file: several .sh files and no main.sh or run.sh",
 		)
+	case "openwork":
+		for _, name := range []string{"main.ow", "app.ow"} {
+			for _, source := range candidates {
+				if path.Base(source.Relative) == name {
+					return source.Relative, nil
+				}
+			}
+		}
+		if len(candidates) == 1 {
+			return candidates[0].Relative, nil
+		}
+		return "", userError(
+			"cannot determine the startup file: several .ow files and no main.ow or app.ow",
+		)
 	}
 	return "", nil
 }
@@ -603,6 +624,11 @@ func Scan(root string) ([]Source, error) {
 			}
 			extension := strings.ToLower(filepath.Ext(name))
 			if !supportedExtensions[extension] {
+				continue
+			}
+			// A wrapper written by an earlier compile into the project
+			// folder is not a source of the project.
+			if extension == ".ow" && isGeneratedWrapper(full) {
 				continue
 			}
 			mutex.Lock()
@@ -715,4 +741,14 @@ func quote(value string) string {
 	}
 	quoted.WriteByte('"')
 	return quoted.String()
+}
+
+// isGeneratedWrapper reports whether a .ow file is a wrapper this package
+// wrote, recognized by its first line.
+func isGeneratedWrapper(file string) bool {
+	content, err := os.ReadFile(file)
+	if err != nil {
+		return false
+	}
+	return strings.HasPrefix(string(content), "# OpenWork wrapper for the project in ")
 }

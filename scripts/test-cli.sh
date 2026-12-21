@@ -94,6 +94,36 @@ if cmp -s crlf.ow crlf.nocr; then
   fail "fmt -w drops Windows line endings"
 fi
 
+# Modules: a program split over files, compiled and run as a project.
+mkdir -p modules/lib
+printf 'let visits = 0\nfn hello(name) {\nset visits = visits + 1\nreturn "hi " + name\n}\n' >modules/lib/greet.ow
+printf 'import "lib/greet.ow" as greet\nprint greet.hello("Ada")\nprint greet.visits\n' >modules/main.ow
+same "hi Ada
+1" "$("$OW" run modules/main.ow)" "run a multi-file program"
+"$OW" check modules/main.ow >/dev/null || fail "check rejects a multi-file program"
+"$OW" fmt modules/main.ow | grep -q '^import "lib/greet.ow" as greet$' ||
+  fail "fmt does not keep the import line"
+same "42" "$(printf 'import "modules/lib/greet.ow" as greet\nprint 42\n' | "$OW" run -)" \
+  "stdin imports resolve against the working directory"
+mkdir modules-out
+"$OW" compile modules -o modules-out/app.ow >/dev/null ||
+  fail "compile rejects an .ow project"
+grep -q 'let language = "openwork"' modules-out/app.ow ||
+  fail "the .ow wrapper does not record the openwork language"
+grep -q 'lib/greet.ow' modules-out/app.ow ||
+  fail "the .ow wrapper does not list its modules"
+same "hi Ada
+1" "$("$OW" run modules-out/app.ow)" "run a compiled .ow project"
+"$OW" check modules-out/app.ow >/dev/null || fail "check rejects the .ow wrapper"
+"$OW" verify modules-out/app.ow >/dev/null || fail "verify rejects the .ow wrapper"
+printf 'import "missing.ow"\nprint 1\n' >modules/main.ow
+if "$OW" compile modules -o modules-out/broken.ow >/dev/null 2>modules-error.txt; then
+  fail "compile accepts an .ow project with a missing module"
+fi
+grep -q 'cannot find module' modules-error.txt ||
+  fail "compile does not explain the missing module"
+[ ! -f modules-out/broken.ow ] || fail "compile wrote a wrapper for a broken project"
+
 # Compile a project, then check, verify, and inspect its certificate.
 mkdir project out
 printf 'print("from python")\n' >project/main.py
@@ -378,6 +408,41 @@ case "$(uname -s)" in
     ;;
 esac
 
+# The development loop: test, repl, watch.
+mkdir -p devloop/lib
+printf 'fn double(x) { return x * 2 }\n' >devloop/lib/math.ow
+cat >devloop/math_test.ow <<'EOF'
+import "lib/math.ow" as math
+fn test_double() {
+  assert_eq(42, math.double(21))
+  assert_snapshot("report", "double 21 = 42\n")
+}
+fn test_input_is_eof() { assert_eq("", input()) }
+EOF
+if "$OW" test devloop >devloop-test.txt 2>&1; then
+  fail "test passes with a missing snapshot"
+fi
+grep -q 'ow test -u' devloop-test.txt || fail "test does not explain snapshots"
+"$OW" test -u devloop >/dev/null 2>&1 || fail "test -u does not create snapshots"
+[ -f devloop/__snapshots__/math_test-report.snap ] || fail "snapshot file missing"
+"$OW" test devloop | grep -q '2 passed; 0 failed' || fail "test summary wrong"
+"$OW" test --json devloop | grep -q '"passed":2' || fail "test --json wrong"
+printf 'let total = 40\ntotal + 2\nfn double(x) {\n  return x * 2\n}\ndouble(total)\n:quit\n' |
+  "$OW" repl >devloop-repl.txt || fail "repl piped input fails"
+grep -qx '42' devloop-repl.txt || fail "repl does not print expression values"
+grep -qx '80' devloop-repl.txt || fail "repl does not keep functions"
+printf 'print "one"\n' >devloop/app.ow
+"$OW" run --watch devloop/app.ow >devloop-watch.txt 2>devloop-watch.err &
+watch_pid=$!
+sleep 1
+printf 'print "two"\n' >devloop/app.ow
+sleep 2
+kill "$watch_pid" 2>/dev/null || true
+wait "$watch_pid" 2>/dev/null || true
+grep -qx 'one' devloop-watch.txt || fail "watch does not run the app first"
+grep -qx 'two' devloop-watch.txt || fail "watch does not rerun on change"
+grep -q 'ow watch' devloop-watch.err || fail "watch does not announce runs"
+
 # `ow doctor` reports the environment and never crashes.
 "$OW" doctor --allow-missing >doctor.txt || fail "doctor --allow-missing exits 1"
 grep -q 'tools found' doctor.txt || fail "doctor does not summarize the tools"
@@ -395,5 +460,378 @@ grep -q 'ow doctor --help' doctor-flag.txt || fail "doctor does not point at its
 "$OW" doctor --json --allow-missing >doctor.json || fail "doctor --json exits 1"
 grep -q '"languages"' doctor.json || fail "doctor --json has no languages field"
 grep -q '"missing"' doctor.json || fail "doctor --json has no missing field"
+
+# Automatic dependencies: local fixtures only, no network.
+if command -v python3 >/dev/null 2>&1; then
+  mkdir -p deps-py/vendor deps-out-py
+  python3 - <<'PYEOF'
+import zipfile
+with zipfile.ZipFile("deps-py/vendor/owhello-1.0-py3-none-any.whl", "w") as z:
+    z.writestr("owhello/__init__.py", 'VALUE = "hello from local wheel"\n')
+    z.writestr("owhello-1.0.dist-info/METADATA", "Metadata-Version: 2.1\nName: owhello\nVersion: 1.0\n")
+    z.writestr("owhello-1.0.dist-info/WHEEL", "Wheel-Version: 1.0\nRoot-Is-Purelib: true\nTag: py3-none-any\n")
+    z.writestr("owhello-1.0.dist-info/RECORD", "")
+PYEOF
+  cat >deps-py/main.py <<'EOF'
+# /// script
+# requires-python = ">=3.9"
+# dependencies = ["./vendor/owhello-1.0-py3-none-any.whl"]
+# ///
+import owhello
+print(owhello.VALUE)
+EOF
+  OW_CACHE_DIR="$PWD/deps-cache" "$OW" compile deps-py -o deps-out-py/deps-py.ow >/dev/null ||
+    fail "compile python deps project"
+  grep -q 'let dependencies = "python:' deps-out-py/deps-py.ow ||
+    fail "wrapper does not record python dependencies"
+  OW_CACHE_DIR="$PWD/deps-cache" "$OW" run deps-out-py/deps-py.ow >deps-py.txt 2>deps-py.err ||
+    fail "run python deps project"
+  grep -qx 'hello from local wheel' deps-py.txt || fail "python dependency not importable"
+  grep -q 'installing 1 python dependency' deps-py.err ||
+    fail "first run does not announce the install"
+  OW_CACHE_DIR="$PWD/deps-cache" "$OW" run --offline deps-out-py/deps-py.ow >deps-py2.txt 2>deps-py2.err ||
+    fail "offline rerun of python deps project"
+  grep -qx 'hello from local wheel' deps-py2.txt || fail "offline rerun output wrong"
+  if grep -q 'installing' deps-py2.err; then
+    fail "second run reinstalls python dependencies"
+  fi
+  OW_CACHE_DIR="$PWD/deps-cache" "$OW" info deps-out-py/deps-py.ow >deps-info.txt ||
+    fail "info python deps project"
+  grep -q 'deps:' deps-info.txt || fail "info does not report dependencies"
+  OW_CACHE_DIR="$PWD/deps-cache" "$OW" clean >deps-clean.txt || fail "clean dependency cache"
+  grep -q 'dependency environments' deps-clean.txt || fail "clean does not report dependency environments"
+fi
+if command -v node >/dev/null 2>&1 && command -v npm >/dev/null 2>&1; then
+  mkdir -p deps-js/local-left deps-out-js
+  printf '%s\n' '{"name":"deps-js","private":true,"type":"module","dependencies":{"ow-left":"file:./local-left"}}' >deps-js/package.json
+  printf '%s\n' 'import { value } from "ow-left";' 'console.log(value);' >deps-js/main.js
+  printf '%s\n' '{"name":"ow-left","version":"1.0.0","type":"module","exports":"./index.js"}' >deps-js/local-left/package.json
+  printf '%s\n' 'export const value = "hello from local npm package";' >deps-js/local-left/index.js
+  OW_CACHE_DIR="$PWD/deps-cache" "$OW" compile deps-js -o deps-out-js/deps-js.ow >/dev/null ||
+    fail "compile js deps project"
+  OW_CACHE_DIR="$PWD/deps-cache" "$OW" run deps-out-js/deps-js.ow >deps-js.txt 2>deps-js.err ||
+    fail "run js deps project"
+  grep -qx 'hello from local npm package' deps-js.txt || fail "js dependency not importable"
+  OW_CACHE_DIR="$PWD/deps-cache" "$OW" run --offline deps-out-js/deps-js.ow >deps-js2.txt 2>deps-js2.err ||
+    fail "offline rerun of js deps project"
+  if grep -q 'installing' deps-js2.err; then
+    fail "second run reinstalls js dependencies"
+  fi
+fi
+# Offline with no prepared cache is a clear error, never a download.
+mkdir -p deps-remote deps-out-remote
+printf 'print("hi")\n' >deps-remote/main.py
+printf 'requests==2.32.3\n' >deps-remote/requirements.txt
+OW_CACHE_DIR="$PWD/deps-cache-empty" "$OW" compile deps-remote -o deps-out-remote/deps-remote.ow >/dev/null ||
+  fail "compile remote deps project"
+if OW_CACHE_DIR="$PWD/deps-cache-empty" "$OW" run --offline deps-out-remote/deps-remote.ow >/dev/null 2>deps-offline.err; then
+  fail "offline run without cache succeeds"
+fi
+grep -q 'offline mode' deps-offline.err || fail "offline error is not clear"
+
+# Single-file apps: the wrapper alone runs, with modules and assets.
+mkdir -p single/demo/lib single/demo/assets single/alone single/out
+printf '%s\n' 'import "lib/util.ow" as util' 'print util.greet("Ada")' 'print asset_text("words.txt")' >single/demo/main.ow
+printf '%s\n' 'fn greet(name) {' '  return "hello " + name' '}' >single/demo/lib/util.ow
+printf 'words here' >single/demo/assets/words.txt
+"$OW" compile single/demo -o single/out/demo.ow >single-compile.txt ||
+  fail "compile single-file ow project"
+grep -q 'Embedded 3 files' single-compile.txt || fail "compile does not report embedding"
+cp single/out/demo.ow single/alone/
+rm -rf single/demo
+(cd single/alone && OW_CACHE_DIR="$PWD/../cache" "$OW" run demo.ow >run.txt) ||
+  fail "run single-file ow app alone"
+grep -qx 'hello Ada' single/alone/run.txt || fail "embedded module did not run"
+grep -qx 'words here' single/alone/run.txt || fail "embedded asset did not read"
+(cd single/alone && "$OW" verify demo.ow >/dev/null) ||
+  fail "verify single-file app without certificate"
+(cd single/alone && "$OW" info demo.ow >info.txt) ||
+  fail "info single-file app without certificate"
+grep -q 'embedded:  3 files' single/alone/info.txt || fail "info does not list embedded files"
+# A tampered payload is refused.
+sed 's/d29yZHMgaGVyZQ==/d29yZHMgaGVyZQ==x/' single/alone/demo.ow >single/alone/tampered.ow
+if (cd single/alone && "$OW" run tampered.ow >/dev/null 2>tampered.err); then
+  fail "tampered single-file app runs"
+fi
+grep -q 'embedded' single/alone/tampered.err || fail "tamper error is not clear"
+# --no-embed keeps the reference-only wrapper.
+mkdir -p single/legacy single/legacy-out
+printf '%s\n' 'print "legacy"' >single/legacy/main.ow
+"$OW" compile single/legacy -o single/legacy-out/legacy.ow --no-embed >/dev/null ||
+  fail "compile --no-embed"
+if grep -q 'embedded_format' single/legacy-out/legacy.ow; then
+  fail "--no-embed wrapper carries a bundle"
+fi
+"$OW" run single/legacy-out/legacy.ow >single-legacy.txt ||
+  fail "run legacy wrapper"
+grep -qx 'legacy' single-legacy.txt || fail "legacy wrapper output wrong"
+if command -v python3 >/dev/null 2>&1; then
+  mkdir -p single/pyapp single/pyalone single/pyout
+  printf '%s\n' 'import pathlib' 'print(pathlib.Path("data.txt").read_text().strip())' >single/pyapp/main.py
+  printf 'py data\n' >single/pyapp/data.txt
+  printf 'SECRET=1\n' >single/pyapp/.env
+  OW_CACHE_DIR="$PWD/single/cache" "$OW" compile single/pyapp -o single/pyout/pyapp.ow >single-py-compile.txt ||
+    fail "compile single-file python project"
+  grep -q '.env (hidden)' single-py-compile.txt || fail "compile does not report excluded .env"
+  if grep -q 'SECRET' single/pyout/pyapp.ow; then
+    fail "secret travelled in the single file"
+  fi
+  cp single/pyout/pyapp.ow single/pyalone/
+  rm -rf single/pyapp
+  (cd single/pyalone && OW_CACHE_DIR="$PWD/../cache" "$OW" run pyapp.ow >run.txt) ||
+    fail "run single-file python app alone"
+  grep -qx 'py data' single/pyalone/run.txt || fail "embedded python data missing"
+fi
+
+# Trust: permissions, consent, secrets and secret scanning.
+mkdir -p trust/demo/data trust/home trust/out
+printf '%s\n' 'print read("data/note.txt")' 'print secret("API_KEY")' >trust/demo/main.ow
+printf 'hello-data' >trust/demo/data/note.txt
+printf '%s\n' '[permissions]' 'read = ["data/**"]' 'secrets = ["API_KEY"]' >trust/demo/openwork.toml
+printf 'value-123\n' | HOME="$PWD/trust/home" OW_SECRET_BACKEND=file "$OW" secret set demo API_KEY >trust-set.txt 2>trust-set.err ||
+  fail "secret set"
+grep -q 'unencrypted' trust-set.err || fail "file fallback is not declared"
+HOME="$PWD/trust/home" OW_SECRET_BACKEND=file "$OW" secret list demo >trust-list.txt ||
+  fail "secret list"
+grep -qx 'API_KEY' trust-list.txt || fail "secret list wrong"
+if grep -q 'value-123' trust-list.txt; then fail "secret list shows the value"; fi
+HOME="$PWD/trust/home" "$OW" compile trust/demo -o trust/out/demo.ow >trust-compile.txt ||
+  fail "compile app with permissions"
+grep -q 'let permissions = ' trust/out/demo.ow || fail "permissions not recorded in wrapper"
+if grep -q 'value-123' trust/out/demo.ow; then fail "secret embedded in wrapper"; fi
+mkdir -p trust/out/data
+printf 'hello-data' >trust/out/data/note.txt
+if HOME="$PWD/trust/home" OW_SECRET_BACKEND=file "$OW" run trust/out/demo.ow </dev/null >/dev/null 2>trust-refused.err; then
+  fail "compiled app runs without consent"
+fi
+grep -q 'consent' trust-refused.err || fail "consent refusal is not clear"
+HOME="$PWD/trust/home" OW_SECRET_BACKEND=file "$OW" run --yes trust/out/demo.ow >trust-run.txt ||
+  fail "run with --yes"
+grep -qx 'hello-data' trust-run.txt || fail "declared read did not work"
+grep -qx 'value-123' trust-run.txt || fail "secret was not injected"
+HOME="$PWD/trust/home" OW_SECRET_BACKEND=file "$OW" run trust/out/demo.ow >trust-remembered.txt ||
+  fail "remembered consent does not run"
+HOME="$PWD/trust/home" "$OW" info trust/out/demo.ow >trust-info.txt || fail "info with permissions"
+grep -q 'secrets:       API_KEY' trust-info.txt || fail "info does not show permissions"
+# Secret scan: redacted findings, exit 1, strict compile refuses.
+mkdir -p trust/leaky
+printf '%s\n' 'let k = "ghp_0123456789abcdefghij0123456789"' 'print k' >trust/leaky/main.ow
+if "$OW" scan trust/leaky >trust-scan.txt 2>trust-scan.err; then
+  fail "scan of leaky project succeeds"
+fi
+grep -q 'github-token' trust-scan.err || fail "scan does not name the rule"
+if grep -q 'ghp_0123' trust-scan.err; then fail "scan prints the secret value"; fi
+if "$OW" compile trust/leaky -o trust/out/leaky.ow --strict-secrets >/dev/null 2>trust-strict.err; then
+  fail "strict compile of leaky project succeeds"
+fi
+grep -q 'strict-secrets' trust-strict.err || fail "strict refusal is not clear"
+"$OW" scan trust/demo >trust-clean.txt || fail "scan of clean project fails"
+grep -q 'No likely secrets' trust-clean.txt || fail "clean scan output wrong"
+
+# Automations: scheduling, notifications, history, dry run, crash opt-in.
+mkdir -p auto/home auto/app
+printf '%s\n' 'print "auto-hello"' 'print notify("Auto title", "Auto body")' >auto/app/demo.ow
+HOME="$PWD/auto/home" OW_HOME="$PWD/auto/home/.openwork" OW_NOTIFY_LOG="$PWD/auto/notify.log" \
+  "$OW" run auto/app/demo.ow >auto-run.txt || fail "automation run"
+grep -qx 'auto-hello' auto-run.txt || fail "automation run output wrong"
+grep -q 'Auto title' auto/notify.log || fail "notify did not reach the log backend"
+HOME="$PWD/auto/home" OW_HOME="$PWD/auto/home/.openwork" "$OW" history >auto-history.txt ||
+  fail "history"
+grep -q 'demo manual exit 0' auto-history.txt || fail "history does not record the run"
+auto_id="$(sed -n '1s/ .*//p' auto-history.txt)"
+HOME="$PWD/auto/home" OW_HOME="$PWD/auto/home/.openwork" "$OW" logs "$auto_id" >auto-logs.txt ||
+  fail "logs"
+grep -q 'auto-hello' auto-logs.txt || fail "logs do not contain captured output"
+# Dry run validates without executing: the side-effect file must not appear.
+printf '%s\n' 'write("auto-side-effect.txt", "x")' 'print "ran"' >auto/app/side.ow
+HOME="$PWD/auto/home" OW_HOME="$PWD/auto/home/.openwork" "$OW" run --dry-run auto/app/side.ow \
+  >auto-dry.txt || fail "dry run"
+grep -q 'nothing was executed' auto-dry.txt || fail "dry run output unclear"
+if [ -e auto-side-effect.txt ]; then fail "dry run executed the app"; fi
+HOME="$PWD/auto/home" OW_HOME="$PWD/auto/home/.openwork" "$OW" run --report-file auto/report.json \
+  auto/app/demo.ow >/dev/null 2>auto-report.err || fail "run --report-file"
+grep -q '"app":"demo"' auto/report.json || fail "report content wrong"
+# Schedule CRUD and run-now.
+HOME="$PWD/auto/home" OW_HOME="$PWD/auto/home/.openwork" OW_NOTIFY_LOG="$PWD/auto/notify.log" \
+  "$OW" schedule add auto/app/demo.ow --daily 09:00 --name auto-demo >auto-add.txt 2>auto-add.err ||
+  fail "schedule add"
+grep -q 'Scheduled `auto-demo`' auto-add.txt || fail "schedule add output wrong"
+grep -q 'daemon is not running' auto-add.err || fail "schedule add does not warn about the daemon"
+if HOME="$PWD/auto/home" OW_HOME="$PWD/auto/home/.openwork" \
+  "$OW" schedule add auto/app/demo.ow --cron "61 9 * * *" >/dev/null 2>auto-badcron.err; then
+  fail "invalid cron accepted"
+fi
+grep -q 'outside 0-59' auto-badcron.err || fail "invalid cron error unclear"
+HOME="$PWD/auto/home" OW_HOME="$PWD/auto/home/.openwork" "$OW" schedule list >auto-list.txt ||
+  fail "schedule list"
+grep -q 'auto-demo demo cron' auto-list.txt || fail "schedule list wrong"
+HOME="$PWD/auto/home" OW_HOME="$PWD/auto/home/.openwork" OW_NOTIFY_LOG="$PWD/auto/notify.log" \
+  "$OW" schedule run-now auto-demo >auto-runnow.txt || fail "schedule run-now"
+grep -qx 'auto-hello' auto-runnow.txt || fail "run-now output wrong"
+HOME="$PWD/auto/home" OW_HOME="$PWD/auto/home/.openwork" "$OW" schedule disable auto-demo >/dev/null ||
+  fail "schedule disable"
+HOME="$PWD/auto/home" OW_HOME="$PWD/auto/home/.openwork" "$OW" schedule enable auto-demo >/dev/null ||
+  fail "schedule enable"
+# The daemon fires a due schedule: move next_run into the recent past
+# (inside the missed grace) and let `ow service run` pick it up.
+auto_now="$(date +%s)"
+awk -F '\t' -v OFS='\t' -v t="$((auto_now - 2))" '{$12=t; print}' \
+  auto/home/.openwork/schedules.tsv >auto/schedules.tsv
+mv auto/schedules.tsv auto/home/.openwork/schedules.tsv
+HOME="$PWD/auto/home" OW_HOME="$PWD/auto/home/.openwork" OW_NOTIFY_LOG="$PWD/auto/notify.log" \
+  OW_SCHEDULER_TICK_MS=200 "$OW" service run >auto-daemon.txt 2>&1 &
+auto_daemon_pid=$!
+auto_fired=0
+for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do
+  sleep 0.5
+  if HOME="$PWD/auto/home" OW_HOME="$PWD/auto/home/.openwork" "$OW" history --json 2>/dev/null |
+    grep -q '"trigger":"scheduled"'; then
+    auto_fired=1
+    break
+  fi
+done
+kill "$auto_daemon_pid" 2>/dev/null || true
+wait "$auto_daemon_pid" 2>/dev/null || true
+[ "$auto_fired" = 1 ] || fail "daemon did not run the due schedule"
+HOME="$PWD/auto/home" OW_HOME="$PWD/auto/home/.openwork" "$OW" schedule remove auto-demo >/dev/null ||
+  fail "schedule remove"
+# Secret values are redacted from history logs.
+mkdir -p auto/secretapp
+printf '%s\n' '[permissions]' 'secrets = ["API_KEY"]' 'notify = true' >auto/secretapp/openwork.toml
+printf '%s\n' 'print secret("API_KEY")' >auto/secretapp/main.ow
+printf 'topsecret-value\n' | HOME="$PWD/auto/home" OW_HOME="$PWD/auto/home/.openwork" \
+  OW_SECRET_BACKEND=file "$OW" secret set main API_KEY >/dev/null 2>&1 || fail "secret set (auto)"
+HOME="$PWD/auto/home" OW_HOME="$PWD/auto/home/.openwork" OW_SECRET_BACKEND=file \
+  "$OW" run auto/secretapp/main.ow >auto-secret-run.txt || fail "secret app run"
+grep -qx 'topsecret-value' auto-secret-run.txt || fail "secret not injected (auto)"
+if grep -rq 'topsecret-value' auto/home/.openwork/runs; then
+  fail "secret value stored in history logs"
+fi
+grep -rq '\[redacted\]' auto/home/.openwork/runs || fail "redaction marker missing in history"
+# Crash reporting: off by default, redacted local report when on.
+printf '%s\n' 'print missing_variable' >auto/app/bad.ow
+HOME="$PWD/auto/home" OW_HOME="$PWD/auto/home/.openwork" "$OW" run auto/app/bad.ow >/dev/null 2>&1 &&
+  fail "bad app succeeds"
+if [ -d auto/home/.openwork/crashes ]; then fail "crash report written while opt-in is off"; fi
+HOME="$PWD/auto/home" OW_HOME="$PWD/auto/home/.openwork" "$OW" config crash-reporting on \
+  >/dev/null 2>auto-crash-on.err || fail "crash-reporting on"
+grep -q 'stay on this machine' auto-crash-on.err || fail "crash opt-in does not explain locality"
+HOME="$PWD/auto/home" OW_HOME="$PWD/auto/home/.openwork" "$OW" run auto/app/bad.ow >/dev/null 2>&1 &&
+  fail "bad app succeeds (crash on)"
+ls auto/home/.openwork/crashes/*.json >/dev/null 2>&1 || fail "crash report not written when on"
+grep -q '"kind":"openwork-crash-report"' auto/home/.openwork/crashes/*.json ||
+  fail "crash report content wrong"
+if grep -q "$PWD" auto/home/.openwork/crashes/*.json; then
+  fail "crash report contains a full user path"
+fi
+HOME="$PWD/auto/home" OW_HOME="$PWD/auto/home/.openwork" "$OW" config crash-reporting off >/dev/null ||
+  fail "crash-reporting off"
+
+
+# Per-app data and declared arguments.
+mkdir -p data8/demo data8/home
+cat >data8/demo/openwork.toml <<'EOF'
+kind = "cli"
+[permissions]
+read = []
+write = []
+env = []
+[[args]]
+name = "count"
+type = "number"
+default = 3
+[[args]]
+name = "mode"
+type = "choice"
+choices = ["fast", "slow"]
+required = true
+[[args]]
+name = "verbose"
+type = "bool"
+EOF
+cat >data8/demo/main.ow <<'EOF'
+print "count=" + str(arg("count"))
+print "mode=" + arg("mode")
+print "verbose=" + str(arg("verbose"))
+print "pos=" + str(args())
+let n = kv_get("runs", 0) + 1
+kv_set("runs", n)
+print "runs=" + str(n)
+write(data_dir() + "/note.txt", "inside")
+print read(data_dir() + "/note.txt")
+print env("OW_ARG_MODE")
+EOF
+HOME="$PWD/data8/home" OW_HOME="$PWD/data8/home/.openwork" "$OW" compile data8/demo -o data8/demo.ow --force >/dev/null ||
+  fail "compile data8 demo"
+grep -q 'let arguments = ' data8/demo.ow || fail "arguments not recorded in wrapper"
+HOME="$PWD/data8/home" OW_HOME="$PWD/data8/home/.openwork" "$OW" info data8/demo.ow >data8-info.txt ||
+  fail "info data8"
+grep -q -- '--mode <choice> (fast|slow) (required)' data8-info.txt || fail "info does not show arguments"
+grep -q 'data dir:' data8-info.txt || fail "info does not show data dir"
+HOME="$PWD/data8/home" OW_HOME="$PWD/data8/home/.openwork" "$OW" run --yes data8/demo.ow -- --mode fast --verbose extra >data8-run.txt ||
+  fail "run data8 demo"
+grep -qx 'count=3' data8-run.txt || fail "typed default wrong"
+grep -qx 'mode=fast' data8-run.txt || fail "typed choice wrong"
+grep -qx 'verbose=true' data8-run.txt || fail "typed bool wrong"
+grep -qx 'pos=\[extra\]' data8-run.txt || fail "positional args wrong"
+grep -qx 'runs=1' data8-run.txt || fail "kv store wrong"
+grep -qx 'inside' data8-run.txt || fail "data dir read/write under permissions wrong"
+grep -qx 'fast' data8-run.txt || fail "OW_ARG env wrong"
+HOME="$PWD/data8/home" OW_HOME="$PWD/data8/home/.openwork" "$OW" run data8/demo.ow -- --mode fast >data8-run2.txt ||
+  fail "rerun data8 demo"
+grep -qx 'runs=2' data8-run2.txt || fail "kv store does not persist"
+HOME="$PWD/data8/home" OW_HOME="$PWD/data8/home/.openwork" "$OW" run data8/demo.ow -- --help >data8-help.txt ||
+  fail "app --help"
+grep -q -- '--count <number>' data8-help.txt || fail "app --help does not list arguments"
+if HOME="$PWD/data8/home" OW_HOME="$PWD/data8/home/.openwork" "$OW" run data8/demo.ow -- --mode medium >/dev/null 2>data8-bad.err; then
+  fail "bad choice accepted"
+fi
+grep -q 'must be one of fast, slow' data8-bad.err || fail "bad choice error unclear"
+if HOME="$PWD/data8/home" OW_HOME="$PWD/data8/home/.openwork" "$OW" run data8/demo.ow >/dev/null 2>data8-req.err; then
+  fail "missing required argument accepted"
+fi
+grep -q 'is required' data8-req.err || fail "required error unclear"
+# SQLite when the system tool exists; a clear error when it does not.
+cat >data8/db.ow <<'EOF'
+db_exec("CREATE TABLE IF NOT EXISTS notes (body TEXT)")
+db_exec("INSERT INTO notes VALUES (?)", ["x'); DROP TABLE notes; --"])
+print db_query("SELECT count(*) AS c FROM notes")[0].c
+EOF
+if command -v sqlite3 >/dev/null 2>&1; then
+  HOME="$PWD/data8/home" OW_HOME="$PWD/data8/home/.openwork" "$OW" run data8/db.ow >data8-db.txt ||
+    fail "db run"
+  grep -qx '1' data8-db.txt || fail "db injection-safe insert wrong"
+else
+  if HOME="$PWD/data8/home" OW_HOME="$PWD/data8/home/.openwork" "$OW" run data8/db.ow >/dev/null 2>data8-db.err; then
+    fail "db run without sqlite3 succeeds"
+  fi
+  grep -q 'sqlite3' data8-db.err || fail "missing sqlite3 error unclear"
+fi
+# ow data: list, export, clear, restore, tamper refusal.
+HOME="$PWD/data8/home" OW_HOME="$PWD/data8/home/.openwork" "$OW" data list >data8-list.txt ||
+  fail "data list"
+grep -q '^demo' data8-list.txt || fail "data list misses demo"
+HOME="$PWD/data8/home" OW_HOME="$PWD/data8/home/.openwork" "$OW" data export demo data8/demo.owdata >/dev/null ||
+  fail "data export"
+HOME="$PWD/data8/home" OW_HOME="$PWD/data8/home/.openwork" "$OW" data backup demo >/dev/null ||
+  fail "data backup"
+if HOME="$PWD/data8/home" OW_HOME="$PWD/data8/home/.openwork" "$OW" data import demo data8/demo.owdata >/dev/null 2>data8-import.err; then
+  fail "import over existing data without --force succeeds"
+fi
+grep -q -- '--force' data8-import.err || fail "import refusal does not mention --force"
+HOME="$PWD/data8/home" OW_HOME="$PWD/data8/home/.openwork" "$OW" data clear demo --yes >/dev/null ||
+  fail "data clear"
+HOME="$PWD/data8/home" OW_HOME="$PWD/data8/home/.openwork" "$OW" data restore demo --yes >/dev/null ||
+  fail "data restore"
+test -f data8/home/.openwork/data/demo/kv.json || fail "restore did not bring kv.json back"
+printf 'x' >>data8/demo.owdata
+if HOME="$PWD/data8/home" OW_HOME="$PWD/data8/home/.openwork" "$OW" data import demo data8/demo.owdata --force >/dev/null 2>data8-tamper.err; then
+  fail "tampered archive imported"
+fi
+grep -q 'truncated or damaged\|sha256' data8-tamper.err || fail "tamper error unclear"
+"$OW" data --help >data8-data-help.txt || fail "data --help"
+grep -q 'ow data export' data8-data-help.txt || fail "data help incomplete"
+"$OW" completions bash | grep -q 'data' || fail "bash completion misses data"
+
 
 echo "All CLI checks passed."

@@ -1,5 +1,13 @@
 import "./styles.css";
 import { api, initBridge, isTauri, onDragDrop, onLog } from "./bridge";
+import {
+  buildArgTokens,
+  extractInfoJson,
+  initialValues,
+  parseArgSpecs,
+  validateValues,
+  type ArgSpec,
+} from "./argsForm";
 import { LANGUAGES, languageLabel, setUiLang, t } from "./i18n";
 import {
   brandMark,
@@ -87,6 +95,14 @@ let selectedProject: ProjectInfo | null = null;
 let workspaceBusy: ProjectAction | null = null;
 let workspaceSteps: { percent: number; steps: StepState[] } = { percent: 0, steps: [] };
 let workspaceResult: ResultBanner | null = null;
+// Declared-argument form shown before running an app that declares
+// [[args]]; null when no form is waiting.
+let argsForm: {
+  projectPath: string;
+  specs: ArgSpec[];
+  values: Record<string, string>;
+  errors: Record<string, string>;
+} | null = null;
 
 // Logs
 const logs: Record<LogSink, LogLine[]> = {
@@ -1466,6 +1482,46 @@ function workspaceHeaderHtml(project: ProjectInfo): string {
   </div>`;
 }
 
+function argsFormHtml(): string {
+  if (!argsForm) return "";
+  const field = (spec: ArgSpec): string => {
+    const value = argsForm?.values[spec.name] ?? "";
+    const error = argsForm?.errors[spec.name];
+    const errorText =
+      error === "required"
+        ? t("This argument is required.", "Questo argomento è obbligatorio.")
+        : error === "number"
+          ? t("Enter a number.", "Inserisci un numero.")
+          : error === "choice"
+            ? t("Choose one of the listed values.", "Scegli uno dei valori elencati.")
+            : "";
+    const control =
+      spec.type === "bool"
+        ? `<label class="switch"><input type="checkbox" data-arg-name="${escapeAttr(spec.name)}" ${value === "true" ? "checked" : ""}><span class="switch-track"></span></label>`
+        : spec.type === "choice"
+          ? `<select class="select" data-arg-name="${escapeAttr(spec.name)}">
+               ${spec.required ? "" : `<option value=""></option>`}
+               ${spec.choices.map((choice) => `<option value="${escapeAttr(choice)}" ${choice === value ? "selected" : ""}>${escapeHtml(choice)}</option>`).join("")}
+             </select>`
+          : `<input class="input" data-arg-name="${escapeAttr(spec.name)}" type="${spec.type === "number" ? "number" : "text"}" value="${escapeAttr(value)}" placeholder="${escapeAttr(spec.type === "file" ? t("Path to a file", "Percorso di un file") : spec.type === "dir" ? t("Path to a folder", "Percorso di una cartella") : "")}">`;
+    return `<label class="form-field">
+      <span>${escapeHtml(spec.label)}${spec.required ? " *" : ""} <span class="field-hint">--${escapeHtml(spec.name)}</span></span>
+      ${control}
+      ${spec.help ? `<span class="field-hint">${escapeHtml(spec.help)}</span>` : ""}
+      ${errorText ? `<span class="field-error">${escapeHtml(errorText)}</span>` : ""}
+    </label>`;
+  };
+  return `<section class="card args-form">
+    <h3>${t("App arguments", "Argomenti dell'app")}</h3>
+    <p class="field-hint">${t("This app declares typed arguments. Values are remembered for the next run.", "Questa app dichiara argomenti tipizzati. I valori vengono ricordati per la prossima esecuzione.")}</p>
+    <div class="args-form-grid">${argsForm.specs.map(field).join("")}</div>
+    <div class="args-form-actions">
+      <button class="btn primary" data-action="args-form-run">${icon("play")} ${t("Run with these arguments", "Esegui con questi argomenti")}</button>
+      <button class="btn ghost" data-action="args-form-cancel">${t("Cancel", "Annulla")}</button>
+    </div>
+  </section>`;
+}
+
 function workspaceViewHtml(): string {
   return `<section class="view">
     ${topBarHtml(t("BUILD & RUN", "COMPILA ED ESEGUI"), t("Workspace", "Area di lavoro"))}
@@ -1476,6 +1532,7 @@ function workspaceViewHtml(): string {
     ${
       selectedProject
         ? `${workspaceHeaderHtml(selectedProject)}
+           ${argsFormHtml()}
            ${stepsHtml()}
            ${resultHtml(workspaceResult)}
            ${logPanel({ sink: "workspace", title: t("Build output", "Output compilazione"), busy: workspaceBusy !== null, result: workspaceResult })}`
@@ -2377,7 +2434,7 @@ async function owStep(taskId: string, sink: LogSink, command: string, args: stri
   }
 }
 
-async function runWorkspaceAction(mode: ProjectAction): Promise<void> {
+async function runWorkspaceAction(mode: ProjectAction, argTokens?: string[]): Promise<void> {
   if (!selectedProject || workspaceBusy) return;
   const project = selectedProject;
   const isApp = project.kind === "app";
@@ -2409,6 +2466,36 @@ async function runWorkspaceAction(mode: ProjectAction): Promise<void> {
   workspaceSteps = { percent: 0, steps };
   renderApp();
   let index = 0;
+  let formShown = false;
+  // Before the run step, ask ow for the declared arguments. When the
+  // app declares some and no values were supplied yet, show the form
+  // instead of running; submitting reruns with the chosen tokens.
+  const maybeShowArgsForm = async (target: string, cwd: string | null): Promise<boolean> => {
+    if (argTokens !== undefined) return false;
+    try {
+      await owStep(taskId, "workspace", "info", ["--json", target], cwd);
+    } catch {
+      return false;
+    }
+    const infoJson = extractInfoJson(
+      logs.workspace.filter((line) => line.kind === "stdout").map((line) => line.text),
+    );
+    const specs = infoJson ? parseArgSpecs(infoJson) : [];
+    if (specs.length === 0) return false;
+    argsForm = {
+      projectPath: project.path,
+      specs,
+      values: initialValues(specs, state.argValues?.[project.path]),
+      errors: {},
+    };
+    formShown = true;
+    workspaceResult = {
+      ok: true,
+      title: t("Fill in the app arguments", "Compila gli argomenti dell'app"),
+      detail: t("The app declares typed arguments; check the values, then run.", "L'app dichiara argomenti tipizzati; controlla i valori, poi esegui."),
+    };
+    return true;
+  };
   try {
     if (!status?.cliInstalled) {
       throw new Error(
@@ -2444,7 +2531,9 @@ async function runWorkspaceAction(mode: ProjectAction): Promise<void> {
       } else {
         await executeStep("check", [entry], cwd);
         if (mode === "verify") await executeStep("verify", [entry], cwd);
-        if (mode === "run") await executeStep("run", [entry], cwd);
+        if (mode === "run" && !(await maybeShowArgsForm(entry, cwd))) {
+          await executeStep("run", [entry, ...(argTokens?.length ? ["--", ...argTokens] : [])], cwd);
+        }
       }
     } else {
       const out = project.outputPath;
@@ -2458,9 +2547,12 @@ async function runWorkspaceAction(mode: ProjectAction): Promise<void> {
         await executeStep("compile", [project.path, "-o", out, "--force"], null);
         await executeStep("check", [out], null);
         if (mode !== "check") await executeStep("verify", [out], null);
-        if (mode === "run") await executeStep("run", [out], null);
+        if (mode === "run" && !(await maybeShowArgsForm(out, null))) {
+          await executeStep("run", [out, ...(argTokens?.length ? ["--", ...argTokens] : [])], null);
+        }
       }
     }
+    if (formShown) return;
     const titles: Record<ProjectAction, [string, string]> = {
       compile: ["Project built", "Progetto compilato"],
       package: ["Package ready", "Pacchetto pronto"],
@@ -3004,6 +3096,28 @@ function handleClick(event: MouseEvent): void {
     case "picker-select":
       void selectPickerPath();
       break;
+    case "args-form-run": {
+      if (!argsForm) break;
+      const errors = validateValues(argsForm.specs, argsForm.values);
+      if (Object.keys(errors).length > 0) {
+        argsForm = { ...argsForm, errors };
+        renderApp();
+        break;
+      }
+      const tokens = buildArgTokens(argsForm.specs, argsForm.values);
+      state.argValues = {
+        ...(state.argValues ?? {}),
+        [argsForm.projectPath]: { ...argsForm.values },
+      };
+      persist();
+      argsForm = null;
+      void runWorkspaceAction("run", tokens);
+      break;
+    }
+    case "args-form-cancel":
+      argsForm = null;
+      renderApp();
+      break;
     case "project-action": {
       const mode = target.dataset.mode as ProjectAction | undefined;
       if (mode) void runWorkspaceAction(mode);
@@ -3211,6 +3325,13 @@ function handleClick(event: MouseEvent): void {
 function handleChange(event: Event): void {
   const el = event.target as HTMLInputElement | HTMLSelectElement | null;
   if (!el) return;
+  if (argsForm && el.dataset.argName) {
+    argsForm.values[el.dataset.argName] =
+      el instanceof HTMLInputElement && el.type === "checkbox"
+        ? String(el.checked)
+        : el.value;
+    return;
+  }
   if (el.id === "terminal-root") {
     terminalRoot = (el as HTMLInputElement).checked;
     renderApp();
@@ -3269,6 +3390,11 @@ function handleChange(event: Event): void {
 function handleInput(event: Event): void {
   const el = event.target as HTMLInputElement | null;
   if (!el) return;
+  if (argsForm && el.dataset.argName) {
+    argsForm.values[el.dataset.argName] =
+      el.type === "checkbox" ? String(el.checked) : el.value;
+    return;
+  }
   if (el.id === "picker-input") picker.input = el.value;
   if (el.id === "terminal-input") terminalCommand = el.value;
   if (el.id === "new-name") {
