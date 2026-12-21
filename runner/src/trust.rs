@@ -11,6 +11,7 @@
 //! net = ["api.example.com"]
 //! secrets = ["API_KEY"]
 //! run = false
+//! notify = true
 //! ```
 //!
 //! `ow compile` records the manifest in the wrapper as
@@ -241,6 +242,17 @@ pub(crate) fn parse_manifest(text: &str, source: &str) -> Result<Option<Permissi
                     _ => permissions.secrets = items,
                 }
             }
+            "notify" => {
+                permissions.notify = match value.as_str() {
+                    "true" => true,
+                    "false" => false,
+                    _ => {
+                        return Err(format!(
+                            "{source}:{line_no}: `notify` must be true or false"
+                        ))
+                    }
+                };
+            }
             "run" => {
                 permissions.run = if value == "true" {
                     RunPermission::Allow
@@ -256,7 +268,7 @@ pub(crate) fn parse_manifest(text: &str, source: &str) -> Result<Option<Permissi
             }
             other => {
                 return Err(format!(
-                    "{source}:{line_no}: unknown permission `{other}` (known: read, write, env, net, secrets, run)"
+                    "{source}:{line_no}: unknown permission `{other}` (known: read, write, env, net, secrets, run, notify)"
                 ));
             }
         }
@@ -346,13 +358,14 @@ pub(crate) fn permissions_to_json(permissions: &Permissions) -> String {
         RunPermission::Commands(commands) => array(commands),
     };
     format!(
-        "{{\"read\":{},\"write\":{},\"env\":{},\"net\":{},\"secrets\":{},\"run\":{}}}",
+        "{{\"read\":{},\"write\":{},\"env\":{},\"net\":{},\"secrets\":{},\"run\":{},\"notify\":{}}}",
         array(&permissions.read),
         array(&permissions.write),
         array(&permissions.env),
         array(&permissions.net),
         array(&permissions.secrets),
-        run
+        run,
+        permissions.notify
     )
 }
 
@@ -378,6 +391,9 @@ pub(crate) fn permissions_from_json(text: &str) -> Result<Permissions, String> {
                 permissions.run = RunPermission::Commands(items);
             }
         }
+    }
+    if let Some(rest) = json_value(text, "notify") {
+        permissions.notify = rest.trim_start().starts_with("true");
     }
     validate_permissions(&permissions, "wrapper permissions")?;
     Ok(permissions)
@@ -460,6 +476,10 @@ pub(crate) fn describe_permissions(permissions: &Permissions) -> Vec<String> {
         format!("network hosts: {}", list(&permissions.net)),
         format!("secrets:       {}", list(&permissions.secrets)),
         format!("run commands:  {run}"),
+        format!(
+            "notifications: {}",
+            if permissions.notify { "yes" } else { "none" }
+        ),
     ]
 }
 
@@ -518,6 +538,31 @@ pub(crate) fn consent_hash(wrapper_source: &str, permissions: &Permissions) -> S
     material.push(0);
     material.extend_from_slice(permissions_to_json(permissions).as_bytes());
     crate::certificate::hex(&crate::certificate::digest(&material))
+}
+
+/// Whether consent for this exact wrapper plus permission set is
+/// already remembered, without asking. Dry runs and scheduling use
+/// it so a scheduled run never surprises anyone with a prompt.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ConsentStatus {
+    Granted,
+    Denied,
+    Needed,
+}
+
+pub(crate) fn consent_status(wrapper_source: &str, permissions: &Permissions) -> ConsentStatus {
+    if env_flag("OW_TRUST_YES") {
+        return ConsentStatus::Granted;
+    }
+    let hash = consent_hash(wrapper_source, permissions);
+    match read_consent()
+        .into_iter()
+        .find(|(existing, _, _, _)| existing == &hash)
+    {
+        Some((_, _, true, _)) => ConsentStatus::Granted,
+        Some((_, _, false, _)) => ConsentStatus::Denied,
+        None => ConsentStatus::Needed,
+    }
 }
 
 /// Ask (or recall) consent for a compiled app. `language` decides

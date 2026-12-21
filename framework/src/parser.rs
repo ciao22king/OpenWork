@@ -1547,8 +1547,8 @@ fn builtin_arity(name: &str, count: usize) -> Option<(&'static str, bool)> {
             ("1 argument", count == 1)
         }
         "contains" | "starts" | "ends" | "min" | "max" | "index" | "repeat" | "pow" | "append"
-        | "gcd" | "lcm" | "join" | "has" | "remove" | "merge" | "write" | "append_text"
-        | "random_int" => ("2 arguments", count == 2),
+        | "notify" | "gcd" | "lcm" | "join" | "has" | "remove" | "merge" | "write"
+        | "append_text" | "random_int" => ("2 arguments", count == 2),
         "replace" | "sub" | "clamp" | "put" => ("3 arguments", count == 3),
         "input" => ("0 or 1 argument", count <= 1),
         "os" | "home" | "sep" | "cwd" | "random" | "now" | "assets" => ("0 arguments", count == 0),

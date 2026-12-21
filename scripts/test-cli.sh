@@ -628,4 +628,104 @@ grep -q 'strict-secrets' trust-strict.err || fail "strict refusal is not clear"
 "$OW" scan trust/demo >trust-clean.txt || fail "scan of clean project fails"
 grep -q 'No likely secrets' trust-clean.txt || fail "clean scan output wrong"
 
+# Automations: scheduling, notifications, history, dry run, crash opt-in.
+mkdir -p auto/home auto/app
+printf '%s\n' 'print "auto-hello"' 'print notify("Auto title", "Auto body")' >auto/app/demo.ow
+HOME="$PWD/auto/home" OW_HOME="$PWD/auto/home/.openwork" OW_NOTIFY_LOG="$PWD/auto/notify.log" \
+  "$OW" run auto/app/demo.ow >auto-run.txt || fail "automation run"
+grep -qx 'auto-hello' auto-run.txt || fail "automation run output wrong"
+grep -q 'Auto title' auto/notify.log || fail "notify did not reach the log backend"
+HOME="$PWD/auto/home" OW_HOME="$PWD/auto/home/.openwork" "$OW" history >auto-history.txt ||
+  fail "history"
+grep -q 'demo manual exit 0' auto-history.txt || fail "history does not record the run"
+auto_id="$(sed -n '1s/ .*//p' auto-history.txt)"
+HOME="$PWD/auto/home" OW_HOME="$PWD/auto/home/.openwork" "$OW" logs "$auto_id" >auto-logs.txt ||
+  fail "logs"
+grep -q 'auto-hello' auto-logs.txt || fail "logs do not contain captured output"
+# Dry run validates without executing: the side-effect file must not appear.
+printf '%s\n' 'write("auto-side-effect.txt", "x")' 'print "ran"' >auto/app/side.ow
+HOME="$PWD/auto/home" OW_HOME="$PWD/auto/home/.openwork" "$OW" run --dry-run auto/app/side.ow \
+  >auto-dry.txt || fail "dry run"
+grep -q 'nothing was executed' auto-dry.txt || fail "dry run output unclear"
+if [ -e auto-side-effect.txt ]; then fail "dry run executed the app"; fi
+HOME="$PWD/auto/home" OW_HOME="$PWD/auto/home/.openwork" "$OW" run --report-file auto/report.json \
+  auto/app/demo.ow >/dev/null 2>auto-report.err || fail "run --report-file"
+grep -q '"app":"demo"' auto/report.json || fail "report content wrong"
+# Schedule CRUD and run-now.
+HOME="$PWD/auto/home" OW_HOME="$PWD/auto/home/.openwork" OW_NOTIFY_LOG="$PWD/auto/notify.log" \
+  "$OW" schedule add auto/app/demo.ow --daily 09:00 --name auto-demo >auto-add.txt 2>auto-add.err ||
+  fail "schedule add"
+grep -q 'Scheduled `auto-demo`' auto-add.txt || fail "schedule add output wrong"
+grep -q 'daemon is not running' auto-add.err || fail "schedule add does not warn about the daemon"
+if HOME="$PWD/auto/home" OW_HOME="$PWD/auto/home/.openwork" \
+  "$OW" schedule add auto/app/demo.ow --cron "61 9 * * *" >/dev/null 2>auto-badcron.err; then
+  fail "invalid cron accepted"
+fi
+grep -q 'outside 0-59' auto-badcron.err || fail "invalid cron error unclear"
+HOME="$PWD/auto/home" OW_HOME="$PWD/auto/home/.openwork" "$OW" schedule list >auto-list.txt ||
+  fail "schedule list"
+grep -q 'auto-demo demo cron' auto-list.txt || fail "schedule list wrong"
+HOME="$PWD/auto/home" OW_HOME="$PWD/auto/home/.openwork" OW_NOTIFY_LOG="$PWD/auto/notify.log" \
+  "$OW" schedule run-now auto-demo >auto-runnow.txt || fail "schedule run-now"
+grep -qx 'auto-hello' auto-runnow.txt || fail "run-now output wrong"
+HOME="$PWD/auto/home" OW_HOME="$PWD/auto/home/.openwork" "$OW" schedule disable auto-demo >/dev/null ||
+  fail "schedule disable"
+HOME="$PWD/auto/home" OW_HOME="$PWD/auto/home/.openwork" "$OW" schedule enable auto-demo >/dev/null ||
+  fail "schedule enable"
+# The daemon fires a due schedule: move next_run into the recent past
+# (inside the missed grace) and let `ow service run` pick it up.
+auto_now="$(date +%s)"
+awk -F '\t' -v OFS='\t' -v t="$((auto_now - 2))" '{$12=t; print}' \
+  auto/home/.openwork/schedules.tsv >auto/schedules.tsv
+mv auto/schedules.tsv auto/home/.openwork/schedules.tsv
+HOME="$PWD/auto/home" OW_HOME="$PWD/auto/home/.openwork" OW_NOTIFY_LOG="$PWD/auto/notify.log" \
+  OW_SCHEDULER_TICK_MS=200 "$OW" service run >auto-daemon.txt 2>&1 &
+auto_daemon_pid=$!
+auto_fired=0
+for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do
+  sleep 0.5
+  if HOME="$PWD/auto/home" OW_HOME="$PWD/auto/home/.openwork" "$OW" history --json 2>/dev/null |
+    grep -q '"trigger":"scheduled"'; then
+    auto_fired=1
+    break
+  fi
+done
+kill "$auto_daemon_pid" 2>/dev/null || true
+wait "$auto_daemon_pid" 2>/dev/null || true
+[ "$auto_fired" = 1 ] || fail "daemon did not run the due schedule"
+HOME="$PWD/auto/home" OW_HOME="$PWD/auto/home/.openwork" "$OW" schedule remove auto-demo >/dev/null ||
+  fail "schedule remove"
+# Secret values are redacted from history logs.
+mkdir -p auto/secretapp
+printf '%s\n' '[permissions]' 'secrets = ["API_KEY"]' 'notify = true' >auto/secretapp/openwork.toml
+printf '%s\n' 'print secret("API_KEY")' >auto/secretapp/main.ow
+printf 'topsecret-value\n' | HOME="$PWD/auto/home" OW_HOME="$PWD/auto/home/.openwork" \
+  OW_SECRET_BACKEND=file "$OW" secret set main API_KEY >/dev/null 2>&1 || fail "secret set (auto)"
+HOME="$PWD/auto/home" OW_HOME="$PWD/auto/home/.openwork" OW_SECRET_BACKEND=file \
+  "$OW" run auto/secretapp/main.ow >auto-secret-run.txt || fail "secret app run"
+grep -qx 'topsecret-value' auto-secret-run.txt || fail "secret not injected (auto)"
+if grep -rq 'topsecret-value' auto/home/.openwork/runs; then
+  fail "secret value stored in history logs"
+fi
+grep -rq '\[redacted\]' auto/home/.openwork/runs || fail "redaction marker missing in history"
+# Crash reporting: off by default, redacted local report when on.
+printf '%s\n' 'print missing_variable' >auto/app/bad.ow
+HOME="$PWD/auto/home" OW_HOME="$PWD/auto/home/.openwork" "$OW" run auto/app/bad.ow >/dev/null 2>&1 &&
+  fail "bad app succeeds"
+if [ -d auto/home/.openwork/crashes ]; then fail "crash report written while opt-in is off"; fi
+HOME="$PWD/auto/home" OW_HOME="$PWD/auto/home/.openwork" "$OW" config crash-reporting on \
+  >/dev/null 2>auto-crash-on.err || fail "crash-reporting on"
+grep -q 'stay on this machine' auto-crash-on.err || fail "crash opt-in does not explain locality"
+HOME="$PWD/auto/home" OW_HOME="$PWD/auto/home/.openwork" "$OW" run auto/app/bad.ow >/dev/null 2>&1 &&
+  fail "bad app succeeds (crash on)"
+ls auto/home/.openwork/crashes/*.json >/dev/null 2>&1 || fail "crash report not written when on"
+grep -q '"kind":"openwork-crash-report"' auto/home/.openwork/crashes/*.json ||
+  fail "crash report content wrong"
+if grep -q "$PWD" auto/home/.openwork/crashes/*.json; then
+  fail "crash report contains a full user path"
+fi
+HOME="$PWD/auto/home" OW_HOME="$PWD/auto/home/.openwork" "$OW" config crash-reporting off >/dev/null ||
+  fail "crash-reporting off"
+
+
 echo "All CLI checks passed."

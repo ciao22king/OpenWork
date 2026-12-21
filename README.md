@@ -327,7 +327,30 @@ variables elsewhere, never embedded in the app. `ow scan` finds
 likely secrets with values redacted (known token shapes, private
 keys, hard-coded assignments, `.env` by key name), `ow compile`
 warns automatically, and `--strict-secrets` blocks the compile. See
-[docs/trust.md](docs/trust.md). For a
+[docs/trust.md](docs/trust.md).
+
+Apps can also run on a schedule and keep a record of every run.
+`ow schedule add backup.ow --daily 09:00` (also `--every 1h`,
+`--weekly mon 08:30`, `--cron "0 9 * * 1"`, local time with the
+system's daylight-saving rules) registers the app with the
+background daemon, which `ow schedule install` installs through
+the operating system (systemd user unit, launchd, Windows
+autostart); without the daemon nothing fires, and the command
+says so. Consent for an app that declares permissions is asked
+when the schedule is added, never at run time; missed runs are
+skipped or run once (`--missed`), overlapping runs are skipped,
+and each run has a timeout. `.ow` apps can send a desktop
+notification with `notify(title, body)`, and scheduled runs can
+notify on success or failure. Every manual and scheduled run is
+recorded under `~/.openwork/runs` with its output (known secret
+values redacted, 90-day/500-run retention, `ow history`,
+`ow logs <id>`); `ow run --report` writes a JSON run report and
+`ow run --dry-run` validates check, consent, secrets and
+dependencies without executing anything. Crash reporting is off
+by default and local even when on (`ow config crash-reporting
+on`): a redacted JSON report under `~/.openwork/crashes`, sent
+only to an endpoint you configure yourself. See
+[docs/automations.md](docs/automations.md). For a
 Python project it chooses `main.py`, then `__main__.py`, then the only `.py`
 file; for JavaScript it chooses `main.js`, then `index.js`, then `app.js`, then
 the only `.js` file; for Ruby it chooses `main.rb`, then `app.rb`, then the

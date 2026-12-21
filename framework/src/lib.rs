@@ -20,7 +20,7 @@ use std::io::Write;
 use std::path::Path;
 
 pub use runtime::{
-    Permissions, RunPermission, Runtime, Session, TestOutcome, TestRun, Value,
+    notify_desktop, Permissions, RunPermission, Runtime, Session, TestOutcome, TestRun, Value,
     DEFAULT_EXECUTION_LIMIT,
 };
 

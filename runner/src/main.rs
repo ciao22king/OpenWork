@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::Instant;
 
+mod automation;
 mod certificate;
 mod deps;
 mod dev;
@@ -100,7 +101,7 @@ fn checked_exit_code(code: i32) -> Result<u8, String> {
 /// A process that ends on its own gives its exit code. A process stopped by a
 /// signal has no exit code: the shell reports 128 plus the signal number, and
 /// so does `ow`, with one line that names the signal.
-fn status_code(status: &std::process::ExitStatus) -> i32 {
+pub(crate) fn status_code(status: &std::process::ExitStatus) -> i32 {
     if let Some(code) = status.code() {
         return code;
     }
@@ -230,6 +231,12 @@ fn execute(args: &[String]) -> Result<i32, String> {
                         | "unregister"
                         | "service"
                         | "open"
+                        | "schedule"
+                        | "history"
+                        | "logs"
+                        | "scan"
+                        | "secret"
+                        | "trust"
                 ) =>
         {
             print_command_help(command);
@@ -297,10 +304,11 @@ fn execute(args: &[String]) -> Result<i32, String> {
         [command, shell] if command == "completions" => completions_command(shell),
         [command, sub] if command == "config" && sub == "path" => config_path_cmd(),
         [command, sub] if command == "config" && sub == "show" => config_show(),
+        [command, rest @ ..] if command == "config" => config_command(rest),
         [command] if command == "config" => {
             note(format_args!(
                 "{}",
-                user_error("config", "usage", "ow config <path|show>")
+                user_error("config", "usage", "ow config <path|show|set <key> <value>|crash-reporting on|off|status>")
             ));
             Ok(2)
         }
@@ -318,6 +326,9 @@ fn execute(args: &[String]) -> Result<i32, String> {
         [command, rest @ ..] if command == "scan" => trust::scan_command(rest),
         [command, rest @ ..] if command == "secret" => trust::secret_command(rest),
         [command, rest @ ..] if command == "trust" => trust::trust_command(rest),
+        [command, rest @ ..] if command == "schedule" => automation::schedule_command(rest),
+        [command, rest @ ..] if command == "history" => automation::history_command(rest),
+        [command, rest @ ..] if command == "logs" => automation::logs_command(rest),
         _ => Err(
             "usage: ow <run|check|verify> <file.ow> [-- <app arguments>]\n\
              \u{20}      ow run - [-- <app arguments>]\n\
@@ -331,7 +342,11 @@ fn execute(args: &[String]) -> Result<i32, String> {
              \u{20}      ow compile <directory> [-o <output.ow>] [--force] [--no-embed] [--strict-secrets]\n\
              \u{20}      ow scan [file|folder] [--json]\n\
              \u{20}      ow secret <set|list|remove> <app> [NAME]\n\
-             \u{20}      ow trust <list|forget <app>>"
+             \u{20}      ow trust <list|forget <app>>\n\
+             \u{20}      ow schedule add <app.ow> (--every 1h|--daily 09:00|--weekly mon 09:00|--cron \"0 9 * * 1\")\n\
+             \u{20}      ow schedule list|remove|enable|disable|run-now|install\n\
+             \u{20}      ow history [app] [--limit N] [--json]\n\
+             \u{20}      ow logs <run-id>"
                 .to_owned(),
         ),
     }
@@ -1548,7 +1563,7 @@ fn compare_versions(a: &str, b: &str) -> i32 {
     0
 }
 
-fn json_escape(value: &str) -> String {
+pub(crate) fn json_escape(value: &str) -> String {
     let mut out = String::new();
     for ch in value.chars() {
         match ch {
@@ -1782,19 +1797,23 @@ fn completions_command(shell: &str) -> Result<i32, String> {
 const BASH_COMPLETION: &str = r#"# bash completion for ow
 _ow() {
   local cur="${COMP_WORDS[COMP_CWORD]}"
-  local commands="run test repl check verify info new compile fmt clean install installed uninstall launch completions languages doctor scan secret trust"
+  local commands="run test repl check verify info new compile fmt clean install installed uninstall launch completions languages doctor scan secret trust schedule history logs config service open"
   if [[ $COMP_CWORD -eq 1 ]]; then
     COMPREPLY=( $(compgen -W "$commands --version --help" -- "$cur") )
     return 0
   fi
   case "${COMP_WORDS[1]}" in
-    run) COMPREPLY=( $(compgen -W "--time --list --show-command --watch --no-deps --offline --yes --deny --help" -- "$cur") ) ;;
+    run) COMPREPLY=( $(compgen -W "--time --list --show-command --watch --no-deps --offline --yes --deny --dry-run --report --report-file --help" -- "$cur") ) ;;
     test) COMPREPLY=( $(compgen -W "-u --update-snapshots --verbose --json --help" -- "$cur") ) ;;
     repl) COMPREPLY=( $(compgen -W "--help" -- "$cur") ) ;;
     compile) COMPREPLY=( $(compgen -W "-o --force --no-embed --strict-secrets --help" -- "$cur") ) ;;
     scan) COMPREPLY=( $(compgen -W "--json --help" -- "$cur") ) ;;
     secret) COMPREPLY=( $(compgen -W "set list remove --help" -- "$cur") ) ;;
     trust) COMPREPLY=( $(compgen -W "list forget --help" -- "$cur") ) ;;
+    schedule) COMPREPLY=( $(compgen -W "add list remove enable disable run-now install --every --daily --weekly --cron --name --missed --notify --timeout --yes --disabled --json --help" -- "$cur") ) ;;
+    history) COMPREPLY=( $(compgen -W "--limit --json --prune --help" -- "$cur") ) ;;
+    logs) COMPREPLY=( $(compgen -W "--stdout --stderr --help" -- "$cur") ) ;;
+    config) COMPREPLY=( $(compgen -W "path show set crash-reporting --help" -- "$cur") ) ;;
     info|verify|check|fmt) COMPREPLY=( $(compgen -W "--json --help" -- "$cur") ) ;;
     doctor) COMPREPLY=( $(compgen -W "--json --lang --allow-missing --help" -- "$cur") ) ;;
     languages) COMPREPLY=( $(compgen -W "--json --wide --help" -- "$cur") ) ;;
@@ -1830,6 +1849,12 @@ _ow() {
     'scan:Scan for likely secrets'
     'secret:Manage per-app secrets'
     'trust:Permission decisions'
+    'schedule:Run apps on a schedule'
+    'history:Recorded runs'
+    'logs:Output of a recorded run'
+    'config:Read and write config'
+    'service:Background daemon'
+    'open:Open an app through the daemon'
   )
   _describe 'command' commands
 }
@@ -1838,8 +1863,8 @@ compdef _ow ow
 
 const FISH_COMPLETION: &str = r#"# fish completion for ow
 complete -c ow -f
-complete -c ow -n '__fish_use_subcommand' -a 'run test repl check verify info new compile fmt clean install installed uninstall launch completions languages doctor scan secret trust'
-complete -c ow -n '__fish_seen_subcommand_from run' -l time -l list -l show-command -l watch -l no-deps -l offline -l yes -l deny
+complete -c ow -n '__fish_use_subcommand' -a 'run test repl check verify info new compile fmt clean install installed uninstall launch completions languages doctor scan secret trust schedule history logs config service open'
+complete -c ow -n '__fish_seen_subcommand_from run' -l time -l list -l show-command -l watch -l no-deps -l offline -l yes -l deny -l dry-run -l report -l report-file
 complete -c ow -n '__fish_seen_subcommand_from test' -s u -l update-snapshots -l verbose -l json
 complete -c ow -n '__fish_seen_subcommand_from info verify check fmt' -l json
 complete -c ow -n '__fish_seen_subcommand_from doctor' -l json -l lang -l allow-missing
@@ -1849,14 +1874,15 @@ complete -c ow -n '__fish_seen_subcommand_from scan' -l json
 complete -c ow -n '__fish_seen_subcommand_from secret' -a 'set list remove'
 complete -c ow -n '__fish_seen_subcommand_from trust' -a 'list forget'
 complete -c ow -n '__fish_seen_subcommand_from install' -l list -l upgrade
+complete -c ow -n '__fish_seen_subcommand_from schedule' -a 'add list remove enable disable run-now install' -l every -l daily -l weekly -l cron -l name -l missed -l notify -l timeout -l yes -l disabled -l json
+complete -c ow -n '__fish_seen_subcommand_from history' -l limit -l json -l prune
+complete -c ow -n '__fish_seen_subcommand_from logs' -l stdout -l stderr
+complete -c ow -n '__fish_seen_subcommand_from config' -a 'path show set crash-reporting'
 complete -c ow -n '__fish_seen_subcommand_from completions' -a 'bash zsh fish'
 "#;
 
 fn config_path() -> PathBuf {
-    match dirs_home() {
-        Some(home) => home.join(".openwork").join("config.toml"),
-        None => PathBuf::from(".openwork/config.toml"),
-    }
+    trust::trust_home().join("config.toml")
 }
 
 fn config_path_cmd() -> Result<i32, String> {
@@ -1865,7 +1891,7 @@ fn config_path_cmd() -> Result<i32, String> {
 }
 
 /// Read the config file. A missing file is not an error. An unknown key is.
-fn read_config() -> Result<std::collections::BTreeMap<String, String>, String> {
+pub(crate) fn read_config() -> Result<std::collections::BTreeMap<String, String>, String> {
     let path = config_path();
     if !path.is_file() {
         return Ok(std::collections::BTreeMap::new());
@@ -1888,12 +1914,13 @@ fn read_config() -> Result<std::collections::BTreeMap<String, String>, String> {
         let key = key.trim().to_owned();
         let value = value.trim().trim_matches('"').to_owned();
         match key.as_str() {
-            "default_language" | "jobs" | "color" | "dependencies" | "offline" => {}
+            "default_language" | "jobs" | "color" | "dependencies" | "offline" | "history"
+            | "history_days" | "history_max" | "crash_reporting" | "crash_endpoint" => {}
             other => {
                 return Err(user_error(
                     "config",
                     &format!("unknown key `{other}` in {}", path.display()),
-                    "known keys: default_language, jobs, color, dependencies, offline",
+                    "known keys: default_language, jobs, color, dependencies, offline, history, history_days, history_max, crash_reporting, crash_endpoint",
                 ));
             }
         }
@@ -1917,7 +1944,96 @@ fn config_show() -> Result<i32, String> {
     out_line(format_args!("dependencies = {}  (from {})", dv2, dsrc2));
     let (ov, osrc) = effective("offline", &map, "false", &["OW_OFFLINE"]);
     out_line(format_args!("offline = {}  (from {})", ov, osrc));
+    let (hv, hsrc) = effective("history", &map, "on", &["OW_HISTORY"]);
+    out_line(format_args!("history = {}  (from {})", hv, hsrc));
+    let (hdv, hdsrc) = effective("history_days", &map, "90", &[]);
+    out_line(format_args!("history_days = {}  (from {})", hdv, hdsrc));
+    let (hmv, hmsrc) = effective("history_max", &map, "500", &[]);
+    out_line(format_args!("history_max = {}  (from {})", hmv, hmsrc));
+    let (crv, crsrc) = effective("crash_reporting", &map, "off", &["OW_CRASH_REPORTING"]);
+    out_line(format_args!("crash_reporting = {}  (from {})", crv, crsrc));
+    let (cev, cesrc) = effective("crash_endpoint", &map, "", &["OW_CRASH_ENDPOINT"]);
+    out_line(format_args!("crash_endpoint = {}  (from {})", cev, cesrc));
     Ok(0)
+}
+
+fn config_set(key: &str, value: &str) -> Result<i32, String> {
+    const KEYS: [&str; 10] = [
+        "default_language",
+        "jobs",
+        "color",
+        "dependencies",
+        "offline",
+        "history",
+        "history_days",
+        "history_max",
+        "crash_reporting",
+        "crash_endpoint",
+    ];
+    if !KEYS.contains(&key) {
+        return Err(user_error(
+            "config",
+            &format!("unknown key `{key}`"),
+            &format!("known keys: {}", KEYS.join(", ")),
+        ));
+    }
+    if matches!(key, "history_days" | "history_max") && value.parse::<u64>().is_err() {
+        return Err(user_error_message(format!(
+            "`{key}` needs a whole number, got `{value}`"
+        )));
+    }
+    if matches!(key, "history" | "crash_reporting" | "offline")
+        && !matches!(
+            value,
+            "on" | "off" | "true" | "false" | "yes" | "no" | "1" | "0"
+        )
+    {
+        return Err(user_error_message(format!(
+            "`{key}` is on or off, got `{value}`"
+        )));
+    }
+    let path = config_path();
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)
+            .map_err(|error| format!("could not create {}: {error}", parent.display()))?;
+    }
+    let existing = std::fs::read_to_string(&path).unwrap_or_default();
+    let mut lines: Vec<String> = existing
+        .lines()
+        .filter(|line| {
+            line.split_once('=')
+                .map(|(existing_key, _)| existing_key.trim() != key)
+                .unwrap_or(true)
+        })
+        .map(str::to_owned)
+        .collect();
+    lines.push(format!("{key} = {value}"));
+    std::fs::write(&path, lines.join("\n") + "\n")
+        .map_err(|error| format!("could not write {}: {error}", path.display()))?;
+    out_line(format_args!("{key} = {value}  ({})", path.display()));
+    Ok(0)
+}
+
+fn config_command(args: &[String]) -> Result<i32, String> {
+    match args {
+        [sub, key, value] if sub == "set" => config_set(key, value),
+        [sub, value] if sub == "crash-reporting" && matches!(value.as_str(), "on" | "off") => {
+            config_set("crash_reporting", value)?;
+            if value == "on" {
+                note("ow: crash reports stay on this machine under ~/.openwork/crashes unless you also set crash_endpoint to your own server. They contain the ow version, OS, app name and hash, exit code and a redacted error tail: no source, no secrets, no full paths.");
+            }
+            Ok(0)
+        }
+        [sub, value] if sub == "crash-reporting" && value == "status" => {
+            let map = read_config()?;
+            let (value, source) = effective("crash_reporting", &map, "off", &["OW_CRASH_REPORTING"]);
+            out_line(format_args!("crash_reporting = {value}  (from {source})"));
+            Ok(0)
+        }
+        _ => Err(user_error_message(
+            "usage: ow config path | ow config show | ow config set <key> <value> | ow config crash-reporting on|off|status",
+        )),
+    }
 }
 
 fn effective(
@@ -2394,7 +2510,7 @@ fn daemon_socket_path() -> std::path::PathBuf {
         .join("daemon.sock")
 }
 
-fn process_alive(pid: u32) -> bool {
+pub(crate) fn process_alive(pid: u32) -> bool {
     #[cfg(unix)]
     {
         let status = std::process::Command::new("kill")
@@ -2421,7 +2537,7 @@ fn process_alive(pid: u32) -> bool {
     }
 }
 
-fn read_pid_file() -> Option<(u32, u64)> {
+pub(crate) fn read_pid_file() -> Option<(u32, u64)> {
     let path = daemon_pid_path()?;
     let text = std::fs::read_to_string(path).ok()?;
     let mut lines = text.lines();
@@ -2457,7 +2573,7 @@ fn rotate_log_if_needed(path: &std::path::Path) {
     }
 }
 
-fn daemon_log(message: &str) {
+pub(crate) fn daemon_log(message: &str) {
     let Some(dir) = daemon_log_dir() else {
         return;
     };
@@ -2553,6 +2669,9 @@ fn service_run() -> Result<i32, String> {
     std::fs::create_dir_all(&run_dir)
         .map_err(|error| format!("could not create {}: {error}", run_dir.display()))?;
     write_pid_file()?;
+    // The daemon is also the scheduler engine: due schedules run
+    // from here, so `ow schedule install` only has to install this.
+    automation::start_scheduler();
     let sock_path = daemon_socket_path();
     if let Some(parent) = sock_path.parent() {
         std::fs::create_dir_all(parent)
@@ -2633,7 +2752,7 @@ fn handle_tcp_connection(mut stream: std::net::TcpStream) {
 }
 
 #[allow(clippy::needless_return)]
-fn service_install() -> Result<i32, String> {
+pub(crate) fn service_install() -> Result<i32, String> {
     let exe = std::env::current_exe()
         .map_err(|error| format!("could not find the ow binary: {error}"))?;
     let exe_display = exe.display().to_string();
@@ -3068,12 +3187,12 @@ fn open_command(path: &str, _args: &[String]) -> Result<i32, String> {
 }
 
 /// Print a progress or diagnostic line on standard error.
-fn note(message: impl std::fmt::Display) {
+pub(crate) fn note(message: impl std::fmt::Display) {
     eprintln!("{message}");
 }
 
 /// Format a user-facing error message. `main` adds the single `ow: ` prefix.
-fn user_error_message(message: impl Into<String>) -> String {
+pub(crate) fn user_error_message(message: impl Into<String>) -> String {
     let message = message.into();
     message
         .strip_prefix("ow: ")
@@ -3081,7 +3200,7 @@ fn user_error_message(message: impl Into<String>) -> String {
         .to_owned()
 }
 
-fn user_error(command: &str, subject: &str, next: &str) -> String {
+pub(crate) fn user_error(command: &str, subject: &str, next: &str) -> String {
     if next.is_empty() {
         format!("ow: {}: {}", command, subject)
     } else {
@@ -3120,7 +3239,7 @@ fn run_curl(command: &str, args: &[&str]) -> Result<String, String> {
     })
 }
 
-fn dirs_home() -> Option<std::path::PathBuf> {
+pub(crate) fn dirs_home() -> Option<std::path::PathBuf> {
     std::env::var_os("HOME")
         .or_else(|| std::env::var_os("USERPROFILE"))
         .map(std::path::PathBuf::from)
@@ -3316,12 +3435,12 @@ fn run_openwork_project(
 
 /// Print one line on standard output. A closed pipe, as in `ow check app.ow |
 /// head`, is not an error: the user asked for less output.
-fn out_line(text: impl std::fmt::Display) {
+pub(crate) fn out_line(text: impl std::fmt::Display) {
     let _ = writeln!(io::stdout(), "{text}");
 }
 
 /// Print text without a closing newline, and ignore a closed pipe.
-fn out_text(text: impl std::fmt::Display) {
+pub(crate) fn out_text(text: impl std::fmt::Display) {
     let _ = write!(io::stdout(), "{text}");
 }
 
@@ -3338,6 +3457,9 @@ struct RunOptions {
     offline: bool,
     yes: bool,
     deny: bool,
+    dry_run: bool,
+    report: bool,
+    report_file: Option<String>,
 }
 
 /// Parse `ow run` options. The four flags can come in any order, before or
@@ -3351,10 +3473,16 @@ fn parse_run_options(args: &[String]) -> Result<RunOptions, String> {
     let mut offline = false;
     let mut yes = false;
     let mut deny = false;
+    let mut dry_run = false;
+    let mut report = false;
+    let mut report_file: Option<String> = None;
     let mut path: Option<String> = None;
     let mut arguments: Vec<String> = Vec::new();
     let mut after_separator = false;
-    for argument in args {
+    let mut index = 0;
+    while index < args.len() {
+        let argument = &args[index];
+        index += 1;
         if after_separator {
             arguments.push(argument.clone());
             continue;
@@ -3410,9 +3538,34 @@ fn parse_run_options(args: &[String]) -> Result<RunOptions, String> {
                     "`--deny` is given more than once: keep one copy and run again".to_owned(),
                 )
             }
+            "--dry-run" if !dry_run => dry_run = true,
+            "--dry-run" => {
+                return Err(
+                    "`--dry-run` is given more than once: keep one copy and run again".to_owned(),
+                )
+            }
+            "--report" if !report => report = true,
+            "--report" => {
+                return Err(
+                    "`--report` is given more than once: keep one copy and run again".to_owned(),
+                )
+            }
+            "--report-file" if report_file.is_none() => {
+                report = true;
+                report_file = Some(args.get(index).cloned().ok_or_else(|| {
+                    "`--report-file` needs a path: use `--report-file report.json`".to_owned()
+                })?);
+                index += 1;
+            }
+            "--report-file" => {
+                return Err(
+                    "`--report-file` is given more than once: keep one copy and run again"
+                        .to_owned(),
+                )
+            }
             // `-` alone means standard input, so it is a path and not a flag.
             flag if flag.starts_with('-') && flag != "-" => {
-                return Err(user_error("run", &format!("unknown option `{flag}` for `run`"), "known options are --time, --list, --show-command, --watch, --no-deps, --offline, --yes and --deny; app arguments go after `--`. Run `ow --help`"));
+                return Err(user_error("run", &format!("unknown option `{flag}` for `run`"), "known options are --time, --list, --show-command, --watch, --no-deps, --offline, --yes, --deny, --dry-run, --report and --report-file; app arguments go after `--`. Run `ow --help`"));
             }
             other => {
                 if let Some(existing) = &path {
@@ -3462,6 +3615,9 @@ fn parse_run_options(args: &[String]) -> Result<RunOptions, String> {
         offline,
         yes,
         deny,
+        dry_run,
+        report,
+        report_file,
     })
 }
 
@@ -3472,6 +3628,23 @@ fn run_command(args: &[String]) -> Result<i32, String> {
     }
     deps::set_run_flags(options.no_deps, options.offline);
     trust::set_run_flags(options.yes, options.deny);
+    if options.dry_run {
+        if options.path == "-" {
+            return Err("`--dry-run` needs a file: use `ow run --dry-run app.ow`".to_owned());
+        }
+        if options.watch || options.list {
+            return Err("`--dry-run` does not combine with --watch or --list".to_owned());
+        }
+        return automation::dry_run(
+            &options.path,
+            options.yes,
+            options.deny,
+            options.no_deps,
+            options.offline,
+            options.report,
+            options.report_file.as_deref(),
+        );
+    }
     if options.path == "-" {
         return run_standard_input(&options.arguments, options.timed);
     }
@@ -3482,6 +3655,18 @@ fn run_command(args: &[String]) -> Result<i32, String> {
             options.timed,
             options.list,
         );
+    }
+    // Watch and --list are developer loops, not app runs, so they
+    // stay out of the history; everything else is recorded.
+    if !options.list {
+        if let Some(result) = automation::record_run(
+            args,
+            &options.path,
+            options.report,
+            options.report_file.as_deref(),
+        ) {
+            return result;
+        }
     }
     run_file(
         &options.path,
@@ -6515,7 +6700,7 @@ fn write_build_stamp(output: &Path, inputs: &[PathBuf]) {
 }
 
 /// Read the project name, language and entry file from a generated wrapper.
-fn parse_wrapper_meta(source: &str) -> Option<(String, String, String, String, String)> {
+pub(crate) fn parse_wrapper_meta(source: &str) -> Option<(String, String, String, String, String)> {
     let mut project = None;
     let mut language = None;
     let mut entry = None;
@@ -6549,7 +6734,7 @@ fn parse_wrapper_meta(source: &str) -> Option<(String, String, String, String, S
 
 /// The dependency manifest hash `ow compile` recorded in a wrapper, as
 /// `python:<sha256>` or `javascript:<sha256>`.
-fn parse_wrapper_dependencies(source: &str) -> Option<String> {
+pub(crate) fn parse_wrapper_dependencies(source: &str) -> Option<String> {
     source
         .lines()
         .find_map(|line| parse_let(line.trim(), "dependencies"))
@@ -6628,7 +6813,7 @@ fn check_files(paths: &[String]) -> Result<i32, String> {
     finish(errors, paths.len())
 }
 
-fn check_one(path: &str) -> Result<(), String> {
+pub(crate) fn check_one(path: &str) -> Result<(), String> {
     let path = Path::new(path);
     let source = read_source(path, "check")?;
     // The whole import graph, not just this file.
@@ -8632,7 +8817,7 @@ fn escape_json(value: &str) -> String {
 fn print_command_help(command: &str) {
     let text = match command {
         "run" => {
-            "ow run <file.ow> [--time] [--list] [--show-command] [--watch] [--no-deps|--offline] [--yes|--deny] [-- <app arguments>]\n\
+            "ow run <file.ow> [--time] [--list] [--show-command] [--watch] [--no-deps|--offline] [--yes|--deny] [--dry-run] [--report] [-- <app arguments>]\n\
              \n\
              Run an app. A wrapper file runs the project it points to; any other file runs on\n\
              its own. `ow run -` reads the app from standard input.\n\
@@ -8647,6 +8832,10 @@ fn print_command_help(command: &str) {
              --offline       Only reuse prepared dependencies (OW_OFFLINE=1 works too)\n\
              --yes           Allow the app its declared permissions and remember it\n\
              --deny          Refuse the app its declared permissions for this run\n\
+             --dry-run       Validate everything and say what would happen; run nothing\n\
+             --report        Write a JSON run report (permissions, dependencies,\n\
+                             embedded bundle, outcome) under ~/.openwork/reports\n\
+             --report-file <path>  Write the run report to this file instead\n\
              \n\
              The options can come in any order, and app arguments go after `--`.\n\
              Python projects (PEP 723 metadata, requirements.txt, pyproject.toml) and\n\
@@ -8656,6 +8845,8 @@ fn print_command_help(command: &str) {
              first compiled run and remembers the decision for that exact app and\n\
              permission set; see docs/trust.md. Declared secrets are loaded from the\n\
              vault (`ow secret set <app> NAME`).\n\
+             Every run is recorded in the history (`ow history`, `ow logs <id>`)\n\
+             unless history is off; see docs/automations.md.\n\
              With --watch, a plain .ow app reruns when it or an imported module changes;\n\
              a wrapper reruns when its project sources change. Errors do not stop the\n\
              watcher: fix the file and it runs again.\n\
@@ -8824,8 +9015,13 @@ fn print_command_help(command: &str) {
         "config" => {
             "ow config path\n\
              ow config show\n\
+             ow config set <key> <value>\n\
+             ow config crash-reporting on|off|status\n\
              \n\
-             Read ~/.openwork/config.toml. Keys: default_language, jobs, color (auto, always, never).\n\
+             Read and write ~/.openwork/config.toml. Keys: default_language, jobs,\n\
+             color (auto, always, never), dependencies, offline, history (on/off),\n\
+             history_days, history_max, crash_reporting (off unless you turn it on),\n\
+             crash_endpoint (your own server; empty sends nothing).\n\
              Missing file is not an error. Unknown key is an error.\n"
         }
         "service" => {
@@ -8833,6 +9029,8 @@ fn print_command_help(command: &str) {
              \n\
              Manage the OpenWork background daemon. `run` keeps the daemon in the\n\
              foreground; the other subcommands install or control the OS service.\n\
+             The daemon also runs due schedules (`ow schedule`); without it,\n\
+             scheduled apps do not run.\n\
              \n\
              Examples:\n\
              ow service install\n\
@@ -8891,6 +9089,44 @@ fn print_command_help(command: &str) {
              Remembered permission decisions for compiled apps. `forget` makes the\n\
              next run ask consent again.\n"
         }
+        "schedule" => {
+            "ow schedule add <app.ow> (--every 1h | --daily 09:00 | --weekly mon 09:00 | --cron \"0 9 * * 1\") [--missed skip|run-once] [--notify never|always|success|failure] [--timeout 10m] [--yes] [-- <app arguments>]\n\
+             ow schedule list [--json]\n\
+             ow schedule remove|enable|disable|run-now <id>\n\
+             ow schedule install\n\
+             \n\
+             Run an app on a schedule, in local time. Cron is the classic 5 fields\n\
+             (minute hour day-of-month month day-of-week, names like mon/jan work).\n\
+             The background daemon is the engine: `ow schedule install` installs it\n\
+             through the OS (systemd user unit, launchd, Windows autostart), and\n\
+             without the daemon nothing fires. Consent for a compiled app that\n\
+             declares permissions is asked when the schedule is added, never at\n\
+             run time; a changed app fails in the history instead of prompting.\n\
+             Missed runs (machine asleep, daemon down) are skipped by default, or\n\
+             run once with --missed run-once. A run that overlaps the previous one\n\
+             is skipped. Each run has a timeout (default 1h) and is recorded in\n\
+             `ow history`. See docs/automations.md.\n\
+             \n\
+             Examples:\n\
+             ow schedule add backup.ow --daily 09:00\n\
+             ow schedule add report.ow --weekly mon 08:30 --notify always\n\
+             ow schedule list\n"
+        }
+        "history" => {
+            "ow history [app] [--limit N] [--json] [--prune]\n\
+             \n\
+             Recorded runs (manual and scheduled), newest first: app, trigger,\n\
+             start, duration, exit code. Output is kept under ~/.openwork/runs\n\
+             with known secret values redacted; retention is history_days (90) and\n\
+             history_max (500) in config. Disable recording with history = off or\n\
+             OW_NO_HISTORY=1. Watch, test and repl sessions are not recorded.\n"
+        }
+        "logs" => {
+            "ow logs <run-id> [--stdout|--stderr]\n\
+             \n\
+             Print the captured output of a recorded run (ids from `ow history`).\n\
+             Each stream keeps at most 256 KiB; secret values are redacted.\n"
+        }
         _ => "",
     };
     if text.is_empty() {
@@ -8931,12 +9167,18 @@ USAGE:\n\
   ow completions <shell>                Print a completion script (bash, zsh, fish)\n\
   ow config path                        Print the config file path\n\
   ow config show                        Print effective config values and sources\n\
+  ow config set <key> <value>           Write a config value\n\
+  ow config crash-reporting on|off      Opt-in local crash reports (default off)\n\
   ow search <word>                      Search package names and descriptions\n\
   ow update-check                       Check for a newer ow version\n\
   ow doctor [--json] [--lang <language>] Check every language tool, version and install steps\n\
   ow scan [file|folder] [--json]        Scan for likely secrets (values redacted)\n\
   ow secret <set|list|remove> <app> [NAME] Manage per-app secrets\n\
   ow trust <list|forget <app>>          Remembered permission decisions\n\
+  ow schedule add <app.ow> --daily 09:00 Run an app on a schedule (daemon)\n\
+  ow schedule list|remove|run-now       Manage schedules\n\
+  ow history [app] [--limit N] [--json] Recorded runs and their outcome\n\
+  ow logs <run-id>                      Captured output of a recorded run\n\
   ow register                           Install the .ow file association for the current user\n\
   ow unregister                         Remove the .ow file association\n\
   ow service <subcommand>               Manage the background daemon (install, uninstall, start, stop, restart, status, run)\n\
@@ -8955,6 +9197,8 @@ OPTIONS:\n\
   --offline     Only reuse prepared dependencies (no downloads)\n\
   --yes         Allow declared permissions and remember the decision\n\
   --deny        Refuse declared permissions for this run\n\
+  --dry-run     Validate and say what would happen; run nothing\n\
+  --report      Write a JSON run report under ~/.openwork/reports\n\
 \n\
 The `run` options can come in any order, before or after the file, and\n\
 `--show-command` can be used together with `--time`, `--list` and `--watch`. App\n\
@@ -9964,8 +10208,20 @@ mod tests {
                 offline: false,
                 yes: false,
                 deny: false,
+                dry_run: false,
+                report: false,
+                report_file: None,
             }
         );
+        let options = parse_run_options(&[
+            "--dry-run".to_owned(),
+            "--report-file".to_owned(),
+            "report.json".to_owned(),
+            "app.ow".to_owned(),
+        ])
+        .unwrap();
+        assert!(options.dry_run && options.report);
+        assert_eq!(options.report_file.as_deref(), Some("report.json"));
         // Flags after the file work the same way.
         let options =
             parse_run_options(&["app.ow".to_owned(), "--show-command".to_owned()]).unwrap();

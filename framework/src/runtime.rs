@@ -129,6 +129,7 @@ pub struct Runtime {
     execution_limit: usize,
     input: Option<Box<dyn BufRead + Send>>,
     opener: fn(&str) -> bool,
+    notifier: fn(&str, &str) -> bool,
     random_seed: Option<u64>,
     snapshots: Option<SnapshotContext>,
     assets: AssetStore,
@@ -233,6 +234,8 @@ fn collect_asset_names(root: &Path, directory: &Path, names: &mut Vec<String>, d
 ///   shown at consent time, not an enforcement point.
 /// - `run`: whether `open()` may hand a path to the operating system,
 ///   or the list of external commands the app declares.
+/// - `notify`: whether `notify(title, body)` may show a desktop
+///   notification.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Permissions {
     pub read: Vec<String>,
@@ -241,6 +244,7 @@ pub struct Permissions {
     pub net: Vec<String>,
     pub secrets: Vec<String>,
     pub run: RunPermission,
+    pub notify: bool,
 }
 
 /// The `run` permission: no external commands, any, or a named list.
@@ -271,6 +275,10 @@ impl Permissions {
             RunPermission::Commands(commands) => commands.iter().any(|c| c == "*" || c == "open"),
             RunPermission::Deny => false,
         }
+    }
+
+    pub fn allows_notify(&self) -> bool {
+        self.notify
     }
 
     pub fn allows_read(&self, path: &str) -> bool {
@@ -491,6 +499,7 @@ impl Runtime {
             execution_limit,
             input: None,
             opener: open_path,
+            notifier: notify_desktop,
             random_seed: None,
             snapshots: None,
             assets: AssetStore::default(),
@@ -560,6 +569,14 @@ impl Runtime {
         self
     }
 
+    /// Use a custom function for `notify(title, body)`. A host without
+    /// a desktop can record notifications itself and report whether
+    /// they were shown.
+    pub fn with_notifier(mut self, notifier: fn(&str, &str) -> bool) -> Self {
+        self.notifier = notifier;
+        self
+    }
+
     /// Restrict the program to the declared [`Permissions`]: `read`,
     /// `write`, `env`, `open`, asset reads and `secret` are denied
     /// unless declared. Without this the program is unrestricted
@@ -626,6 +643,7 @@ impl Runtime {
             current_module: graph.entry,
             call_depth: 0,
             opener: self.opener,
+            notifier: self.notifier,
             random: Random::new(self.random_seed),
             snapshots: self.snapshots.clone(),
             assets: self.assets.clone(),
@@ -654,6 +672,7 @@ impl Runtime {
             current_module: graph.entry,
             call_depth: 0,
             opener: self.opener,
+            notifier: self.notifier,
             random: Random::new(self.random_seed),
             snapshots: self.snapshots.clone(),
             assets: self.assets.clone(),
@@ -831,6 +850,7 @@ struct Engine<'a, 'input, W> {
     current_module: usize,
     call_depth: usize,
     opener: fn(&str) -> bool,
+    notifier: fn(&str, &str) -> bool,
     random: Random,
     snapshots: Option<SnapshotContext>,
     assets: AssetStore,
@@ -1579,6 +1599,18 @@ impl<W: Write> Engine<'_, '_, W> {
                         )),
                     },
                 }
+            }
+            "notify" => {
+                let title = self.text_argument(&arguments[0], line, name)?;
+                let body = self.text_argument(&arguments[1], line, name)?;
+                if let Some(permissions) = &self.permissions {
+                    if !permissions.allows_notify() {
+                        return Err(permission_error(line, "notify", "desktop notifications"));
+                    }
+                }
+                // A notification that cannot be shown is not an app
+                // failure: report it as `false` and keep running.
+                Ok(Value::Boolean((self.notifier)(&title, &body)))
             }
             "open" => {
                 let path = self.text_argument(&arguments[0], line, name)?;
@@ -2478,6 +2510,122 @@ fn open_path(path: &str) -> bool {
     }
 }
 
+/// Show a desktop notification with the operating system's own tool:
+/// `notify-send` on Linux, `osascript` on macOS, a PowerShell toast on
+/// Windows, `termux-notification` on Android. No dependency is added;
+/// a missing tool simply returns `false`.
+///
+/// Two environment variables keep automation honest and testable:
+/// `OW_NOTIFY=off` disables notifications, and `OW_NOTIFY_LOG=<file>`
+/// appends `title\tbody` lines to that file instead of showing
+/// anything (what the test suite uses). Title and body are always
+/// passed as separate arguments or through the environment, never
+/// interpolated into a shell command, so app text cannot inject one.
+pub fn notify_desktop(title: &str, body: &str) -> bool {
+    if matches!(
+        env::var("OW_NOTIFY").ok().as_deref(),
+        Some("off") | Some("0") | Some("false")
+    ) {
+        return false;
+    }
+    if let Ok(log) = env::var("OW_NOTIFY_LOG") {
+        if !log.trim().is_empty() {
+            use std::io::Write as _;
+            let clean = |text: &str| text.replace(['\t', '\n', '\r'], " ");
+            let line = format!("{}\t{}\n", clean(title), clean(body));
+            return std::fs::OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(log)
+                .and_then(|mut file| file.write_all(line.as_bytes()))
+                .is_ok();
+        }
+    }
+    #[cfg(target_os = "linux")]
+    {
+        run_quiet("notify-send", &["--app-name=OpenWork", title, body])
+    }
+    #[cfg(target_os = "macos")]
+    {
+        std::process::Command::new("osascript")
+            .args([
+                "-e",
+                "on run argv",
+                "-e",
+                "display notification (item 2 of argv) with title (item 1 of argv)",
+                "-e",
+                "end run",
+                title,
+                body,
+            ])
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status()
+            .map(|status| status.success())
+            .unwrap_or(false)
+    }
+    #[cfg(target_os = "windows")]
+    {
+        // Title/body travel in the environment, not in the script text.
+        std::process::Command::new("powershell")
+            .args([
+                "-NoProfile",
+                "-NonInteractive",
+                "-ExecutionPolicy",
+                "Bypass",
+                "-Command",
+                WINDOWS_TOAST_SCRIPT,
+            ])
+            .env("OW_NOTIFY_TITLE", title)
+            .env("OW_NOTIFY_BODY", body)
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status()
+            .map(|status| status.success())
+            .unwrap_or(false)
+    }
+    #[cfg(target_os = "android")]
+    {
+        run_quiet(
+            "termux-notification",
+            &["--title", title, "--content", body],
+        )
+    }
+    #[cfg(not(any(
+        target_os = "linux",
+        target_os = "macos",
+        target_os = "windows",
+        target_os = "android"
+    )))]
+    {
+        let _ = (title, body);
+        false
+    }
+}
+
+#[cfg(any(target_os = "linux", target_os = "android"))]
+fn run_quiet(program: &str, args: &[&str]) -> bool {
+    std::process::Command::new(program)
+        .args(args)
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status()
+        .map(|status| status.success())
+        .unwrap_or(false)
+}
+
+#[cfg(target_os = "windows")]
+const WINDOWS_TOAST_SCRIPT: &str = r#"
+[Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType = WindowsRuntime] | Out-Null
+[Windows.Data.Xml.Dom.XmlDocument, Windows.Data.Xml.Dom.XmlDocument, ContentType = WindowsRuntime] | Out-Null
+$title = [System.Security.SecurityElement]::Escape($env:OW_NOTIFY_TITLE)
+$body = [System.Security.SecurityElement]::Escape($env:OW_NOTIFY_BODY)
+$xml = New-Object Windows.Data.Xml.Dom.XmlDocument
+$xml.LoadXml("<toast><visual><binding template='ToastGeneric'><text>$title</text><text>$body</text></binding></visual></toast>")
+$toast = New-Object Windows.UI.Notifications.ToastNotification $xml
+[Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier('OpenWork').Show($toast)
+"#;
+
 /// Start the system handler for a path. The handler runs on its own, so `ow`
 /// only reports whether it could start.
 fn spawn_opener(program: &str, path: &str) -> bool {
@@ -2780,6 +2928,7 @@ pub struct Session {
     execution_limit: usize,
     input: Option<Box<dyn BufRead + Send>>,
     opener: fn(&str) -> bool,
+    notifier: fn(&str, &str) -> bool,
     random: Random,
     args: Vec<String>,
     assets: AssetStore,
@@ -2798,6 +2947,7 @@ impl Session {
             execution_limit: DEFAULT_EXECUTION_LIMIT,
             input: None,
             opener: open_path,
+            notifier: notify_desktop,
             random: Random::new(None),
             args: Vec::new(),
             assets: AssetStore::default(),
@@ -2849,6 +2999,12 @@ impl Session {
     /// Use a custom function for `open()`.
     pub fn with_opener(mut self, opener: fn(&str) -> bool) -> Self {
         self.opener = opener;
+        self
+    }
+
+    /// Use a custom function for `notify(title, body)`.
+    pub fn with_notifier(mut self, notifier: fn(&str, &str) -> bool) -> Self {
+        self.notifier = notifier;
         self
     }
 
@@ -3175,6 +3331,7 @@ impl Session {
             current_module: 0,
             call_depth: 0,
             opener: self.opener,
+            notifier: self.notifier,
             random,
             snapshots: None,
             assets: self.assets.clone(),
