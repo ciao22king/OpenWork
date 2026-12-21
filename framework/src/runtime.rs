@@ -132,6 +132,8 @@ pub struct Runtime {
     random_seed: Option<u64>,
     snapshots: Option<SnapshotContext>,
     assets: AssetStore,
+    permissions: Option<Permissions>,
+    secrets: HashMap<String, String>,
 }
 
 /// Files an app ships with itself, read through `asset_text`,
@@ -213,6 +215,240 @@ fn collect_asset_names(root: &Path, directory: &Path, names: &mut Vec<String>, d
     }
 }
 
+/// What an app may do, declared in `openwork.toml` under `[permissions]`
+/// and recorded in a compiled wrapper. A runtime without permissions
+/// (`None`, the legacy default) is unrestricted; a runtime with
+/// `Some(Permissions)` starts from deny-all and only the declared
+/// entries are allowed:
+///
+/// - `read` / `write`: path patterns such as `data/**`, `notes.txt`,
+///   `out/*.log` or `*`. Relative patterns resolve against the working
+///   directory. Assets are checked as `assets/<name>`.
+/// - `env`: environment variable names `env()` may read (`*` for all).
+/// - `secrets`: secret names `secret()` may read. Values are supplied
+///   by the host with [`Runtime::with_secrets`]; they are never part of
+///   the program or the wrapper.
+/// - `net`: host names the app declares it talks to. The `.ow`
+///   language has no network built-in yet, so this is a declaration
+///   shown at consent time, not an enforcement point.
+/// - `run`: whether `open()` may hand a path to the operating system,
+///   or the list of external commands the app declares.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Permissions {
+    pub read: Vec<String>,
+    pub write: Vec<String>,
+    pub env: Vec<String>,
+    pub net: Vec<String>,
+    pub secrets: Vec<String>,
+    pub run: RunPermission,
+}
+
+/// The `run` permission: no external commands, any, or a named list.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum RunPermission {
+    #[default]
+    Deny,
+    Allow,
+    Commands(Vec<String>),
+}
+
+impl Permissions {
+    fn allows_name(list: &[String], name: &str) -> bool {
+        list.iter().any(|entry| entry == "*" || entry == name)
+    }
+
+    pub fn allows_env(&self, name: &str) -> bool {
+        Self::allows_name(&self.env, name)
+    }
+
+    pub fn allows_secret(&self, name: &str) -> bool {
+        Self::allows_name(&self.secrets, name)
+    }
+
+    pub fn allows_open(&self) -> bool {
+        match &self.run {
+            RunPermission::Allow => true,
+            RunPermission::Commands(commands) => commands.iter().any(|c| c == "*" || c == "open"),
+            RunPermission::Deny => false,
+        }
+    }
+
+    pub fn allows_read(&self, path: &str) -> bool {
+        self.read.iter().any(|pattern| path_matches(pattern, path))
+    }
+
+    pub fn allows_write(&self, path: &str) -> bool {
+        self.write.iter().any(|pattern| path_matches(pattern, path))
+    }
+}
+
+/// Match a permission path pattern against a path the app asked for.
+/// Both sides are made absolute against the working directory and
+/// normalized lexically; when the target exists (or its parent does,
+/// for a file about to be written) it is canonicalized first, so a
+/// symlink inside an allowed folder cannot smuggle the app outside
+/// it. `**` matches any number of path segments, `*` and `?` match
+/// inside one segment, and a pattern ending in `/` means the folder
+/// and everything under it.
+fn path_matches(pattern: &str, path: &str) -> bool {
+    if pattern == "*" {
+        return true;
+    }
+    let pattern = pattern.replace('\\', "/");
+    let pattern = pattern
+        .strip_suffix('/')
+        .map(|p| format!("{p}/**"))
+        .unwrap_or(pattern);
+    let target = absolute_normalized(path);
+    // Canonicalize as much of the target as exists, so symlinks are
+    // resolved before the check instead of after it.
+    let target = canonical_prefix(&target);
+    let pattern_abs = absolute_pattern(&pattern);
+    let pattern_abs = canonical_pattern_prefix(&pattern_abs);
+    glob_match(&segments(&pattern_abs), &segments(&target))
+}
+
+fn segments(path: &str) -> Vec<&str> {
+    path.split('/').filter(|part| !part.is_empty()).collect()
+}
+
+fn absolute_normalized(path: &str) -> String {
+    let unified = path.replace('\\', "/");
+    let joined = if unified.starts_with('/') || is_windows_absolute(&unified) {
+        unified
+    } else {
+        let cwd = env::current_dir()
+            .map(|dir| dir.to_string_lossy().replace('\\', "/"))
+            .unwrap_or_else(|_| ".".to_owned());
+        format!("{cwd}/{unified}")
+    };
+    normalize_lexical(&joined)
+}
+
+fn absolute_pattern(pattern: &str) -> String {
+    if pattern.starts_with('/') || is_windows_absolute(pattern) {
+        normalize_lexical(pattern)
+    } else {
+        let cwd = env::current_dir()
+            .map(|dir| dir.to_string_lossy().replace('\\', "/"))
+            .unwrap_or_else(|_| ".".to_owned());
+        normalize_lexical(&format!("{cwd}/{pattern}"))
+    }
+}
+
+fn is_windows_absolute(path: &str) -> bool {
+    let bytes = path.as_bytes();
+    bytes.len() >= 3 && bytes[1] == b':' && bytes[2] == b'/'
+}
+
+fn normalize_lexical(path: &str) -> String {
+    let mut parts: Vec<&str> = Vec::new();
+    for part in path.split('/') {
+        match part {
+            "" | "." => {}
+            ".." => {
+                parts.pop();
+            }
+            other => parts.push(other),
+        }
+    }
+    format!("/{}", parts.join("/"))
+}
+
+/// Canonicalize the longest existing prefix of `path` and keep the
+/// rest lexical. On any failure the lexical path is returned.
+fn canonical_prefix(path: &str) -> String {
+    let mut current = PathBuf::from(path);
+    let mut rest: Vec<String> = Vec::new();
+    loop {
+        if let Ok(canonical) = std::fs::canonicalize(&current) {
+            let mut result = canonical.to_string_lossy().replace('\\', "/");
+            // macOS and some Windows paths canonicalize with a prefix
+            // the lexical side does not have; strip the verbatim one.
+            if let Some(stripped) = result.strip_prefix("//?/") {
+                result = format!("/{stripped}");
+            }
+            for part in rest.iter().rev() {
+                result.push('/');
+                result.push_str(part);
+            }
+            return normalize_lexical(&result);
+        }
+        match current.file_name() {
+            Some(name) => {
+                rest.push(name.to_string_lossy().into_owned());
+                if !current.pop() {
+                    return path.to_owned();
+                }
+            }
+            None => return path.to_owned(),
+        }
+    }
+}
+
+/// Canonicalize the static (non-glob) prefix of a pattern the same
+/// way, so `/tmp` patterns still match targets canonicalized through
+/// a symlinked `/tmp`.
+fn canonical_pattern_prefix(pattern: &str) -> String {
+    let parts = segments(pattern);
+    let static_count = parts
+        .iter()
+        .take_while(|part| !part.contains('*') && !part.contains('?'))
+        .count();
+    if static_count == 0 {
+        return pattern.to_owned();
+    }
+    let static_path = format!("/{}", parts[..static_count].join("/"));
+    let canonical = canonical_prefix(&static_path);
+    if static_count == parts.len() {
+        canonical
+    } else {
+        format!("{canonical}/{}", parts[static_count..].join("/"))
+    }
+}
+
+fn glob_match(pattern: &[&str], path: &[&str]) -> bool {
+    if pattern.is_empty() {
+        return path.is_empty();
+    }
+    if pattern[0] == "**" {
+        // `**` eats zero or more segments.
+        return (0..=path.len()).any(|skip| glob_match(&pattern[1..], &path[skip..]));
+    }
+    if path.is_empty() {
+        return false;
+    }
+    segment_match(pattern[0], path[0]) && glob_match(&pattern[1..], &path[1..])
+}
+
+fn segment_match(pattern: &str, text: &str) -> bool {
+    // Classic two-pointer wildcard match with `*` and `?`.
+    let pattern: Vec<char> = pattern.chars().collect();
+    let text: Vec<char> = text.chars().collect();
+    let (mut p, mut t) = (0usize, 0usize);
+    let (mut star, mut retry) = (usize::MAX, 0usize);
+    while t < text.len() {
+        if p < pattern.len() && (pattern[p] == '?' || pattern[p] == text[t]) {
+            p += 1;
+            t += 1;
+        } else if p < pattern.len() && pattern[p] == '*' {
+            star = p;
+            retry = t;
+            p += 1;
+        } else if star != usize::MAX {
+            p = star + 1;
+            retry += 1;
+            t = retry;
+        } else {
+            return false;
+        }
+    }
+    while p < pattern.len() && pattern[p] == '*' {
+        p += 1;
+    }
+    p == pattern.len()
+}
+
 /// Where `assert_snapshot` reads and writes, set by `ow test`: a
 /// `__snapshots__` folder next to the test file, one
 /// `<prefix>-<name>.snap` file per snapshot.
@@ -258,6 +494,8 @@ impl Runtime {
             random_seed: None,
             snapshots: None,
             assets: AssetStore::default(),
+            permissions: None,
+            secrets: HashMap::new(),
         }
     }
 
@@ -322,6 +560,23 @@ impl Runtime {
         self
     }
 
+    /// Restrict the program to the declared [`Permissions`]: `read`,
+    /// `write`, `env`, `open`, asset reads and `secret` are denied
+    /// unless declared. Without this the program is unrestricted
+    /// (the legacy behaviour for apps with no permission manifest).
+    pub fn with_permissions(mut self, permissions: Permissions) -> Self {
+        self.permissions = Some(permissions);
+        self
+    }
+
+    /// Supply secret values `secret(name)` may return. A name must
+    /// also be declared in the permissions to be readable; values
+    /// handed here are never printed by the runtime.
+    pub fn with_secrets(mut self, secrets: impl IntoIterator<Item = (String, String)>) -> Self {
+        self.secrets.extend(secrets);
+        self
+    }
+
     /// Run a compiled program. The program runs on a dedicated thread with a
     /// large stack (32 MiB), so deep `.ow` recursion reaches the call-depth
     /// limit and reports an error instead of overflowing the host thread's
@@ -374,6 +629,8 @@ impl Runtime {
             random: Random::new(self.random_seed),
             snapshots: self.snapshots.clone(),
             assets: self.assets.clone(),
+            permissions: self.permissions.clone(),
+            secrets: self.secrets.clone(),
         };
         run_module_top_levels(&mut engine, graph)
     }
@@ -400,6 +657,8 @@ impl Runtime {
             random: Random::new(self.random_seed),
             snapshots: self.snapshots.clone(),
             assets: self.assets.clone(),
+            permissions: self.permissions.clone(),
+            secrets: self.secrets.clone(),
         };
         run_module_top_levels(&mut engine, graph)?;
         let setup_output = String::from_utf8_lossy(engine.output).into_owned();
@@ -575,6 +834,8 @@ struct Engine<'a, 'input, W> {
     random: Random,
     snapshots: Option<SnapshotContext>,
     assets: AssetStore,
+    permissions: Option<Permissions>,
+    secrets: HashMap<String, String>,
 }
 
 /// A function body, shared between calls instead of cloned for each one.
@@ -1295,14 +1556,46 @@ impl<W: Write> Engine<'_, '_, W> {
             "cwd" => Ok(Value::String(current_dir())),
             "env" => {
                 let key = self.text_argument(&arguments[0], line, name)?;
+                if let Some(permissions) = &self.permissions {
+                    if !permissions.allows_env(&key) {
+                        return Err(permission_error(line, "env", &key));
+                    }
+                }
                 Ok(Value::String(env::var(&key).unwrap_or_default()))
+            }
+            "secret" => {
+                let key = self.text_argument(&arguments[0], line, name)?;
+                match &self.permissions {
+                    Some(permissions) if !permissions.allows_secret(&key) => {
+                        Err(permission_error(line, "secrets", &key))
+                    }
+                    _ => match self.secrets.get(&key) {
+                        Some(value) => Ok(Value::String(value.clone())),
+                        None => Err(Error::new(
+                            line,
+                            format!(
+                                "secret `{key}` is not set for this app: set it with `ow secret set <app> {key}`"
+                            ),
+                        )),
+                    },
+                }
             }
             "open" => {
                 let path = self.text_argument(&arguments[0], line, name)?;
+                if let Some(permissions) = &self.permissions {
+                    if !permissions.allows_open() {
+                        return Err(permission_error(line, "run", "open"));
+                    }
+                }
                 Ok(Value::Boolean((self.opener)(&path)))
             }
             "read" => {
                 let path = self.text_argument(&arguments[0], line, name)?;
+                if let Some(permissions) = &self.permissions {
+                    if !permissions.allows_read(&path) {
+                        return Err(permission_error(line, "read", &path));
+                    }
+                }
                 match std::fs::read_to_string(&path) {
                     Ok(contents) => Ok(Value::String(contents)),
                     Err(error) => Err(Error::new(
@@ -1313,6 +1606,7 @@ impl<W: Write> Engine<'_, '_, W> {
             }
             "asset_text" => {
                 let name = self.text_argument(&arguments[0], line, name)?;
+                self.check_asset_permission(&name, line)?;
                 let bytes = self
                     .assets
                     .read(&name)
@@ -1326,6 +1620,7 @@ impl<W: Write> Engine<'_, '_, W> {
             }
             "asset_bytes" => {
                 let name = self.text_argument(&arguments[0], line, name)?;
+                self.check_asset_permission(&name, line)?;
                 let bytes = self
                     .assets
                     .read(&name)
@@ -1337,9 +1632,16 @@ impl<W: Write> Engine<'_, '_, W> {
                         .collect(),
                 ))
             }
-            "assets" => Ok(Value::List(
-                self.assets.list().into_iter().map(Value::String).collect(),
-            )),
+            "assets" => {
+                if let Some(permissions) = &self.permissions {
+                    if !permissions.allows_read("assets") {
+                        return Err(permission_error(line, "read", "assets/**"));
+                    }
+                }
+                Ok(Value::List(
+                    self.assets.list().into_iter().map(Value::String).collect(),
+                ))
+            }
             "split" => {
                 let text = self.text_argument(&arguments[0], line, name)?;
                 if arguments.len() == 1 {
@@ -1476,6 +1778,11 @@ impl<W: Write> Engine<'_, '_, W> {
             }
             "write" | "append_text" => {
                 let path = self.text_argument(&arguments[0], line, name)?;
+                if let Some(permissions) = &self.permissions {
+                    if !permissions.allows_write(&path) {
+                        return Err(permission_error(line, "write", &path));
+                    }
+                }
                 let text = self.text_argument(&arguments[1], line, name)?;
                 write_text_file(&path, &text, name == "append_text", line)
                     .map(|bytes| Value::Number(bytes as f64))
@@ -1816,6 +2123,16 @@ impl<W: Write> Engine<'_, '_, W> {
             Flow::Return(value) => Ok(value.unwrap_or(Value::Number(0.0))),
             Flow::None | Flow::Continue | Flow::Break => Ok(Value::Number(0.0)),
         }
+    }
+
+    fn check_asset_permission(&self, name: &str, line: usize) -> Result<(), Error> {
+        if let Some(permissions) = &self.permissions {
+            let path = format!("assets/{name}");
+            if !permissions.allows_read(&path) {
+                return Err(permission_error(line, "read", &path));
+            }
+        }
+        Ok(())
     }
 
     fn text_argument(
@@ -2173,6 +2490,15 @@ fn spawn_opener(program: &str, path: &str) -> bool {
 /// Largest text `write` and `append_text` accept, matching `repeat`.
 const MAX_WRITE_LENGTH: usize = 10_000_000;
 
+fn permission_error(line: usize, permission: &str, what: &str) -> Error {
+    Error::new(
+        line,
+        format!(
+            "permission denied: `{permission}` access to `{what}` is not declared in the app permissions (openwork.toml [permissions])"
+        ),
+    )
+}
+
 /// Write text to a file, creating or replacing it, or appending to it.
 /// Parent folders are not created: a missing folder is an error the
 /// program can catch, not a surprise directory tree.
@@ -2457,6 +2783,8 @@ pub struct Session {
     random: Random,
     args: Vec<String>,
     assets: AssetStore,
+    permissions: Option<Permissions>,
+    secrets: HashMap<String, String>,
 }
 
 impl Session {
@@ -2473,6 +2801,8 @@ impl Session {
             random: Random::new(None),
             args: Vec::new(),
             assets: AssetStore::default(),
+            permissions: None,
+            secrets: HashMap::new(),
         };
         session.reset_modules();
         session
@@ -2519,6 +2849,19 @@ impl Session {
     /// Use a custom function for `open()`.
     pub fn with_opener(mut self, opener: fn(&str) -> bool) -> Self {
         self.opener = opener;
+        self
+    }
+
+    /// Restrict the session to the declared [`Permissions`], as
+    /// [`Runtime::with_permissions`] does for a whole program.
+    pub fn with_permissions(mut self, permissions: Permissions) -> Self {
+        self.permissions = Some(permissions);
+        self
+    }
+
+    /// Supply secret values `secret(name)` may return.
+    pub fn with_secrets(mut self, secrets: impl IntoIterator<Item = (String, String)>) -> Self {
+        self.secrets.extend(secrets);
         self
     }
 
@@ -2835,6 +3178,8 @@ impl Session {
             random,
             snapshots: None,
             assets: self.assets.clone(),
+            permissions: self.permissions.clone(),
+            secrets: self.secrets.clone(),
         };
         let result = run(&mut engine);
         self.modules = engine.modules;

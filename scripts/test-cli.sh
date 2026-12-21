@@ -583,4 +583,49 @@ if command -v python3 >/dev/null 2>&1; then
   grep -qx 'py data' single/pyalone/run.txt || fail "embedded python data missing"
 fi
 
+# Trust: permissions, consent, secrets and secret scanning.
+mkdir -p trust/demo/data trust/home trust/out
+printf '%s\n' 'print read("data/note.txt")' 'print secret("API_KEY")' >trust/demo/main.ow
+printf 'hello-data' >trust/demo/data/note.txt
+printf '%s\n' '[permissions]' 'read = ["data/**"]' 'secrets = ["API_KEY"]' >trust/demo/openwork.toml
+printf 'value-123\n' | HOME="$PWD/trust/home" OW_SECRET_BACKEND=file "$OW" secret set demo API_KEY >trust-set.txt 2>trust-set.err ||
+  fail "secret set"
+grep -q 'unencrypted' trust-set.err || fail "file fallback is not declared"
+HOME="$PWD/trust/home" OW_SECRET_BACKEND=file "$OW" secret list demo >trust-list.txt ||
+  fail "secret list"
+grep -qx 'API_KEY' trust-list.txt || fail "secret list wrong"
+if grep -q 'value-123' trust-list.txt; then fail "secret list shows the value"; fi
+HOME="$PWD/trust/home" "$OW" compile trust/demo -o trust/out/demo.ow >trust-compile.txt ||
+  fail "compile app with permissions"
+grep -q 'let permissions = ' trust/out/demo.ow || fail "permissions not recorded in wrapper"
+if grep -q 'value-123' trust/out/demo.ow; then fail "secret embedded in wrapper"; fi
+mkdir -p trust/out/data
+printf 'hello-data' >trust/out/data/note.txt
+if HOME="$PWD/trust/home" OW_SECRET_BACKEND=file "$OW" run trust/out/demo.ow </dev/null >/dev/null 2>trust-refused.err; then
+  fail "compiled app runs without consent"
+fi
+grep -q 'consent' trust-refused.err || fail "consent refusal is not clear"
+HOME="$PWD/trust/home" OW_SECRET_BACKEND=file "$OW" run --yes trust/out/demo.ow >trust-run.txt ||
+  fail "run with --yes"
+grep -qx 'hello-data' trust-run.txt || fail "declared read did not work"
+grep -qx 'value-123' trust-run.txt || fail "secret was not injected"
+HOME="$PWD/trust/home" OW_SECRET_BACKEND=file "$OW" run trust/out/demo.ow >trust-remembered.txt ||
+  fail "remembered consent does not run"
+HOME="$PWD/trust/home" "$OW" info trust/out/demo.ow >trust-info.txt || fail "info with permissions"
+grep -q 'secrets:       API_KEY' trust-info.txt || fail "info does not show permissions"
+# Secret scan: redacted findings, exit 1, strict compile refuses.
+mkdir -p trust/leaky
+printf '%s\n' 'let k = "ghp_0123456789abcdefghij0123456789"' 'print k' >trust/leaky/main.ow
+if "$OW" scan trust/leaky >trust-scan.txt 2>trust-scan.err; then
+  fail "scan of leaky project succeeds"
+fi
+grep -q 'github-token' trust-scan.err || fail "scan does not name the rule"
+if grep -q 'ghp_0123' trust-scan.err; then fail "scan prints the secret value"; fi
+if "$OW" compile trust/leaky -o trust/out/leaky.ow --strict-secrets >/dev/null 2>trust-strict.err; then
+  fail "strict compile of leaky project succeeds"
+fi
+grep -q 'strict-secrets' trust-strict.err || fail "strict refusal is not clear"
+"$OW" scan trust/demo >trust-clean.txt || fail "scan of clean project fails"
+grep -q 'No likely secrets' trust-clean.txt || fail "clean scan output wrong"
+
 echo "All CLI checks passed."

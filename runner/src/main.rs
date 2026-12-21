@@ -11,6 +11,7 @@ mod certificate;
 mod deps;
 mod dev;
 mod embed;
+mod trust;
 // FFI calls into the Go translator live in this module.
 #[allow(unsafe_code)]
 mod translator;
@@ -314,6 +315,9 @@ fn execute(args: &[String]) -> Result<i32, String> {
             run_command(std::slice::from_ref(path))
         }
         [command, rest @ ..] if command == "compile" => compile_command(rest),
+        [command, rest @ ..] if command == "scan" => trust::scan_command(rest),
+        [command, rest @ ..] if command == "secret" => trust::secret_command(rest),
+        [command, rest @ ..] if command == "trust" => trust::trust_command(rest),
         _ => Err(
             "usage: ow <run|check|verify> <file.ow> [-- <app arguments>]\n\
              \u{20}      ow run - [-- <app arguments>]\n\
@@ -324,7 +328,10 @@ fn execute(args: &[String]) -> Result<i32, String> {
              \u{20}      ow verify <file.ow>...\n\
              \u{20}      ow info <file.ow>...\n\
              \u{20}      ow languages [--json]\n\
-             \u{20}      ow compile <directory> [-o <output.ow>] [--force] [--no-embed]"
+             \u{20}      ow compile <directory> [-o <output.ow>] [--force] [--no-embed] [--strict-secrets]\n\
+             \u{20}      ow scan [file|folder] [--json]\n\
+             \u{20}      ow secret <set|list|remove> <app> [NAME]\n\
+             \u{20}      ow trust <list|forget <app>>"
                 .to_owned(),
         ),
     }
@@ -1589,7 +1596,7 @@ fn info_one_json(path: &str) -> Result<String, String> {
     let resolved_path: String = if Path::new(path).is_dir() {
         let ow = Path::new(path).with_extension("ow");
         if !ow.exists() {
-            compile_directory(path, Some(&ow.to_string_lossy()), false, true)?;
+            compile_directory(path, Some(&ow.to_string_lossy()), false, true, false)?;
         }
         ow.to_string_lossy().into_owned()
     } else {
@@ -1745,6 +1752,11 @@ fn info_one_json(path: &str) -> Result<String, String> {
                 .unwrap_or("")
         )
     ));
+    let permissions_json = match trust::wrapper_permissions(&source_text) {
+        Ok(Some(permissions)) => trust::permissions_to_json(&permissions),
+        _ => "null".to_owned(),
+    };
+    out.push_str(&format!("\"permissions\": {},", permissions_json));
     out.push_str(&format!("\"status\": \"{}\"", json_escape(status)));
     out.push('}');
     Ok(out)
@@ -1770,16 +1782,19 @@ fn completions_command(shell: &str) -> Result<i32, String> {
 const BASH_COMPLETION: &str = r#"# bash completion for ow
 _ow() {
   local cur="${COMP_WORDS[COMP_CWORD]}"
-  local commands="run test repl check verify info new compile fmt clean install installed uninstall launch completions languages doctor"
+  local commands="run test repl check verify info new compile fmt clean install installed uninstall launch completions languages doctor scan secret trust"
   if [[ $COMP_CWORD -eq 1 ]]; then
     COMPREPLY=( $(compgen -W "$commands --version --help" -- "$cur") )
     return 0
   fi
   case "${COMP_WORDS[1]}" in
-    run) COMPREPLY=( $(compgen -W "--time --list --show-command --watch --no-deps --offline --help" -- "$cur") ) ;;
+    run) COMPREPLY=( $(compgen -W "--time --list --show-command --watch --no-deps --offline --yes --deny --help" -- "$cur") ) ;;
     test) COMPREPLY=( $(compgen -W "-u --update-snapshots --verbose --json --help" -- "$cur") ) ;;
     repl) COMPREPLY=( $(compgen -W "--help" -- "$cur") ) ;;
-    compile) COMPREPLY=( $(compgen -W "-o --force --no-embed --help" -- "$cur") ) ;;
+    compile) COMPREPLY=( $(compgen -W "-o --force --no-embed --strict-secrets --help" -- "$cur") ) ;;
+    scan) COMPREPLY=( $(compgen -W "--json --help" -- "$cur") ) ;;
+    secret) COMPREPLY=( $(compgen -W "set list remove --help" -- "$cur") ) ;;
+    trust) COMPREPLY=( $(compgen -W "list forget --help" -- "$cur") ) ;;
     info|verify|check|fmt) COMPREPLY=( $(compgen -W "--json --help" -- "$cur") ) ;;
     doctor) COMPREPLY=( $(compgen -W "--json --lang --allow-missing --help" -- "$cur") ) ;;
     languages) COMPREPLY=( $(compgen -W "--json --wide --help" -- "$cur") ) ;;
@@ -1812,6 +1827,9 @@ _ow() {
     'completions:Print completion script'
     'languages:List languages'
     'doctor:Check tools'
+    'scan:Scan for likely secrets'
+    'secret:Manage per-app secrets'
+    'trust:Permission decisions'
   )
   _describe 'command' commands
 }
@@ -1820,13 +1838,16 @@ compdef _ow ow
 
 const FISH_COMPLETION: &str = r#"# fish completion for ow
 complete -c ow -f
-complete -c ow -n '__fish_use_subcommand' -a 'run test repl check verify info new compile fmt clean install installed uninstall launch completions languages doctor'
-complete -c ow -n '__fish_seen_subcommand_from run' -l time -l list -l show-command -l watch -l no-deps -l offline
+complete -c ow -n '__fish_use_subcommand' -a 'run test repl check verify info new compile fmt clean install installed uninstall launch completions languages doctor scan secret trust'
+complete -c ow -n '__fish_seen_subcommand_from run' -l time -l list -l show-command -l watch -l no-deps -l offline -l yes -l deny
 complete -c ow -n '__fish_seen_subcommand_from test' -s u -l update-snapshots -l verbose -l json
 complete -c ow -n '__fish_seen_subcommand_from info verify check fmt' -l json
 complete -c ow -n '__fish_seen_subcommand_from doctor' -l json -l lang -l allow-missing
 complete -c ow -n '__fish_seen_subcommand_from languages' -l json -l wide
-complete -c ow -n '__fish_seen_subcommand_from compile' -s o -l force -l no-embed
+complete -c ow -n '__fish_seen_subcommand_from compile' -s o -l force -l no-embed -l strict-secrets
+complete -c ow -n '__fish_seen_subcommand_from scan' -l json
+complete -c ow -n '__fish_seen_subcommand_from secret' -a 'set list remove'
+complete -c ow -n '__fish_seen_subcommand_from trust' -a 'list forget'
 complete -c ow -n '__fish_seen_subcommand_from install' -l list -l upgrade
 complete -c ow -n '__fish_seen_subcommand_from completions' -a 'bash zsh fish'
 "#;
@@ -3212,7 +3233,13 @@ fn run_compiled_assets(
     // `StdoutLock` cannot be sent to another thread. `Stdout` itself can;
     // it takes the lock again on every flush.
     let mut output = io::BufWriter::new(io::stdout());
-    let mut runtime = openwork_framework::Runtime::default().with_assets(assets);
+    let app_trust = trust::current();
+    let mut runtime = openwork_framework::Runtime::default()
+        .with_assets(assets)
+        .with_secrets(app_trust.secrets);
+    if let Some(permissions) = app_trust.permissions {
+        runtime = runtime.with_permissions(permissions);
+    }
     if let Some(dir) = asset_dir {
         runtime = runtime.with_asset_dir(dir);
     }
@@ -3309,6 +3336,8 @@ struct RunOptions {
     watch: bool,
     no_deps: bool,
     offline: bool,
+    yes: bool,
+    deny: bool,
 }
 
 /// Parse `ow run` options. The four flags can come in any order, before or
@@ -3320,6 +3349,8 @@ fn parse_run_options(args: &[String]) -> Result<RunOptions, String> {
     let mut watch = false;
     let mut no_deps = false;
     let mut offline = false;
+    let mut yes = false;
+    let mut deny = false;
     let mut path: Option<String> = None;
     let mut arguments: Vec<String> = Vec::new();
     let mut after_separator = false;
@@ -3367,9 +3398,21 @@ fn parse_run_options(args: &[String]) -> Result<RunOptions, String> {
                     "`--offline` is given more than once: keep one copy and run again".to_owned(),
                 )
             }
+            "--yes" if !yes => yes = true,
+            "--yes" => {
+                return Err(
+                    "`--yes` is given more than once: keep one copy and run again".to_owned(),
+                )
+            }
+            "--deny" if !deny => deny = true,
+            "--deny" => {
+                return Err(
+                    "`--deny` is given more than once: keep one copy and run again".to_owned(),
+                )
+            }
             // `-` alone means standard input, so it is a path and not a flag.
             flag if flag.starts_with('-') && flag != "-" => {
-                return Err(user_error("run", &format!("unknown option `{flag}` for `run`"), "known options are --time, --list, --show-command, --watch, --no-deps and --offline; app arguments go after `--`. Run `ow --help`"));
+                return Err(user_error("run", &format!("unknown option `{flag}` for `run`"), "known options are --time, --list, --show-command, --watch, --no-deps, --offline, --yes and --deny; app arguments go after `--`. Run `ow --help`"));
             }
             other => {
                 if let Some(existing) = &path {
@@ -3400,6 +3443,9 @@ fn parse_run_options(args: &[String]) -> Result<RunOptions, String> {
                 .to_owned(),
         );
     }
+    if yes && deny {
+        return Err("`--yes` and `--deny` disagree: keep one of them and run again".to_owned());
+    }
     if no_deps && offline {
         return Err(
             "`--no-deps` and `--offline` disagree: keep one of them and run again".to_owned(),
@@ -3414,6 +3460,8 @@ fn parse_run_options(args: &[String]) -> Result<RunOptions, String> {
         watch,
         no_deps,
         offline,
+        yes,
+        deny,
     })
 }
 
@@ -3423,6 +3471,7 @@ fn run_command(args: &[String]) -> Result<i32, String> {
         SHOW_COMMAND.store(true, Ordering::Relaxed);
     }
     deps::set_run_flags(options.no_deps, options.offline);
+    trust::set_run_flags(options.yes, options.deny);
     if options.path == "-" {
         return run_standard_input(&options.arguments, options.timed);
     }
@@ -3504,7 +3553,7 @@ fn run_file(path: &str, args: &[String], timed: bool, list: bool) -> Result<i32,
     let resolved_path: String = if Path::new(path).is_dir() {
         let ow = Path::new(path).with_extension("ow");
         if !ow.exists() {
-            compile_directory(path, Some(&ow.to_string_lossy()), false, true)?;
+            compile_directory(path, Some(&ow.to_string_lossy()), false, true, false)?;
         }
         ow.to_string_lossy().into_owned()
     } else {
@@ -3537,6 +3586,43 @@ fn run_file(path: &str, args: &[String], timed: bool, list: bool) -> Result<i32,
                     ));
                     }
                 }
+            }
+        }
+    }
+    // Trust gate. A compiled app that declares permissions needs
+    // consent for this exact wrapper plus permission set before
+    // anything runs, and its declared secrets are loaded from the
+    // vault. A plain .ow source with an openwork.toml next to it is
+    // the developer's own app: permissions are enforced and secrets
+    // injected, but no consent prompt. No manifest anywhere is the
+    // legacy unrestricted behaviour.
+    trust::set_current(trust::AppTrust::default());
+    if !list {
+        if let Some((project, language, _entry, _dir, _kind)) = &meta {
+            if let Some(permissions) =
+                trust::wrapper_permissions(&source).map_err(user_error_message)?
+            {
+                trust::ensure_consent(project, language, &source, &permissions)?;
+                let secrets = trust::load_declared_secrets(project, &permissions);
+                if language != "openwork" {
+                    trust::prepare_child_env(&permissions, &secrets);
+                }
+                trust::set_current(trust::AppTrust {
+                    permissions: Some(permissions),
+                    secrets,
+                });
+            }
+        } else if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
+            if let Some(permissions) = trust::load_manifest(parent).map_err(user_error_message)? {
+                let app = path
+                    .file_stem()
+                    .map(|stem| stem.to_string_lossy().into_owned())
+                    .unwrap_or_default();
+                let secrets = trust::load_declared_secrets(&app, &permissions);
+                trust::set_current(trust::AppTrust {
+                    permissions: Some(permissions),
+                    secrets,
+                });
             }
         }
     }
@@ -7467,6 +7553,7 @@ fn compile_command(args: &[String]) -> Result<i32, String> {
     let mut output: Option<String> = None;
     let mut force = false;
     let mut embed = true;
+    let mut strict_secrets = false;
     let mut index = 0;
     while index < args.len() {
         match args[index].as_str() {
@@ -7477,6 +7564,10 @@ fn compile_command(args: &[String]) -> Result<i32, String> {
             "--no-embed" if embed => embed = false,
             "--no-embed" => {
                 return Err("`--no-embed` is given more than once: keep one copy".to_owned())
+            }
+            "--strict-secrets" if !strict_secrets => strict_secrets = true,
+            "--strict-secrets" => {
+                return Err("`--strict-secrets` is given more than once: keep one copy".to_owned())
             }
             "-o" => {
                 if output.is_some() {
@@ -7492,7 +7583,7 @@ fn compile_command(args: &[String]) -> Result<i32, String> {
                 return Err(user_error(
                     "compile",
                     &format!("unknown option `{flag}` for `compile`"),
-                    "known options are -o, --force and --no-embed. Run `ow compile --help`",
+                    "known options are -o, --force, --no-embed and --strict-secrets. Run `ow compile --help`",
                 ));
             }
             other => {
@@ -7511,7 +7602,7 @@ fn compile_command(args: &[String]) -> Result<i32, String> {
     let Some(directory) = directory else {
         return Err("`compile` needs a project folder: use `ow compile demo`".to_owned());
     };
-    compile_directory(&directory, output.as_deref(), force, embed)
+    compile_directory(&directory, output.as_deref(), force, embed, strict_secrets)
 }
 
 fn compile_directory(
@@ -7519,6 +7610,7 @@ fn compile_directory(
     output: Option<&str>,
     force: bool,
     embed: bool,
+    strict_secrets: bool,
 ) -> Result<i32, String> {
     let directory = Path::new(directory);
     let project = project_name(directory)?.to_string_lossy().into_owned();
@@ -7571,6 +7663,49 @@ fn compile_directory(
                 }
             }
         }
+    }
+    // Record the permission manifest in the wrapper, covered by the
+    // certificate: the first run asks consent for exactly this set,
+    // and the .ow built-ins enforce it.
+    let manifest = trust::load_manifest(directory).map_err(user_error_message)?;
+    if let Some(permissions) = &manifest {
+        if !generated.contains("let permissions = ") {
+            let line = format!(
+                "let permissions = {}\n",
+                quote_wrapper(&trust::permissions_to_json(permissions))
+            );
+            let anchor = if generated.contains("let dependencies = ") {
+                "let dependencies = "
+            } else if generated.contains("let kind = ") {
+                "let kind = "
+            } else {
+                "let language = "
+            };
+            if let Some(position) = generated.find(anchor) {
+                if let Some(line_end) = generated[position..].find('\n') {
+                    generated.insert_str(position + line_end + 1, &line);
+                }
+            }
+        }
+    }
+    // Secret scan of the project being compiled: findings are
+    // warnings with values redacted, and `--strict-secrets` turns
+    // them into a failed compile before anything is written. A
+    // secret baked into a single-file app ships to every recipient.
+    let findings = trust::scan_path(directory).map_err(user_error_message)?;
+    if !findings.is_empty() {
+        trust::print_findings(&findings, false);
+        if strict_secrets {
+            return Err(user_error_message(format!(
+                "compile refused by --strict-secrets: {} likely secret(s) in {}; move them to `ow secret set` or mark false positives with `ow:allow-secret`",
+                findings.len(),
+                directory.display()
+            )));
+        }
+        note(format_args!(
+            "ow: warning: {} likely secret(s) in this project (values redacted above); they would ship inside the app. Use `ow scan` to check, `--strict-secrets` to block",
+            findings.len()
+        ));
     }
     // Embed the project in the wrapper: the single file then runs on
     // its own, with no project folder next to it. `--no-embed` keeps
@@ -7815,7 +7950,7 @@ fn info_one(path: &str) -> Result<String, String> {
     let resolved_path: String = if Path::new(path).is_dir() {
         let ow = Path::new(path).with_extension("ow");
         if !ow.exists() {
-            compile_directory(path, Some(&ow.to_string_lossy()), false, true)?;
+            compile_directory(path, Some(&ow.to_string_lossy()), false, true, false)?;
         }
         ow.to_string_lossy().into_owned()
     } else {
@@ -7883,6 +8018,20 @@ fn info_one(path: &str) -> Result<String, String> {
                 }
             }
         }
+    }
+    match trust::wrapper_permissions(&source_text) {
+        Ok(Some(permissions)) => {
+            text.push_str("permissions:\n");
+            for line in trust::describe_permissions(&permissions) {
+                text.push_str(&format!("  {line}\n"));
+            }
+        }
+        Ok(None) => {
+            if parse_wrapper_meta(&source_text).is_some() {
+                text.push_str("permissions: none declared (legacy unrestricted app)\n");
+            }
+        }
+        Err(message) => text.push_str(&format!("permissions: invalid ({message})\n")),
     }
     if let Some(bundle) = &bundle {
         text.push_str(&format!(
@@ -8483,7 +8632,7 @@ fn escape_json(value: &str) -> String {
 fn print_command_help(command: &str) {
     let text = match command {
         "run" => {
-            "ow run <file.ow> [--time] [--list] [--show-command] [--watch] [--no-deps|--offline] [-- <app arguments>]\n\
+            "ow run <file.ow> [--time] [--list] [--show-command] [--watch] [--no-deps|--offline] [--yes|--deny] [-- <app arguments>]\n\
              \n\
              Run an app. A wrapper file runs the project it points to; any other file runs on\n\
              its own. `ow run -` reads the app from standard input.\n\
@@ -8496,11 +8645,17 @@ fn print_command_help(command: &str) {
              --watch         Rerun when the app or a file it uses changes; Ctrl-C stops\n\
              --no-deps       Do not prepare Python/JavaScript dependencies\n\
              --offline       Only reuse prepared dependencies (OW_OFFLINE=1 works too)\n\
+             --yes           Allow the app its declared permissions and remember it\n\
+             --deny          Refuse the app its declared permissions for this run\n\
              \n\
              The options can come in any order, and app arguments go after `--`.\n\
              Python projects (PEP 723 metadata, requirements.txt, pyproject.toml) and\n\
              JavaScript projects (package.json) get their dependencies installed once\n\
              into an isolated cache environment and reused; see docs/dependencies.md.\n\
+             An app that declares [permissions] in openwork.toml asks consent on its\n\
+             first compiled run and remembers the decision for that exact app and\n\
+             permission set; see docs/trust.md. Declared secrets are loaded from the\n\
+             vault (`ow secret set <app> NAME`).\n\
              With --watch, a plain .ow app reruns when it or an imported module changes;\n\
              a wrapper reruns when its project sources change. Errors do not stop the\n\
              watcher: fix the file and it runs again.\n\
@@ -8590,7 +8745,7 @@ fn print_command_help(command: &str) {
              ow new demo --lang rust --kind gui\n"
         }
         "compile" => {
-            "ow compile <folder> [-o <file.ow>] [--force] [--no-embed]\n\
+            "ow compile <folder> [-o <file.ow>] [--force] [--no-embed] [--strict-secrets]\n\
              \n\
              Compile a project folder into a single `.ow` file with the project\n\
              embedded in it, and write `certificate.json`. The file runs on its own:\n\
@@ -8601,6 +8756,10 @@ fn print_command_help(command: &str) {
              -o <file.ow>  Write the app here instead of next to the folder\n\
              --force       Replace an existing app and certificate\n\
              --no-embed    Old wrapper that references the project folder\n\
+             --strict-secrets  Fail when the secret scan finds likely secrets\n\
+             \n\
+             The [permissions] section of openwork.toml is recorded in the wrapper,\n\
+             and the project is scanned for likely secrets (values redacted).\n\
              \n\
              Example:\n\
              ow compile demo -o demo.ow\n"
@@ -8695,6 +8854,43 @@ fn print_command_help(command: &str) {
              Example:\n\
              ow clean --dry-run\n"
         }
+        "scan" => {
+            "ow scan [file|folder] [--json]\n\
+             \n\
+             Scan for likely secrets: known token shapes (AWS, GitHub, OpenAI-style\n\
+             sk- keys, Slack, Google, JWT, private keys, passwords in URLs) and\n\
+             hard-coded password/secret assignments. Values are always redacted.\n\
+             A .env file is reported by key name only. Mark a false positive with\n\
+             `ow:allow-secret` on the line, or list paths in .owignore-secrets.\n\
+             Exit code 1 when anything is found, so CI can gate on it.\n\
+             \n\
+             Example:\n\
+             ow scan\n\
+             ow scan demo --json\n"
+        }
+        "secret" => {
+            "ow secret set <app> <NAME>\n\
+             ow secret list <app>\n\
+             ow secret remove <app> <NAME>\n\
+             \n\
+             Per-app secrets, declared under [permissions] secrets in openwork.toml\n\
+             and read with secret(\"NAME\") in .ow or as an environment variable in\n\
+             other languages. `set` reads the value from a hidden prompt, or from\n\
+             stdin when piped; never from the command line. Values live in the OS\n\
+             keychain when available, else in ~/.openwork/secrets (mode 0600,\n\
+             unencrypted, and the command says so). `list` shows names only.\n\
+             \n\
+             Example:\n\
+             ow secret set demo API_KEY\n\
+             ow secret list demo\n"
+        }
+        "trust" => {
+            "ow trust list\n\
+             ow trust forget <app>\n\
+             \n\
+             Remembered permission decisions for compiled apps. `forget` makes the\n\
+             next run ask consent again.\n"
+        }
         _ => "",
     };
     if text.is_empty() {
@@ -8738,6 +8934,9 @@ USAGE:\n\
   ow search <word>                      Search package names and descriptions\n\
   ow update-check                       Check for a newer ow version\n\
   ow doctor [--json] [--lang <language>] Check every language tool, version and install steps\n\
+  ow scan [file|folder] [--json]        Scan for likely secrets (values redacted)\n\
+  ow secret <set|list|remove> <app> [NAME] Manage per-app secrets\n\
+  ow trust <list|forget <app>>          Remembered permission decisions\n\
   ow register                           Install the .ow file association for the current user\n\
   ow unregister                         Remove the .ow file association\n\
   ow service <subcommand>               Manage the background daemon (install, uninstall, start, stop, restart, status, run)\n\
@@ -8754,6 +8953,8 @@ OPTIONS:\n\
   --watch       Rerun `ow run` when the app or a file it uses changes\n\
   --no-deps     Do not prepare Python/JavaScript dependencies\n\
   --offline     Only reuse prepared dependencies (no downloads)\n\
+  --yes         Allow declared permissions and remember the decision\n\
+  --deny        Refuse declared permissions for this run\n\
 \n\
 The `run` options can come in any order, before or after the file, and\n\
 `--show-command` can be used together with `--time`, `--list` and `--watch`. App\n\
@@ -9761,6 +9962,8 @@ mod tests {
                 watch: true,
                 no_deps: false,
                 offline: false,
+                yes: false,
+                deny: false,
             }
         );
         // Flags after the file work the same way.

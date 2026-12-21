@@ -310,7 +310,24 @@ files of every supported language (`.py`, `.js`, `.ts`, `.rb`, `.pl`, `.php`,
 name, its language, the startup file, and the list of files. It does not
 rewrite or translate your code, so you keep
 coding normally with your own language and tools. See
-[docs/single-file.md](docs/single-file.md). For a
+[docs/single-file.md](docs/single-file.md).
+
+Apps can declare permissions and secrets in `openwork.toml`
+(`[permissions] read/write/env/net/secrets/run`). `ow compile` records
+the manifest in the wrapper, the first run of a compiled app asks
+consent for that exact app and permission set and remembers the
+decision, and the `.ow` built-ins (`read`, `write`, `env`, `open`,
+assets, `secret`) enforce it; other languages only inherit the
+declared environment variables and secrets, with no OS sandbox, and
+the consent prompt says so. Secret values live in the OS keychain
+when available (`ow secret set <app> NAME`, hidden prompt or stdin),
+else in a mode-0600 file that the command warns is unencrypted, and
+are injected as `secret("NAME")` in `.ow` or as environment
+variables elsewhere, never embedded in the app. `ow scan` finds
+likely secrets with values redacted (known token shapes, private
+keys, hard-coded assignments, `.env` by key name), `ow compile`
+warns automatically, and `--strict-secrets` blocks the compile. See
+[docs/trust.md](docs/trust.md). For a
 Python project it chooses `main.py`, then `__main__.py`, then the only `.py`
 file; for JavaScript it chooses `main.js`, then `index.js`, then `app.js`, then
 the only `.js` file; for Ruby it chooses `main.rb`, then `app.rb`, then the

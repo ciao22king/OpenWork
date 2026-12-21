@@ -1542,8 +1542,10 @@ fn binary_operator(kind: &TokenKind) -> Option<(BinaryOperator, u8)> {
 fn builtin_arity(name: &str, count: usize) -> Option<(&'static str, bool)> {
     let (expected, allowed) = match name {
         "arg" | "len" | "str" | "num" | "upper" | "lower" | "trim" | "abs" | "sqrt" | "env"
-        | "open" | "read" | "asset_text" | "asset_bytes" | "keys" | "values" | "sort"
-        | "reverse" | "json_parse" | "format_date" | "format_time" => ("1 argument", count == 1),
+        | "open" | "read" | "secret" | "asset_text" | "asset_bytes" | "keys" | "values"
+        | "sort" | "reverse" | "json_parse" | "format_date" | "format_time" => {
+            ("1 argument", count == 1)
+        }
         "contains" | "starts" | "ends" | "min" | "max" | "index" | "repeat" | "pow" | "append"
         | "gcd" | "lcm" | "join" | "has" | "remove" | "merge" | "write" | "append_text"
         | "random_int" => ("2 arguments", count == 2),
