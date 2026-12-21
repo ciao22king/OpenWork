@@ -18,6 +18,8 @@ See [docs/install.md](docs/install.md) for install instructions.
 - [`go/`](go): the translator. It scans a project with goroutines and builds
   the `.ow` wrapper.
 - [`examples/`](examples): runnable `.ow` programs.
+- [`editors/vscode/`](editors/vscode): the VS Code extension for `.ow`
+  files.
 
 ## Build and test
 
@@ -39,6 +41,18 @@ CI workflow runs it on Linux, macOS, and Windows.
 
 Go is needed only for the build. `runner/build.rs` builds the translator and
 links it into the `ow` binary, so `ow compile` works with no extra file.
+
+## Editor support
+
+The VS Code extension in [`editors/vscode/`](editors/vscode) adds syntax
+highlighting, snippets, hover and completion for every built-in,
+diagnostics from `ow check`, formatting through `ow fmt`, run / watch /
+test / REPL commands, and an OpenWork sidebar with quick actions, the
+workspace examples, and compile / verify / info for the current project.
+It needs the `ow` command on the `PATH` (or the `openwork.owPath`
+setting) for diagnostics and commands; highlighting works without it.
+See [`editors/vscode/README.md`](editors/vscode/README.md) for settings
+and development instructions.
 
 ## Automatic updates
 

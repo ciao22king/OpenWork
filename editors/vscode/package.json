@@ -1,0 +1,393 @@
+{
+  "name": "openwork",
+  "displayName": "OpenWork",
+  "publisher": "openwork",
+  "version": "0.1.0",
+  "description": "Language support for OpenWork .ow files: syntax highlighting, snippets, diagnostics, formatting, run/test/watch commands and built-in hover and completion.",
+  "license": "Apache-2.0",
+  "icon": "icon.png",
+  "engines": {
+    "vscode": "^1.85.0"
+  },
+  "categories": [
+    "Programming Languages",
+    "Snippets",
+    "Formatters"
+  ],
+  "keywords": [
+    "openwork",
+    "ow",
+    "language",
+    "runner",
+    "single-file"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/ciao22king/OpenWork.git"
+  },
+  "homepage": "https://github.com/ciao22king/OpenWork",
+  "bugs": {
+    "url": "https://github.com/ciao22king/OpenWork/issues"
+  },
+  "main": "./out/extension.js",
+  "activationEvents": [
+    "onLanguage:openwork",
+    "onView:openwork.actions",
+    "onView:openwork.examples",
+    "onView:openwork.project"
+  ],
+  "scripts": {
+    "vscode:prepublish": "npm run compile && npm run generate-icon",
+    "generate-icon": "node scripts/generate-icon.mjs",
+    "compile": "tsc -p ./",
+    "watch": "tsc -watch -p ./",
+    "test": "npm run compile && node --test \"test/*.test.mjs\"",
+    "package": "vsce package"
+  },
+  "devDependencies": {
+    "@types/node": "^24.0.0",
+    "@types/vscode": "^1.85.0",
+    "@vscode/vsce": "^3.0.0",
+    "typescript": "^5.5.0"
+  },
+  "contributes": {
+    "languages": [
+      {
+        "id": "openwork",
+        "aliases": [
+          "OpenWork",
+          "ow"
+        ],
+        "extensions": [
+          ".ow"
+        ],
+        "configuration": "./language-configuration.json",
+        "icon": {
+          "light": "./images/ow-light.svg",
+          "dark": "./images/ow-dark.svg"
+        }
+      }
+    ],
+    "grammars": [
+      {
+        "language": "openwork",
+        "scopeName": "source.openwork",
+        "path": "./syntaxes/openwork.tmLanguage.json"
+      }
+    ],
+    "snippets": [
+      {
+        "language": "openwork",
+        "path": "./snippets/openwork.json"
+      }
+    ],
+    "commands": [
+      {
+        "command": "openwork.runFile",
+        "title": "Run File",
+        "category": "OpenWork",
+        "icon": "$(play)"
+      },
+      {
+        "command": "openwork.watchFile",
+        "title": "Run File (Watch)",
+        "category": "OpenWork",
+        "icon": "$(eye)"
+      },
+      {
+        "command": "openwork.checkFile",
+        "title": "Check File",
+        "category": "OpenWork",
+        "icon": "$(check)"
+      },
+      {
+        "command": "openwork.formatFile",
+        "title": "Format File",
+        "category": "OpenWork"
+      },
+      {
+        "command": "openwork.testFile",
+        "title": "Test File",
+        "category": "OpenWork",
+        "icon": "$(beaker)"
+      },
+      {
+        "command": "openwork.testWorkspace",
+        "title": "Test Workspace",
+        "category": "OpenWork"
+      },
+      {
+        "command": "openwork.repl",
+        "title": "Open REPL",
+        "category": "OpenWork",
+        "icon": "$(terminal)"
+      },
+      {
+        "command": "openwork.compileProject",
+        "title": "Compile Project",
+        "category": "OpenWork",
+        "icon": "$(package)"
+      },
+      {
+        "command": "openwork.verifyFile",
+        "title": "Verify Wrapper",
+        "category": "OpenWork",
+        "icon": "$(shield)"
+      },
+      {
+        "command": "openwork.infoFile",
+        "title": "File Info",
+        "category": "OpenWork",
+        "icon": "$(info)"
+      },
+      {
+        "command": "openwork.languages",
+        "title": "Supported Languages",
+        "category": "OpenWork",
+        "icon": "$(globe)"
+      },
+      {
+        "command": "openwork.newFile",
+        "title": "New .ow File",
+        "category": "OpenWork",
+        "icon": "$(new-file)"
+      },
+      {
+        "command": "openwork.refreshSidebar",
+        "title": "Refresh",
+        "category": "OpenWork",
+        "icon": "$(refresh)"
+      },
+      {
+        "command": "openwork.openExample",
+        "title": "Open Example",
+        "category": "OpenWork"
+      },
+      {
+        "command": "openwork.openOwPathSetting",
+        "title": "Set ow Path",
+        "category": "OpenWork"
+      }
+    ],
+    "menus": {
+      "editor/title": [
+        {
+          "command": "openwork.runFile",
+          "when": "resourceLangId == openwork",
+          "group": "navigation@1"
+        },
+        {
+          "command": "openwork.watchFile",
+          "when": "resourceLangId == openwork",
+          "group": "navigation@2"
+        },
+        {
+          "command": "openwork.testFile",
+          "when": "resourceLangId == openwork && resourceFilename =~ /_test\\.ow$/",
+          "group": "navigation@3"
+        }
+      ],
+      "editor/context": [
+        {
+          "command": "openwork.runFile",
+          "when": "resourceLangId == openwork",
+          "group": "openwork@1"
+        },
+        {
+          "command": "openwork.checkFile",
+          "when": "resourceLangId == openwork",
+          "group": "openwork@2"
+        },
+        {
+          "command": "openwork.formatFile",
+          "when": "resourceLangId == openwork",
+          "group": "openwork@3"
+        }
+      ],
+      "explorer/context": [
+        {
+          "command": "openwork.runFile",
+          "when": "resourceExtname == .ow",
+          "group": "openwork@1"
+        },
+        {
+          "command": "openwork.checkFile",
+          "when": "resourceExtname == .ow",
+          "group": "openwork@2"
+        },
+        {
+          "command": "openwork.testFile",
+          "when": "resourceFilename =~ /_test\\.ow$/",
+          "group": "openwork@3"
+        }
+      ],
+      "commandPalette": [
+        {
+          "command": "openwork.runFile",
+          "when": "resourceLangId == openwork"
+        },
+        {
+          "command": "openwork.watchFile",
+          "when": "resourceLangId == openwork"
+        },
+        {
+          "command": "openwork.checkFile",
+          "when": "resourceLangId == openwork"
+        },
+        {
+          "command": "openwork.formatFile",
+          "when": "resourceLangId == openwork"
+        },
+        {
+          "command": "openwork.testFile",
+          "when": "resourceLangId == openwork"
+        },
+        {
+          "command": "openwork.openExample",
+          "when": "false"
+        },
+        {
+          "command": "openwork.openOwPathSetting",
+          "when": "false"
+        },
+        {
+          "command": "openwork.refreshSidebar",
+          "when": "false"
+        }
+      ],
+      "view/title": [
+        {
+          "command": "openwork.runFile",
+          "when": "view == openwork.actions",
+          "group": "navigation@1"
+        },
+        {
+          "command": "openwork.compileProject",
+          "when": "view == openwork.project",
+          "group": "navigation@1"
+        },
+        {
+          "command": "openwork.refreshSidebar",
+          "when": "view == openwork.actions || view == openwork.examples || view == openwork.project",
+          "group": "navigation@9"
+        }
+      ],
+      "view/item/context": [
+        {
+          "command": "openwork.runFile",
+          "when": "view == openwork.examples && viewItem == exampleFile",
+          "group": "inline@1"
+        },
+        {
+          "command": "openwork.checkFile",
+          "when": "view == openwork.examples && viewItem == exampleFile",
+          "group": "openwork@1"
+        },
+        {
+          "command": "openwork.testFile",
+          "when": "view == openwork.examples && viewItem == exampleFile",
+          "group": "openwork@2"
+        },
+        {
+          "command": "openwork.verifyFile",
+          "when": "view == openwork.examples && viewItem == exampleFile",
+          "group": "openwork@3"
+        },
+        {
+          "command": "openwork.infoFile",
+          "when": "view == openwork.examples && viewItem == exampleFile",
+          "group": "openwork@4"
+        }
+      ]
+    },
+    "keybindings": [
+      {
+        "command": "openwork.runFile",
+        "key": "ctrl+f5",
+        "mac": "cmd+f5",
+        "when": "resourceLangId == openwork"
+      },
+      {
+        "command": "openwork.checkFile",
+        "key": "ctrl+shift+b",
+        "mac": "cmd+shift+b",
+        "when": "resourceLangId == openwork"
+      }
+    ],
+    "configuration": {
+      "title": "OpenWork",
+      "properties": {
+        "openwork.owPath": {
+          "type": "string",
+          "default": "ow",
+          "scope": "machine-overridable",
+          "description": "Path to the ow executable. The default looks for `ow` on the PATH."
+        },
+        "openwork.checkOnSave": {
+          "type": "boolean",
+          "default": true,
+          "description": "Run `ow check` when an .ow file is saved and show problems inline."
+        },
+        "openwork.checkOnOpen": {
+          "type": "boolean",
+          "default": true,
+          "description": "Run `ow check` when an .ow file is opened."
+        },
+        "openwork.saveBeforeRun": {
+          "type": "boolean",
+          "default": true,
+          "description": "Save the file before run, watch, check, and test commands."
+        },
+        "openwork.runArguments": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "default": [],
+          "description": "Arguments passed to the app after `--` by the Run File command."
+        }
+      }
+    },
+    "viewsContainers": {
+      "activitybar": [
+        {
+          "id": "openwork",
+          "title": "OpenWork",
+          "icon": "images/activity.svg"
+        }
+      ]
+    },
+    "views": {
+      "openwork": [
+        {
+          "id": "openwork.actions",
+          "name": "OpenWork",
+          "icon": "images/activity.svg",
+          "contextualTitle": "OpenWork"
+        },
+        {
+          "id": "openwork.examples",
+          "name": "Examples",
+          "icon": "$(folder-opened)",
+          "contextualTitle": "OpenWork Examples"
+        },
+        {
+          "id": "openwork.project",
+          "name": "Compile / Project",
+          "icon": "$(package)",
+          "contextualTitle": "OpenWork Project"
+        }
+      ]
+    },
+    "viewsWelcome": [
+      {
+        "view": "openwork.examples",
+        "contents": "No .ow examples found in this workspace.\nOpen a folder that contains an `examples/` folder, or start from a template.\n[New .ow file](command:openwork.newFile)\n[Open REPL](command:openwork.repl)"
+      },
+      {
+        "view": "openwork.project",
+        "contents": "Open a project folder to compile it into an .ow wrapper.\n[Supported languages](command:openwork.languages)"
+      }
+    ]
+  }
+}
