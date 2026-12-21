@@ -81,12 +81,18 @@ pub fn check(source: &str) -> Result<(), Error> {
 }
 
 /// Compile and run a program without command-line arguments.
-pub fn run(source: &str, output: &mut impl Write) -> Result<(), Error> {
+pub fn run(source: &str, output: &mut (impl Write + Send)) -> Result<(), Error> {
     run_with_args(source, &[], output)
 }
 
 /// Compile and run a program with arguments available through `arg(index)`.
-pub fn run_with_args(source: &str, args: &[String], output: &mut impl Write) -> Result<(), Error> {
+/// The program runs on a thread with a large stack; see
+/// [`Runtime::execute`].
+pub fn run_with_args(
+    source: &str,
+    args: &[String],
+    output: &mut (impl Write + Send),
+) -> Result<(), Error> {
     let program = compile(source)?;
     Runtime::default().execute(&program, args, output)
 }
@@ -718,36 +724,26 @@ if n == 1 {
         assert_eq!(String::from_utf8(output).unwrap(), "true\n");
     }
 
-    /// Run a program on a large stack: a debug build uses much more stack per
-    /// call than a release build, and the limit is measured on the release one.
-    fn run_on_a_large_stack(source: String) -> Result<String, Error> {
-        std::thread::Builder::new()
-            .stack_size(16 * 1024 * 1024)
-            .spawn(move || {
-                let mut output = Vec::new();
-                run(&source, &mut output).map(|_| String::from_utf8(output).unwrap())
-            })
-            .unwrap()
-            .join()
-            .unwrap()
-    }
-
     fn countdown(depth: usize) -> String {
         format!(
             "fn down(n) {{\n  if n == 0 {{ return 0 }}\n  return down(n - 1)\n}}\nprint down({depth})"
         )
     }
 
+    // These run on the test thread on purpose, with no large-stack helper:
+    // a debug build used to overflow a normal stack well below the limit
+    // and crash the process instead of reporting the error. `execute` now
+    // provides the large stack itself.
     #[test]
     fn supports_deep_recursion_below_the_limit() {
-        assert_eq!(run_on_a_large_stack(countdown(200)).unwrap(), "0\n");
+        assert_eq!(run_output(&countdown(200)), "0\n");
         // The limit is 384 calls, and `down(383)` makes exactly 384.
-        assert_eq!(run_on_a_large_stack(countdown(383)).unwrap(), "0\n");
+        assert_eq!(run_output(&countdown(383)), "0\n");
     }
 
     #[test]
     fn reports_one_call_past_the_limit_without_a_stack_crash() {
-        let error = run_on_a_large_stack(countdown(384)).unwrap_err();
+        let error = run(&countdown(384), &mut Vec::new()).unwrap_err();
         assert_eq!(error.line, 3);
         assert_eq!(error.message, "function call depth limit exceeded");
     }
@@ -902,13 +898,15 @@ if n == 1 {
     }
 
     #[test]
-    fn reads_input_from_standard_input_at_eof() {
+    fn reads_an_empty_string_from_input_at_eof() {
+        // The empty reader is injected on purpose: reading the test
+        // runner's real stdin would block the whole suite whenever stdin
+        // is open and not at EOF, as it is in a terminal or an IDE.
         let program = super::compile("print input()\n").unwrap();
         let mut output = Vec::new();
-        let mut runtime = super::Runtime::default();
-        let result = runtime.execute(&program, &[], &mut output);
-        // stdin may be closed in the test runner; either way no panic.
-        let _ = result;
+        let mut runtime = super::Runtime::default().with_input(Box::new(std::io::Cursor::new(b"")));
+        runtime.execute(&program, &[], &mut output).unwrap();
+        assert_eq!(String::from_utf8(output).unwrap(), "\n");
     }
 
     #[test]
@@ -1537,7 +1535,11 @@ print sum
                     panic!("{file}: example {index} does not compile: {e}\n---\n{block}")
                 });
                 let mut output = Vec::new();
+                // An empty input reader, never the test runner's stdin: a
+                // document example that calls `input()` must not block the
+                // suite waiting for a line nobody will type.
                 super::Runtime::default()
+                    .with_input(Box::new(std::io::Cursor::new(b"")))
                     .execute(&program, &[], &mut output)
                     .unwrap_or_else(|e| {
                         panic!("{file}: example {index} does not run: {e}\n---\n{block}")

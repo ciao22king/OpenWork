@@ -388,7 +388,10 @@ Runtime::default().execute(&program, &[], &mut std::io::stdout())?;
 ```
 
 A Rust host can give `input()` its own reader with
-`Runtime::with_input(Box::new(reader))`; `execute` takes `&mut self`.
+`Runtime::with_input(Box::new(reader))`; `execute` takes `&mut self`. The
+program runs on a dedicated thread with a large stack, so deep recursion
+reaches the call-depth limit instead of overflowing the host stack; the
+output writer and the input reader must therefore be `Send`.
 
 The current runtime focuses on portable console apps. Native GUI toolkits,
 networking, filesystem APIs, and sandboxing are not included.

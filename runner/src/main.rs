@@ -3059,8 +3059,10 @@ fn read_source(path: &Path, command: &str) -> Result<String, String> {
 }
 
 fn run_writing(source: &str, path: &Path, args: &[String]) -> Result<i32, String> {
-    let stdout = io::stdout();
-    let mut output = io::BufWriter::new(stdout.lock());
+    // Not `stdout.lock()`: the program runs on the runtime thread, and a
+    // `StdoutLock` cannot be sent to another thread. `Stdout` itself can;
+    // it takes the lock again on every flush.
+    let mut output = io::BufWriter::new(io::stdout());
     let result = openwork_framework::run_with_args(source, args, &mut output);
     let flushed = output.flush();
     result.map_err(|error| report(path, source, &error))?;
