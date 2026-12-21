@@ -61,8 +61,8 @@ modules:
       # The repository uses SHA-256 Git objects, which flatpak-builder's git
       # source cannot fetch, so the manifest uses a pinned archive instead.
       - type: archive
-        url: https://github.com/ciao22king/OpenWork/archive/b145b158b1e6fed179e3728620e813eb78eb61138f308f68179afd25909bc767.tar.gz
-        sha256: 437a1d30ee7c30381458d9328f0a7b8da14cf8001976ad5d01292f1e33ab826b
+        url: https://github.com/ciao22king/OpenWork/archive/0bbe7cf6534e8ca08219ae3fd55aae9c4e8a4df06666f355780748c359cdc522.tar.gz
+        sha256: be595f6cfb0f9e31a49150beeee49c29b6434f3b2f7d406dd9c339d77571e3a4
       - type: file
         path: io.github.ciao22king.OpenWork.desktop
       - type: file

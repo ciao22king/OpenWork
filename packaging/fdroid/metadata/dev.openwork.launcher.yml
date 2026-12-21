@@ -16,10 +16,7 @@ Repo: https://github.com/ciao22king/OpenWork.git
 Builds:
   - versionName: 0.0.5
     versionCode: 5
-    # TODO before submitting: replace with the merge commit of the 0.0.5
-    # release (Launcher production-mode fix) once it lands on main; the
-    # commit below is the old 0.0.4 pin and must not be submitted as 0.0.5.
-    commit: 6d23327eac0fcc7bcf9ff09ec5a9211a74521e05db04784158bfc26176482808
+    commit: 0bbe7cf6534e8ca08219ae3fd55aae9c4e8a4df06666f355780748c359cdc522
     subdir: launcher/src-tauri/gen/android
     ndk: 29.0.14206865
     gradle:
