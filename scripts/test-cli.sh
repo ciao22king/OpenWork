@@ -94,6 +94,36 @@ if cmp -s crlf.ow crlf.nocr; then
   fail "fmt -w drops Windows line endings"
 fi
 
+# Modules: a program split over files, compiled and run as a project.
+mkdir -p modules/lib
+printf 'let visits = 0\nfn hello(name) {\nset visits = visits + 1\nreturn "hi " + name\n}\n' >modules/lib/greet.ow
+printf 'import "lib/greet.ow" as greet\nprint greet.hello("Ada")\nprint greet.visits\n' >modules/main.ow
+same "hi Ada
+1" "$("$OW" run modules/main.ow)" "run a multi-file program"
+"$OW" check modules/main.ow >/dev/null || fail "check rejects a multi-file program"
+"$OW" fmt modules/main.ow | grep -q '^import "lib/greet.ow" as greet$' ||
+  fail "fmt does not keep the import line"
+same "42" "$(printf 'import "modules/lib/greet.ow" as greet\nprint 42\n' | "$OW" run -)" \
+  "stdin imports resolve against the working directory"
+mkdir modules-out
+"$OW" compile modules -o modules-out/app.ow >/dev/null ||
+  fail "compile rejects an .ow project"
+grep -q 'let language = "openwork"' modules-out/app.ow ||
+  fail "the .ow wrapper does not record the openwork language"
+grep -q 'lib/greet.ow' modules-out/app.ow ||
+  fail "the .ow wrapper does not list its modules"
+same "hi Ada
+1" "$("$OW" run modules-out/app.ow)" "run a compiled .ow project"
+"$OW" check modules-out/app.ow >/dev/null || fail "check rejects the .ow wrapper"
+"$OW" verify modules-out/app.ow >/dev/null || fail "verify rejects the .ow wrapper"
+printf 'import "missing.ow"\nprint 1\n' >modules/main.ow
+if "$OW" compile modules -o modules-out/broken.ow >/dev/null 2>modules-error.txt; then
+  fail "compile accepts an .ow project with a missing module"
+fi
+grep -q 'cannot find module' modules-error.txt ||
+  fail "compile does not explain the missing module"
+[ ! -f modules-out/broken.ow ] || fail "compile wrote a wrapper for a broken project"
+
 # Compile a project, then check, verify, and inspect its certificate.
 mkdir project out
 printf 'print("from python")\n' >project/main.py

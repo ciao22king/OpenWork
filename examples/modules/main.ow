@@ -1,0 +1,11 @@
+# Multi-file .ow: imports are relative to this file, each module runs once,
+# and its top-level names stay behind the alias.
+
+import "lib/greet.ow" as greet
+import "lib/stats.ow"
+
+print greet.hello("Ada")
+for line in stats.summary(["Grace", "Edsger"]) {
+    print line
+}
+print "greetings sent: " + str(greet.visits)

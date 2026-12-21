@@ -868,3 +868,155 @@ fn error_messages_have_a_single_ow_prefix() {
 
     let _ = std::fs::remove_dir_all(&directory);
 }
+
+#[test]
+fn runs_and_checks_a_multi_file_program() {
+    let directory = temporary("openwork-cli-modules-test");
+    let lib = directory.join("lib");
+    std::fs::create_dir_all(&lib).unwrap();
+    std::fs::write(
+        lib.join("greet.ow"),
+        "let visits = 0\nfn hello(name) {\nset visits = visits + 1\nreturn \"hi \" + name\n}\n",
+    )
+    .unwrap();
+    let main = directory.join("main.ow");
+    std::fs::write(
+        &main,
+        "import \"lib/greet.ow\" as greet\nprint greet.hello(\"Ada\")\nprint greet.visits\n",
+    )
+    .unwrap();
+
+    let run = ow(&["run", &main.to_string_lossy()]);
+    assert!(run.status.success(), "{}", stderr(&run));
+    assert_eq!(normalize_newlines(&stdout(&run)), "hi Ada\n1\n");
+
+    let check = ow(&["check", &main.to_string_lossy()]);
+    assert!(check.status.success(), "{}", stderr(&check));
+
+    // A broken module fails the check, naming the module file.
+    std::fs::write(lib.join("greet.ow"), "let other = 1\n").unwrap();
+    let check = ow(&["check", &main.to_string_lossy()]);
+    assert!(!check.status.success());
+    assert!(
+        stderr(&check).contains("has no function `hello`"),
+        "{}",
+        stderr(&check)
+    );
+
+    // Formatting keeps the import line intact and the result still checks.
+    std::fs::write(
+        lib.join("greet.ow"),
+        "let visits = 0\nfn hello(name) { return \"hi \" + name }\n",
+    )
+    .unwrap();
+    let formatted = ow(&["fmt", &main.to_string_lossy()]);
+    assert!(formatted.status.success(), "{}", stderr(&formatted));
+    assert!(
+        stdout(&formatted).contains("import \"lib/greet.ow\" as greet"),
+        "{}",
+        stdout(&formatted)
+    );
+    let _ = std::fs::remove_dir_all(&directory);
+}
+
+#[test]
+fn stdin_imports_resolve_against_the_working_directory() {
+    let directory = temporary("openwork-cli-modules-stdin");
+    std::fs::write(directory.join("lib.ow"), "let value = 42\n").unwrap();
+    let mut child = Command::new(env!("CARGO_BIN_EXE_ow"))
+        .args(["run", "-"])
+        .current_dir(&directory)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    child
+        .stdin
+        .as_mut()
+        .unwrap()
+        .write_all(b"import \"lib.ow\"\nprint lib.value\n")
+        .unwrap();
+    let output = child.wait_with_output().unwrap();
+    assert!(output.status.success(), "{}", stderr(&output));
+    assert_eq!(normalize_newlines(&stdout(&output)), "42\n");
+    let _ = std::fs::remove_dir_all(&directory);
+}
+
+#[test]
+fn compiles_runs_and_moves_a_multi_file_openwork_project() {
+    let directory = temporary("openwork-cli-modules-compile");
+    let project = directory.join("app");
+    let lib = project.join("lib");
+    std::fs::create_dir_all(&lib).unwrap();
+    std::fs::write(lib.join("util.ow"), "fn double(n) { return n * 2 }\n").unwrap();
+    std::fs::write(
+        project.join("main.ow"),
+        "import \"lib/util.ow\" as util\nprint util.double(21)\n",
+    )
+    .unwrap();
+    let app = directory.join("app.ow");
+
+    let compiled = ow(&[
+        "compile",
+        &project.to_string_lossy(),
+        "-o",
+        &app.to_string_lossy(),
+    ]);
+    assert!(compiled.status.success(), "{}", stderr(&compiled));
+    let wrapper = std::fs::read_to_string(&app).unwrap();
+    assert!(wrapper.contains("let language = \"openwork\""), "{wrapper}");
+    assert!(wrapper.contains("lib/util.ow"), "{wrapper}");
+
+    let run = ow(&["run", &app.to_string_lossy()]);
+    assert!(run.status.success(), "{}", stderr(&run));
+    assert_eq!(normalize_newlines(&stdout(&run)), "42\n");
+
+    let check = ow(&["check", &app.to_string_lossy()]);
+    assert!(check.status.success(), "{}", stderr(&check));
+    let verify = ow(&["verify", &app.to_string_lossy()]);
+    assert!(verify.status.success(), "{}", stderr(&verify));
+
+    // Moving the whole folder keeps the app working.
+    let moved = temporary("openwork-cli-modules-moved");
+    let moved_app = moved.join("app.ow");
+    std::fs::rename(&app, &moved_app).unwrap();
+    std::fs::rename(&project, moved.join("app")).unwrap();
+    let run = ow(&["run", &moved_app.to_string_lossy()]);
+    assert!(run.status.success(), "{}", stderr(&run));
+    assert_eq!(normalize_newlines(&stdout(&run)), "42\n");
+
+    // Breaking a module is caught by checking the wrapper.
+    std::fs::write(
+        moved.join("app/lib/util.ow"),
+        "fn triple(n) { return n * 3 }\n",
+    )
+    .unwrap();
+    let check = ow(&["check", &moved_app.to_string_lossy()]);
+    assert!(!check.status.success());
+    let _ = std::fs::remove_dir_all(&directory);
+    let _ = std::fs::remove_dir_all(&moved);
+}
+
+#[test]
+fn compiling_an_openwork_project_with_a_broken_graph_fails() {
+    let directory = temporary("openwork-cli-modules-broken");
+    let project = directory.join("app");
+    std::fs::create_dir_all(&project).unwrap();
+    std::fs::write(project.join("main.ow"), "import \"missing.ow\"\nprint 1\n").unwrap();
+    let app = directory.join("app.ow");
+    let compiled = ow(&[
+        "compile",
+        &project.to_string_lossy(),
+        "-o",
+        &app.to_string_lossy(),
+    ]);
+    assert!(!compiled.status.success());
+    assert!(
+        stderr(&compiled).contains("cannot find module"),
+        "{}",
+        stderr(&compiled)
+    );
+    assert!(!app.exists(), "no wrapper for a broken project");
+    let _ = std::fs::remove_dir_all(&directory);
+}

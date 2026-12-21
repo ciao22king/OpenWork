@@ -1,0 +1,11 @@
+# Modules can import other modules; paths are relative to this file.
+
+import "greet.ow" as greet
+
+fn summary(names) {
+    let lines = []
+    for name in names {
+        set lines = append(lines, greet.hello(name))
+    }
+    return lines
+}

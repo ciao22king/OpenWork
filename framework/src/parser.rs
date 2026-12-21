@@ -39,6 +39,18 @@ pub(crate) enum ExpressionKind {
         target: Box<Expression>,
         index: Box<Expression>,
     },
+    /// `target.name`: a map entry, or a variable exported by an imported
+    /// module when `target` is an import alias.
+    Member {
+        target: Box<Expression>,
+        name: String,
+    },
+    /// `target.name(arguments)`: a function exported by an imported module.
+    CallMember {
+        target: Box<Expression>,
+        name: String,
+        arguments: Vec<Expression>,
+    },
 }
 
 #[derive(Debug, Clone)]
@@ -128,12 +140,33 @@ pub(crate) enum Statement {
         catch_block: Vec<Statement>,
         line: usize,
     },
+    Import {
+        path: String,
+        alias: Option<String>,
+        line: usize,
+    },
     Break {
         line: usize,
     },
     Continue {
         line: usize,
     },
+}
+
+/// What a module exports to its importers: top-level variables and every
+/// function it defines, with function arity as (required, total).
+#[derive(Debug, Default)]
+pub(crate) struct ModuleExports {
+    pub(crate) variables: HashSet<String>,
+    pub(crate) functions: HashMap<String, (usize, usize)>,
+}
+
+/// One resolved `import ... as alias` in a module.
+#[derive(Debug, Clone)]
+pub(crate) struct ImportBinding {
+    pub(crate) alias: String,
+    pub(crate) module: usize,
+    pub(crate) line: usize,
 }
 
 pub(crate) fn parse(tokens: Vec<Token>) -> Result<Vec<Statement>, Error> {
@@ -167,11 +200,86 @@ pub(crate) fn parse_expression_from_tokens(
     Ok(expression)
 }
 
-pub(crate) fn validate(statements: &[Statement]) -> Result<(), Error> {
-    let mut functions = HashMap::new();
-    collect_functions(statements, &mut functions)?;
+/// Collect what a module exports. Function definitions are collected from
+/// every nesting level, as they always have been: a function defined inside
+/// a block is still callable from the whole module.
+pub(crate) fn collect_exports(statements: &[Statement]) -> Result<ModuleExports, Error> {
+    let mut exports = ModuleExports::default();
+    for statement in statements {
+        if let Statement::Let { name, .. } = statement {
+            exports.variables.insert(name.clone());
+        }
+    }
+    collect_functions(statements, &mut exports.functions)?;
+    Ok(exports)
+}
+
+/// Validate one module in the context of the whole module graph: its own
+/// functions, its import aliases, and the exports of every module.
+pub(crate) fn validate_module(
+    statements: &[Statement],
+    imports: &[ImportBinding],
+    all_exports: &[ModuleExports],
+) -> Result<(), Error> {
+    let exports = collect_exports(statements)?;
+    let mut aliases: HashMap<String, usize> = HashMap::new();
+    for import in imports {
+        if aliases
+            .insert(import.alias.clone(), import.module)
+            .is_some()
+        {
+            return Err(Error::new(
+                import.line,
+                format!("module alias `{}` is already used", import.alias),
+            ));
+        }
+        if exports.variables.contains(&import.alias)
+            || exports.functions.contains_key(&import.alias)
+        {
+            return Err(Error::new(
+                import.line,
+                format!(
+                    "module alias `{}` collides with a name defined in this module",
+                    import.alias
+                ),
+            ));
+        }
+        if builtin_arity(&import.alias, 0).is_some() {
+            return Err(Error::new(
+                import.line,
+                format!(
+                    "module alias `{}` collides with the built-in function of the same name",
+                    import.alias
+                ),
+            ));
+        }
+    }
+    let context = ValidateContext {
+        functions: &exports.functions,
+        imports: &aliases,
+        all_exports,
+    };
     let mut scopes = vec![HashSet::new()];
-    validate_statements(statements, &mut scopes, &functions)
+    validate_statements(statements, &mut scopes, &context)
+}
+
+struct ValidateContext<'a> {
+    functions: &'a HashMap<String, (usize, usize)>,
+    imports: &'a HashMap<String, usize>,
+    all_exports: &'a [ModuleExports],
+}
+
+impl ValidateContext<'_> {
+    /// The exports behind an alias, when `name` is an import alias that no
+    /// local variable shadows.
+    fn module_exports(&self, name: &str, scopes: &[HashSet<String>]) -> Option<&ModuleExports> {
+        if scopes.iter().rev().any(|scope| scope.contains(name)) {
+            return None;
+        }
+        self.imports
+            .get(name)
+            .and_then(|module| self.all_exports.get(*module))
+    }
 }
 
 fn collect_functions(
@@ -243,12 +351,21 @@ fn top_scope(scopes: &mut [HashSet<String>], line: usize) -> Result<&mut HashSet
 fn validate_statements(
     statements: &[Statement],
     scopes: &mut Vec<HashSet<String>>,
-    functions: &HashMap<String, (usize, usize)>,
+    context: &ValidateContext,
 ) -> Result<(), Error> {
     for statement in statements {
         match statement {
+            Statement::Import { .. } => {}
             Statement::Let { name, value, line } => {
-                validate_expression(value, scopes, functions)?;
+                validate_expression(value, scopes, context)?;
+                if scopes.len() == 1 && context.imports.contains_key(name) {
+                    return Err(Error::new(
+                        *line,
+                        format!(
+                            "variable `{name}` collides with the module alias of the same name"
+                        ),
+                    ));
+                }
                 let current_scope = top_scope(scopes, *line)?;
                 if !current_scope.insert(name.clone()) {
                     return Err(Error::new(
@@ -258,7 +375,7 @@ fn validate_statements(
                 }
             }
             Statement::Set { name, value, line } => {
-                validate_expression(value, scopes, functions)?;
+                validate_expression(value, scopes, context)?;
                 if !scopes.iter().rev().any(|scope| scope.contains(name)) {
                     return Err(Error::new(
                         *line,
@@ -266,30 +383,30 @@ fn validate_statements(
                     ));
                 }
             }
-            Statement::Print { value, .. } => validate_expression(value, scopes, functions)?,
+            Statement::Print { value, .. } => validate_expression(value, scopes, context)?,
             Statement::If {
                 condition,
                 then_branch,
                 else_branch,
                 ..
             } => {
-                validate_expression(condition, scopes, functions)?;
+                validate_expression(condition, scopes, context)?;
                 scopes.push(HashSet::new());
-                let then_result = validate_statements(then_branch, scopes, functions);
+                let then_result = validate_statements(then_branch, scopes, context);
                 scopes.pop();
                 then_result?;
 
                 scopes.push(HashSet::new());
-                let else_result = validate_statements(else_branch, scopes, functions);
+                let else_result = validate_statements(else_branch, scopes, context);
                 scopes.pop();
                 else_result?;
             }
             Statement::While {
                 condition, body, ..
             } => {
-                validate_expression(condition, scopes, functions)?;
+                validate_expression(condition, scopes, context)?;
                 scopes.push(HashSet::new());
-                let body_result = validate_statements(body, scopes, functions);
+                let body_result = validate_statements(body, scopes, context);
                 scopes.pop();
                 body_result?;
             }
@@ -301,11 +418,11 @@ fn validate_statements(
             } => {
                 match source {
                     ForSource::Range(start, end) => {
-                        validate_expression(start, scopes, functions)?;
-                        validate_expression(end, scopes, functions)?;
+                        validate_expression(start, scopes, context)?;
+                        validate_expression(end, scopes, context)?;
                     }
                     ForSource::Iterable(expr) => {
-                        validate_expression(expr, scopes, functions)?;
+                        validate_expression(expr, scopes, context)?;
                     }
                 }
                 scopes.push(HashSet::new());
@@ -317,7 +434,7 @@ fn validate_statements(
                         format!("variable `{name}` is already defined in this block"),
                     ));
                 }
-                let body_result = validate_statements(body, scopes, functions);
+                let body_result = validate_statements(body, scopes, context);
                 scopes.pop();
                 body_result?;
             }
@@ -328,7 +445,7 @@ fn validate_statements(
                 line,
             } => {
                 scopes.push(HashSet::new());
-                let try_result = validate_statements(try_block, scopes, functions);
+                let try_result = validate_statements(try_block, scopes, context);
                 scopes.pop();
                 try_result?;
 
@@ -341,17 +458,25 @@ fn validate_statements(
                         format!("variable `{catch_name}` is already defined in this block"),
                     ));
                 }
-                let catch_result = validate_statements(catch_block, scopes, functions);
+                let catch_result = validate_statements(catch_block, scopes, context);
                 scopes.pop();
                 catch_result?;
             }
             Statement::Function {
+                name,
                 params,
                 defaults,
                 body,
                 line,
-                ..
             } => {
+                if context.imports.contains_key(name) {
+                    return Err(Error::new(
+                        *line,
+                        format!(
+                            "function `{name}` collides with the module alias of the same name"
+                        ),
+                    ));
+                }
                 scopes.push(HashSet::new());
                 let mut result = Ok(());
                 // A default value can use the parameters before it, so each one
@@ -360,7 +485,7 @@ fn validate_statements(
                 // than in the middle of a program.
                 for (param, default) in params.iter().zip(defaults.iter()) {
                     if let Some(expression) = default {
-                        result = validate_expression(expression, scopes, functions);
+                        result = validate_expression(expression, scopes, context);
                         if result.is_err() {
                             break;
                         }
@@ -372,14 +497,14 @@ fn validate_statements(
                     }
                 }
                 if result.is_ok() {
-                    result = validate_statements(body, scopes, functions);
+                    result = validate_statements(body, scopes, context);
                 }
                 scopes.pop();
                 result?;
             }
             Statement::Return { value, .. } => {
                 if let Some(value) = value {
-                    validate_expression(value, scopes, functions)?;
+                    validate_expression(value, scopes, context)?;
                 }
             }
             Statement::Break { .. } | Statement::Continue { .. } => {}
@@ -391,13 +516,20 @@ fn validate_statements(
 fn validate_expression(
     expression: &Expression,
     scopes: &[HashSet<String>],
-    functions: &HashMap<String, (usize, usize)>,
+    context: &ValidateContext,
 ) -> Result<(), Error> {
     match &expression.kind {
         ExpressionKind::Literal(_) => Ok(()),
         ExpressionKind::Variable(name) => {
             if scopes.iter().rev().any(|scope| scope.contains(name)) {
                 Ok(())
+            } else if context.imports.contains_key(name) {
+                Err(Error::new(
+                    expression.line,
+                    format!(
+                        "`{name}` is a module, not a value: use `{name}.name` to reach what it exports"
+                    ),
+                ))
             } else {
                 Err(Error::new(
                     expression.line,
@@ -405,15 +537,24 @@ fn validate_expression(
                 ))
             }
         }
-        ExpressionKind::Unary { operand, .. } => validate_expression(operand, scopes, functions),
+        ExpressionKind::Unary { operand, .. } => validate_expression(operand, scopes, context),
         ExpressionKind::Binary { left, right, .. } => {
-            validate_expression(left, scopes, functions)?;
-            validate_expression(right, scopes, functions)
+            validate_expression(left, scopes, context)?;
+            validate_expression(right, scopes, context)
         }
         ExpressionKind::Call { name, arguments } => {
-            if functions.contains_key(name) {
+            if context.functions.contains_key(name) {
                 // Arity is checked at runtime so default parameters and their
                 // names can produce a precise error.
+            } else if context.imports.contains_key(name)
+                && !scopes.iter().rev().any(|scope| scope.contains(name))
+            {
+                return Err(Error::new(
+                    expression.line,
+                    format!(
+                        "`{name}` is a module, not a function: call `{name}.name(...)` instead"
+                    ),
+                ));
             } else if let Some((expected, allowed)) = builtin_arity(name, arguments.len()) {
                 if !allowed {
                     return Err(Error::new(
@@ -428,25 +569,96 @@ fn validate_expression(
                 ));
             }
             for argument in arguments {
-                validate_expression(argument, scopes, functions)?;
+                validate_expression(argument, scopes, context)?;
             }
             Ok(())
         }
         ExpressionKind::List(elements) => {
             for element in elements {
-                validate_expression(element, scopes, functions)?;
+                validate_expression(element, scopes, context)?;
             }
             Ok(())
         }
         ExpressionKind::Map(entries) => {
             for (_, value) in entries {
-                validate_expression(value, scopes, functions)?;
+                validate_expression(value, scopes, context)?;
             }
             Ok(())
         }
         ExpressionKind::Index { target, index } => {
-            validate_expression(target, scopes, functions)?;
-            validate_expression(index, scopes, functions)
+            validate_expression(target, scopes, context)?;
+            validate_expression(index, scopes, context)
+        }
+        ExpressionKind::Member { target, name } => {
+            if let ExpressionKind::Variable(alias) = &target.kind {
+                if let Some(exports) = context.module_exports(alias, scopes) {
+                    if exports.variables.contains(name) {
+                        return Ok(());
+                    }
+                    if exports.functions.contains_key(name) {
+                        return Err(Error::new(
+                            expression.line,
+                            format!(
+                                "`{alias}.{name}` is a function: call it as `{alias}.{name}(...)`"
+                            ),
+                        ));
+                    }
+                    return Err(Error::new(
+                        expression.line,
+                        format!("module `{alias}` has no variable or function `{name}`"),
+                    ));
+                }
+            }
+            validate_expression(target, scopes, context)
+        }
+        ExpressionKind::CallMember {
+            target,
+            name,
+            arguments,
+        } => {
+            if let ExpressionKind::Variable(alias) = &target.kind {
+                if let Some(exports) = context.module_exports(alias, scopes) {
+                    match exports.functions.get(name) {
+                        Some((required, total)) => {
+                            if arguments.len() < *required || arguments.len() > *total {
+                                let expected = if required == total {
+                                    format!(
+                                        "{total} argument{}",
+                                        if *total == 1 { "" } else { "s" }
+                                    )
+                                } else {
+                                    format!("between {required} and {total} arguments")
+                                };
+                                return Err(Error::new(
+                                    expression.line,
+                                    format!("function `{alias}.{name}` expects {expected}"),
+                                ));
+                            }
+                        }
+                        None if exports.variables.contains(name) => {
+                            return Err(Error::new(
+                                expression.line,
+                                format!("`{alias}.{name}` is a variable, not a function"),
+                            ));
+                        }
+                        None => {
+                            return Err(Error::new(
+                                expression.line,
+                                format!("module `{alias}` has no function `{name}`"),
+                            ));
+                        }
+                    }
+                    for argument in arguments {
+                        validate_expression(argument, scopes, context)?;
+                    }
+                    return Ok(());
+                }
+            }
+            validate_expression(target, scopes, context)?;
+            for argument in arguments {
+                validate_expression(argument, scopes, context)?;
+            }
+            Ok(())
         }
     }
 }
@@ -470,7 +682,7 @@ impl Parser {
                 let token = self.peek();
                 return Err(Error::at(token.line, token.column, "unexpected `}`"));
             }
-            statements.push(self.parse_statement()?);
+            statements.push(self.parse_statement(!in_block)?);
             if !self.is_at_end()
                 && !(in_block && self.check(&TokenKind::RightBrace))
                 && !self.is_separator()
@@ -491,7 +703,7 @@ impl Parser {
         Ok(statements)
     }
 
-    fn parse_statement(&mut self) -> Result<Statement, Error> {
+    fn parse_statement(&mut self, top_level: bool) -> Result<Statement, Error> {
         let token = self.advance().clone();
         let keyword = match token.kind {
             TokenKind::Identifier(keyword) => keyword,
@@ -499,6 +711,16 @@ impl Parser {
         };
 
         match keyword.as_str() {
+            "import" => {
+                if !top_level {
+                    return Err(Error::at(
+                        token.line,
+                        token.column,
+                        "`import` is only allowed at the top level of a file",
+                    ));
+                }
+                self.parse_import(token.line)
+            }
             "let" => self.parse_binding(token.line, false),
             "set" => self.parse_binding(token.line, true),
             "print" => Ok(Statement::Print {
@@ -551,6 +773,36 @@ impl Parser {
                 format!("unknown statement `{keyword}`"),
             )),
         }
+    }
+
+    fn parse_import(&mut self, line: usize) -> Result<Statement, Error> {
+        let path_token = self.advance().clone();
+        let path = match path_token.kind {
+            TokenKind::String(path) => path,
+            _ => {
+                return Err(Error::at(
+                    path_token.line,
+                    path_token.column,
+                    "expected a module path string after `import`, as in import \"lib/util.ow\" as util",
+                ))
+            }
+        };
+        let mut alias = None;
+        if matches!(&self.peek().kind, TokenKind::Identifier(keyword) if keyword == "as") {
+            self.advance();
+            let alias_token = self.advance().clone();
+            match alias_token.kind {
+                TokenKind::Identifier(name) if !is_keyword(&name) => alias = Some(name),
+                _ => {
+                    return Err(Error::at(
+                        alias_token.line,
+                        alias_token.column,
+                        "expected a module alias after `as`",
+                    ))
+                }
+            }
+        }
+        Ok(Statement::Import { path, alias, line })
     }
 
     fn parse_binding(&mut self, line: usize, mutable: bool) -> Result<Statement, Error> {
@@ -1060,19 +1312,59 @@ impl Parser {
             }
         };
 
-        // Postfix indexing: expr[index]
-        while self.check(&TokenKind::LeftBracket) {
-            self.advance();
-            let index = self.parse_expression()?;
-            let line = expression.line;
-            self.consume(TokenKind::RightBracket, "expected `]` after index")?;
-            expression = Expression {
-                kind: ExpressionKind::Index {
-                    target: Box::new(expression),
-                    index: Box::new(index),
-                },
-                line,
-            };
+        // Postfix indexing and member access: expr[index], expr.name,
+        // expr.name(arguments). Member access reads a map entry or reaches
+        // into an imported module, as in `util.greet("Ada")`.
+        loop {
+            if self.check(&TokenKind::LeftBracket) {
+                self.advance();
+                let index = self.parse_expression()?;
+                let line = expression.line;
+                self.consume(TokenKind::RightBracket, "expected `]` after index")?;
+                expression = Expression {
+                    kind: ExpressionKind::Index {
+                        target: Box::new(expression),
+                        index: Box::new(index),
+                    },
+                    line,
+                };
+            } else if self.check(&TokenKind::Dot) {
+                let dot = self.advance().clone();
+                let name_token = self.advance().clone();
+                let name = match name_token.kind {
+                    TokenKind::Identifier(name) if !is_keyword(&name) => name,
+                    _ => {
+                        return Err(Error::at(
+                            name_token.line,
+                            name_token.column,
+                            "expected a name after `.`",
+                        ))
+                    }
+                };
+                let line = expression.line;
+                if self.matches(&TokenKind::LeftParen) {
+                    let arguments = self.parse_arguments()?;
+                    expression = Expression {
+                        kind: ExpressionKind::CallMember {
+                            target: Box::new(expression),
+                            name,
+                            arguments,
+                        },
+                        line,
+                    };
+                } else {
+                    let _ = dot;
+                    expression = Expression {
+                        kind: ExpressionKind::Member {
+                            target: Box::new(expression),
+                            name,
+                        },
+                        line,
+                    };
+                }
+            } else {
+                break;
+            }
         }
 
         Ok(expression)
@@ -1183,11 +1475,16 @@ fn builtin_arity(name: &str, count: usize) -> Option<(&'static str, bool)> {
     Some((expected, allowed))
 }
 
-fn is_keyword(name: &str) -> bool {
+pub(crate) fn is_builtin(name: &str) -> bool {
+    builtin_arity(name, 0).is_some()
+}
+
+pub(crate) fn is_keyword(name: &str) -> bool {
     matches!(
         name,
         "let"
             | "set"
+            | "import"
             | "print"
             | "if"
             | "else"
