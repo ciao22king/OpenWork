@@ -8,6 +8,7 @@ use std::process::ExitCode;
 use std::time::Instant;
 
 mod certificate;
+mod deps;
 mod dev;
 // FFI calls into the Go translator live in this module.
 #[allow(unsafe_code)]
@@ -1604,8 +1605,17 @@ fn info_one_json(path: &str) -> Result<String, String> {
     let mut tool = String::new();
     let mut tool_found = false;
     let mut install = String::new();
+    let mut dependencies = String::new();
     if let Ok(source) = fs::read_to_string(path) {
-        if let Some((p, lang, _, pd, k)) = parse_wrapper_meta(&source) {
+        if let Some((p, lang, entry, pd, k)) = parse_wrapper_meta(&source) {
+            let resolved_for_deps = find_project_dir(path, &pd, &entry);
+            dependencies = deps::info_line(
+                &lang,
+                &resolved_for_deps,
+                &resolved_for_deps.join(&entry),
+                parse_wrapper_dependencies(&source).as_deref(),
+            )
+            .unwrap_or_default();
             project = p;
             language = lang;
             kind = k;
@@ -1640,6 +1650,10 @@ fn info_one_json(path: &str) -> Result<String, String> {
     out.push_str(&format!("\"tool\": \"{}\",", json_escape(&tool)));
     out.push_str(&format!("\"tool_found\": {},", tool_found));
     out.push_str(&format!("\"install\": \"{}\",", json_escape(&install)));
+    out.push_str(&format!(
+        "\"dependencies\": \"{}\",",
+        json_escape(&dependencies)
+    ));
     out.push_str(&format!("\"size\": {},", certificate.size));
     out.push_str(&format!(
         "\"sha256\": \"{}\",",
@@ -1688,7 +1702,7 @@ _ow() {
     return 0
   fi
   case "${COMP_WORDS[1]}" in
-    run) COMPREPLY=( $(compgen -W "--time --list --show-command --watch --help" -- "$cur") ) ;;
+    run) COMPREPLY=( $(compgen -W "--time --list --show-command --watch --no-deps --offline --help" -- "$cur") ) ;;
     test) COMPREPLY=( $(compgen -W "-u --update-snapshots --verbose --json --help" -- "$cur") ) ;;
     repl) COMPREPLY=( $(compgen -W "--help" -- "$cur") ) ;;
     info|verify|check|fmt) COMPREPLY=( $(compgen -W "--json --help" -- "$cur") ) ;;
@@ -1732,7 +1746,7 @@ compdef _ow ow
 const FISH_COMPLETION: &str = r#"# fish completion for ow
 complete -c ow -f
 complete -c ow -n '__fish_use_subcommand' -a 'run test repl check verify info new compile fmt clean install installed uninstall launch completions languages doctor'
-complete -c ow -n '__fish_seen_subcommand_from run' -l time -l list -l show-command -l watch
+complete -c ow -n '__fish_seen_subcommand_from run' -l time -l list -l show-command -l watch -l no-deps -l offline
 complete -c ow -n '__fish_seen_subcommand_from test' -s u -l update-snapshots -l verbose -l json
 complete -c ow -n '__fish_seen_subcommand_from info verify check fmt' -l json
 complete -c ow -n '__fish_seen_subcommand_from doctor' -l json -l lang -l allow-missing
@@ -1777,12 +1791,12 @@ fn read_config() -> Result<std::collections::BTreeMap<String, String>, String> {
         let key = key.trim().to_owned();
         let value = value.trim().trim_matches('"').to_owned();
         match key.as_str() {
-            "default_language" | "jobs" | "color" => {}
+            "default_language" | "jobs" | "color" | "dependencies" | "offline" => {}
             other => {
                 return Err(user_error(
                     "config",
                     &format!("unknown key `{other}` in {}", path.display()),
-                    "known keys: default_language, jobs, color",
+                    "known keys: default_language, jobs, color, dependencies, offline",
                 ));
             }
         }
@@ -1802,6 +1816,10 @@ fn config_show() -> Result<i32, String> {
     out_line(format_args!("jobs = {}  (from {})", jv, jsrc));
     let (cv, csrc) = effective("color", &map, "auto", &["OW_COLOR"]);
     out_line(format_args!("color = {}  (from {})", cv, csrc));
+    let (dv2, dsrc2) = effective("dependencies", &map, "auto", &["OW_NO_DEPS"]);
+    out_line(format_args!("dependencies = {}  (from {})", dv2, dsrc2));
+    let (ov, osrc) = effective("offline", &map, "false", &["OW_OFFLINE"]);
+    out_line(format_args!("offline = {}  (from {})", ov, osrc));
     Ok(0)
 }
 
@@ -3191,6 +3209,8 @@ struct RunOptions {
     list: bool,
     show_command: bool,
     watch: bool,
+    no_deps: bool,
+    offline: bool,
 }
 
 /// Parse `ow run` options. The four flags can come in any order, before or
@@ -3200,6 +3220,8 @@ fn parse_run_options(args: &[String]) -> Result<RunOptions, String> {
     let mut list = false;
     let mut show_command = false;
     let mut watch = false;
+    let mut no_deps = false;
+    let mut offline = false;
     let mut path: Option<String> = None;
     let mut arguments: Vec<String> = Vec::new();
     let mut after_separator = false;
@@ -3235,9 +3257,21 @@ fn parse_run_options(args: &[String]) -> Result<RunOptions, String> {
                     "`--watch` is given more than once: keep one copy and run again".to_owned(),
                 )
             }
+            "--no-deps" if !no_deps => no_deps = true,
+            "--no-deps" => {
+                return Err(
+                    "`--no-deps` is given more than once: keep one copy and run again".to_owned(),
+                )
+            }
+            "--offline" if !offline => offline = true,
+            "--offline" => {
+                return Err(
+                    "`--offline` is given more than once: keep one copy and run again".to_owned(),
+                )
+            }
             // `-` alone means standard input, so it is a path and not a flag.
             flag if flag.starts_with('-') && flag != "-" => {
-                return Err(user_error("run", &format!("unknown option `{flag}` for `run`"), "known options are --time, --list, --show-command and --watch; app arguments go after `--`. Run `ow --help`"));
+                return Err(user_error("run", &format!("unknown option `{flag}` for `run`"), "known options are --time, --list, --show-command, --watch, --no-deps and --offline; app arguments go after `--`. Run `ow --help`"));
             }
             other => {
                 if let Some(existing) = &path {
@@ -3268,6 +3302,11 @@ fn parse_run_options(args: &[String]) -> Result<RunOptions, String> {
                 .to_owned(),
         );
     }
+    if no_deps && offline {
+        return Err(
+            "`--no-deps` and `--offline` disagree: keep one of them and run again".to_owned(),
+        );
+    }
     Ok(RunOptions {
         path,
         arguments,
@@ -3275,6 +3314,8 @@ fn parse_run_options(args: &[String]) -> Result<RunOptions, String> {
         list,
         show_command,
         watch,
+        no_deps,
+        offline,
     })
 }
 
@@ -3283,6 +3324,7 @@ fn run_command(args: &[String]) -> Result<i32, String> {
     if options.show_command {
         SHOW_COMMAND.store(true, Ordering::Relaxed);
     }
+    deps::set_run_flags(options.no_deps, options.offline);
     if options.path == "-" {
         return run_standard_input(&options.arguments, options.timed);
     }
@@ -3316,6 +3358,20 @@ fn run_file(path: &str, args: &[String], timed: bool, list: bool) -> Result<i32,
     let source = read_source(path, "run")?;
     warn_when_changed(path);
     let meta = parse_wrapper_meta(&source);
+    if let (Some(recorded), Some((_p, language, entry, project_dir, _k))) =
+        (parse_wrapper_dependencies(&source), &meta)
+    {
+        if !list && !entry.is_empty() {
+            let dir = find_project_dir(path, project_dir, entry);
+            if let Some(manifest) = deps::manifest_for(language, &dir, &dir.join(entry)) {
+                if manifest.wrapper_value() != recorded {
+                    note(format_args!(
+                        "ow: warning: dependencies changed since `ow compile`; using the current set (run `ow compile --force` to record it)"
+                    ));
+                }
+            }
+        }
+    }
     // Format 2 wrappers and plain .ow apps keep the old behaviour.
     let project_mode = meta.is_some() && !list;
     if project_mode {
@@ -3521,10 +3577,23 @@ fn run_python_project(
         ));
     }
     let interpreter = find_python_interpreter()?;
-    let mut command = std::process::Command::new(&interpreter);
+    let prepared = deps::prepare_python(&project_dir, &entry_path, &interpreter)?;
+    let program = match &prepared {
+        Some(prepared) => prepared.python.clone(),
+        None => std::path::PathBuf::from(&interpreter),
+    };
+    let mut command = std::process::Command::new(&program);
     command.arg(&entry_path);
     command.args(args);
     command.current_dir(&project_dir);
+    if let Some(prepared) = &prepared {
+        for (key, value) in deps::python_env(prepared) {
+            command.env(key, value);
+        }
+        if let Some(bin) = prepared.python.parent() {
+            deps::prepend_path(&mut command, bin);
+        }
+    }
     command.stdin(std::process::Stdio::inherit());
     command.stdout(std::process::Stdio::inherit());
     command.stderr(std::process::Stdio::inherit());
@@ -5116,7 +5185,17 @@ fn run_javascript_project(
         ));
     }
     let interpreter = find_node_interpreter()?;
+    let prepared = deps::prepare_javascript(&project_dir, &entry_path)?;
+    if let Some(prepared) = &prepared {
+        deps::link_node_modules(&project_dir, prepared);
+    }
     let mut command = std::process::Command::new(&interpreter);
+    if let Some(prepared) = &prepared {
+        for (key, value) in deps::javascript_env(prepared) {
+            command.env(key, value);
+        }
+        deps::prepend_path(&mut command, &prepared.node_modules.join(".bin"));
+    }
     command.arg(&entry_path);
     command.args(args);
     command.current_dir(&project_dir);
@@ -5176,8 +5255,32 @@ fn run_typescript_project(
             "check the project folder",
         ));
     }
+    // Dependencies first: a project that declares typescript gets tsc from
+    // its prepared environment, no global install needed.
+    let entry_path = project_dir.join(entry);
+    let prepared = if entry_path.is_file() {
+        deps::prepare_javascript(&project_dir, &entry_path)?
+    } else {
+        None
+    };
+    let cached_tsc = prepared.as_ref().and_then(|prepared| {
+        let bin = prepared.node_modules.join(".bin");
+        let candidate = if cfg!(windows) {
+            bin.join("tsc.cmd")
+        } else {
+            bin.join("tsc")
+        };
+        candidate.is_file().then_some(candidate)
+    });
+    let tsc_program = cached_tsc
+        .as_ref()
+        .map(|path| path.display().to_string())
+        .unwrap_or_else(|| "tsc".to_owned());
     // Need both tsc and node.
-    match std::process::Command::new("tsc").arg("--version").output() {
+    match std::process::Command::new(&tsc_program)
+        .arg("--version")
+        .output()
+    {
         Ok(output) if output.status.success() => {}
         Ok(_) => return Err(missing_tsc_message()),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
@@ -5228,7 +5331,7 @@ fn run_typescript_project(
         // Remove stale output to avoid running old code.
         let _ = fs::remove_dir_all(&out_dir);
         let _ = fs::create_dir_all(&out_dir);
-        let mut command = std::process::Command::new("tsc");
+        let mut command = std::process::Command::new(&tsc_program);
         command.arg("--rootDir").arg(".");
         command.arg("--outDir").arg(&out_dir);
         command.arg("--module").arg("commonjs");
@@ -5273,6 +5376,12 @@ fn run_typescript_project(
         )));
     }
     let mut command = std::process::Command::new("node");
+    if let Some(prepared) = &prepared {
+        for (key, value) in deps::javascript_env(prepared) {
+            command.env(key, value);
+        }
+        deps::prepend_path(&mut command, &prepared.node_modules.join(".bin"));
+    }
     command.arg(&js_entry);
     command.args(args);
     command.current_dir(&project_dir);
@@ -5452,6 +5561,11 @@ fn collect_sources(project_dir: &Path, extensions: &[&str]) -> Vec<std::path::Pa
 /// `openwork` folder breaks when that folder was created by another account
 /// with mode 0755 and is therefore not writable.
 fn cache_root() -> std::path::PathBuf {
+    if let Ok(dir) = env::var("OW_CACHE_DIR") {
+        if !dir.trim().is_empty() {
+            return std::path::PathBuf::from(dir);
+        }
+    }
     let user = env::var("USER")
         .or_else(|_| env::var("USERNAME"))
         .or_else(|_| env::var("LOGNAME"))
@@ -5524,6 +5638,9 @@ fn clean_cache(dry_run: bool) -> Result<i32, String> {
             if !path.is_dir() {
                 continue;
             }
+            if path.file_name().map(|name| name == "deps").unwrap_or(false) {
+                continue;
+            }
             let recorded = fs::read_to_string(path.join("project")).unwrap_or_default();
             let project = recorded.trim();
             if !project.is_empty() && Path::new(project).is_dir() {
@@ -5541,14 +5658,15 @@ fn clean_cache(dry_run: bool) -> Result<i32, String> {
             }
         }
     }
+    let (deps_found, deps_removed) = deps::clean_dependency_cache(dry_run);
     if dry_run {
         out_line(format_args!(
-            "{found} unused cache folders in {} (dry run: nothing removed)",
+            "{found} unused cache folders and {deps_found} dependency environments in {} (dry run: nothing removed)",
             root.display()
         ));
     } else {
         out_line(format_args!(
-            "Removed {removed} of {found} unused cache folders from {}",
+            "Removed {removed} of {found} unused cache folders and {deps_removed} of {deps_found} dependency environments from {}",
             root.display()
         ));
     }
@@ -6158,6 +6276,14 @@ fn parse_wrapper_meta(source: &str) -> Option<(String, String, String, String, S
         )),
         _ => None,
     }
+}
+
+/// The dependency manifest hash `ow compile` recorded in a wrapper, as
+/// `python:<sha256>` or `javascript:<sha256>`.
+fn parse_wrapper_dependencies(source: &str) -> Option<String> {
+    source
+        .lines()
+        .find_map(|line| parse_let(line.trim(), "dependencies"))
 }
 
 fn parse_let(line: &str, name: &str) -> Option<String> {
@@ -7137,6 +7263,32 @@ fn compile_directory(directory: &str, output: Option<&str>, force: bool) -> Resu
             }
         }
     }
+    // Record the dependency manifest in the wrapper: the certificate then
+    // covers which dependency set the app was compiled with, and `ow info`
+    // can say when the project changed since.
+    if let Some((_project, language, entry, _dir, _kind)) = parse_wrapper_meta(&generated) {
+        if !entry.is_empty() {
+            if let Some(manifest) =
+                deps::manifest_for(&language, directory, &directory.join(&entry))
+            {
+                if manifest.count > 0 && !generated.contains("let dependencies = ") {
+                    let line = format!(
+                        "let dependencies = {}\n",
+                        quote_wrapper(&manifest.wrapper_value())
+                    );
+                    if let Some(position) = generated.find("let kind = ") {
+                        if let Some(line_end) = generated[position..].find('\n') {
+                            generated.insert_str(position + line_end + 1, &line);
+                        }
+                    } else if let Some(position) = generated.find("let language = ") {
+                        if let Some(line_end) = generated[position..].find('\n') {
+                            generated.insert_str(position + line_end + 1, &line);
+                        }
+                    }
+                }
+            }
+        }
+    }
     openwork_framework::check(&generated)
         .map_err(|error| format!("generated wrapper is not valid .ow: {error}"))?;
     // An `.ow` project must compile as a whole graph before its wrapper is
@@ -7333,6 +7485,18 @@ fn info_one(path: &str) -> Result<String, String> {
             if language == "openwork" {
                 text.push_str("tool:      ow (found)\n");
             } else if let Some(row) = language_row(&language) {
+                if let Some(line) = deps::info_line(
+                    &language,
+                    &resolved,
+                    &resolved.join(
+                        parse_wrapper_meta(&source)
+                            .map(|meta| meta.2)
+                            .unwrap_or_default(),
+                    ),
+                    parse_wrapper_dependencies(&source).as_deref(),
+                ) {
+                    text.push_str(&format!("deps:      {line}\n"));
+                }
                 let found = probe_found(row);
                 text.push_str(&format!(
                     "tool:      {} ({})\n",
@@ -7672,10 +7836,14 @@ fn doctor_json(entries: &[DoctorEntry]) -> String {
         ));
     }
     let missing = entries.iter().filter(|entry| !entry.found).count();
+    let (cache_dir, environments, cache_bytes) = deps::cache_status();
     body.push_str(&format!(
-        "],\"found\":{},\"missing\":{}}}",
+        "],\"found\":{},\"missing\":{},\"dependency_cache\":{{\"dir\":\"{}\",\"environments\":{},\"bytes\":{}}}}}",
         entries.len() - missing,
-        missing
+        missing,
+        escape_json(&cache_dir.display().to_string()),
+        environments,
+        cache_bytes
     ));
     body
 }
@@ -7736,6 +7904,18 @@ fn doctor_command(args: &[String]) -> Result<i32, String> {
                 ));
             }
         }
+        let (cache_dir, environments, cache_bytes) = deps::cache_status();
+        out_line(format_args!(
+            "dependency cache: {} ({} prepared {}, {} MB; `ow clean` removes them)",
+            cache_dir.display(),
+            environments,
+            if environments == 1 {
+                "environment"
+            } else {
+                "environments"
+            },
+            cache_bytes / (1024 * 1024)
+        ));
         let missing: Vec<&str> = entries
             .iter()
             .filter(|entry| !entry.found)
@@ -7898,7 +8078,7 @@ fn escape_json(value: &str) -> String {
 fn print_command_help(command: &str) {
     let text = match command {
         "run" => {
-            "ow run <file.ow> [--time] [--list] [--show-command] [--watch] [-- <app arguments>]\n\
+            "ow run <file.ow> [--time] [--list] [--show-command] [--watch] [--no-deps|--offline] [-- <app arguments>]\n\
              \n\
              Run an app. A wrapper file runs the project it points to; any other file runs on\n\
              its own. `ow run -` reads the app from standard input.\n\
@@ -7909,8 +8089,13 @@ fn print_command_help(command: &str) {
                              and source files\n\
              --show-command  Print the working directory and the command before running\n\
              --watch         Rerun when the app or a file it uses changes; Ctrl-C stops\n\
+             --no-deps       Do not prepare Python/JavaScript dependencies\n\
+             --offline       Only reuse prepared dependencies (OW_OFFLINE=1 works too)\n\
              \n\
-             The four options can come in any order, and app arguments go after `--`.\n\
+             The options can come in any order, and app arguments go after `--`.\n\
+             Python projects (PEP 723 metadata, requirements.txt, pyproject.toml) and\n\
+             JavaScript projects (package.json) get their dependencies installed once\n\
+             into an isolated cache environment and reused; see docs/dependencies.md.\n\
              With --watch, a plain .ow app reruns when it or an imported module changes;\n\
              a wrapper reruns when its project sources change. Errors do not stop the\n\
              watcher: fix the file and it runs again.\n\
@@ -8094,8 +8279,9 @@ fn print_command_help(command: &str) {
         "clean" => {
             "ow clean [--dry-run]\n\
              \n\
-             Remove the build cache folders of projects that moved or were deleted. `ow run`\n\
-             already prunes them; this command does it without running anything.\n\
+             Remove the build cache folders of projects that moved or were deleted, and\n\
+             every prepared Python/JavaScript dependency environment (they are rebuilt\n\
+             on the next run). `ow run` already prunes stale build folders.\n\
              \n\
              Example:\n\
              ow clean --dry-run\n"
@@ -8157,8 +8343,10 @@ OPTIONS:\n\
   --force       Replace an existing .ow file and its certificate\n\
   --show-command Print the working directory and the command before running\n\
   --watch       Rerun `ow run` when the app or a file it uses changes\n\
+  --no-deps     Do not prepare Python/JavaScript dependencies\n\
+  --offline     Only reuse prepared dependencies (no downloads)\n\
 \n\
-The four `run` options can come in any order, before or after the file, and\n\
+The `run` options can come in any order, before or after the file, and\n\
 `--show-command` can be used together with `--time`, `--list` and `--watch`. App\n\
 arguments go after `--`.\n\
 \n\
@@ -9162,6 +9350,8 @@ mod tests {
                 list: true,
                 show_command: true,
                 watch: true,
+                no_deps: false,
+                offline: false,
             }
         );
         // Flags after the file work the same way.

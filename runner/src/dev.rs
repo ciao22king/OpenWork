@@ -640,6 +640,8 @@ const MANIFESTS: &[&str] = &[
     "package.json",
     "tsconfig.json",
     "requirements.txt",
+    "pyproject.toml",
+    "package-lock.json",
     "Gemfile",
     "composer.json",
     "Package.swift",

@@ -1193,3 +1193,218 @@ fn watch_reruns_on_change_and_survives_a_syntax_error() {
     let _ = child.wait();
     let _ = std::fs::remove_dir_all(&directory);
 }
+
+fn ow_with_cache(args: &[&str], cache: &std::path::Path) -> Output {
+    Command::new(env!("CARGO_BIN_EXE_ow"))
+        .args(args)
+        .env("OW_CACHE_DIR", cache)
+        .stdin(Stdio::null())
+        .output()
+        .unwrap()
+}
+
+/// Write a minimal local wheel (no network, no build backend) that pip can
+/// install offline.
+fn write_local_wheel(directory: &std::path::Path, value: &str) {
+    let vendor = directory.join("vendor");
+    std::fs::create_dir_all(&vendor).unwrap();
+    let script = format!(
+        "import zipfile\nwith zipfile.ZipFile(r'{}', 'w') as z:\n    z.writestr('owhello/__init__.py', 'VALUE = \"{}\"\\n')\n    z.writestr('owhello-1.0.dist-info/METADATA', 'Metadata-Version: 2.1\\nName: owhello\\nVersion: 1.0\\n')\n    z.writestr('owhello-1.0.dist-info/WHEEL', 'Wheel-Version: 1.0\\nRoot-Is-Purelib: true\\nTag: py3-none-any\\n')\n    z.writestr('owhello-1.0.dist-info/RECORD', '')\n",
+        vendor.join("owhello-1.0-py3-none-any.whl").display(),
+        value
+    );
+    let status = Command::new("python3")
+        .args(["-c", &script])
+        .status()
+        .unwrap();
+    assert!(status.success());
+}
+
+#[test]
+fn python_dependencies_are_prepared_once_and_reused_offline() {
+    if !tool_available("python3", "--version") {
+        eprintln!("skip: python missing");
+        return;
+    }
+    let directory = temporary("openwork-cli-python-deps");
+    let project = directory.join("pyproj");
+    std::fs::create_dir_all(&project).unwrap();
+    write_local_wheel(&project, "hello from local wheel");
+    std::fs::write(
+        project.join("main.py"),
+        "# /// script\n# requires-python = \">=3.9\"\n# dependencies = [\"./vendor/owhello-1.0-py3-none-any.whl\"]\n# ///\nimport owhello\nprint(owhello.VALUE)\n",
+    )
+    .unwrap();
+    let cache = directory.join("cache");
+    let out = directory.join("out");
+    std::fs::create_dir_all(&out).unwrap();
+    let app = out.join("pyproj.ow");
+    let compiled = ow_with_cache(
+        &[
+            "compile",
+            &project.to_string_lossy(),
+            "-o",
+            &app.to_string_lossy(),
+        ],
+        &cache,
+    );
+    assert!(compiled.status.success(), "{}", stderr(&compiled));
+    let wrapper = std::fs::read_to_string(&app).unwrap();
+    assert!(
+        wrapper.contains("let dependencies = \"python:"),
+        "wrapper does not record dependencies: {wrapper}"
+    );
+
+    let first = ow_with_cache(&["run", &app.to_string_lossy()], &cache);
+    assert!(first.status.success(), "{}", stderr(&first));
+    assert_eq!(
+        normalize_newlines(&stdout(&first)),
+        "hello from local wheel\n"
+    );
+    assert!(
+        stderr(&first).contains("installing 1 python dependency"),
+        "first run does not announce the install: {}",
+        stderr(&first)
+    );
+
+    // Second run reuses the environment silently, also offline.
+    let second = ow_with_cache(&["run", "--offline", &app.to_string_lossy()], &cache);
+    assert!(second.status.success(), "{}", stderr(&second));
+    assert!(
+        !stderr(&second).contains("installing"),
+        "second run reinstalls: {}",
+        stderr(&second)
+    );
+
+    let info = ow_with_cache(&["info", &app.to_string_lossy()], &cache);
+    assert!(stdout(&info).contains("deps:"), "{}", stdout(&info));
+    assert!(
+        stdout(&info).contains("cache prepared"),
+        "{}",
+        stdout(&info)
+    );
+
+    // Changing the local dependency rebuilds the environment.
+    write_local_wheel(&project, "hello again");
+    let third = ow_with_cache(&["run", &app.to_string_lossy()], &cache);
+    assert!(third.status.success(), "{}", stderr(&third));
+    assert_eq!(normalize_newlines(&stdout(&third)), "hello again\n");
+    assert!(stderr(&third).contains("installing"));
+
+    // `ow clean` removes the prepared environments.
+    let clean = ow_with_cache(&["clean"], &cache);
+    assert!(clean.status.success(), "{}", stderr(&clean));
+    assert!(stdout(&clean).contains("dependency environments"));
+    let deps = cache.join("deps");
+    let remaining = std::fs::read_dir(&deps)
+        .map(|entries| {
+            entries
+                .flatten()
+                .filter(|entry| entry.file_name().to_string_lossy().starts_with("python-"))
+                .count()
+        })
+        .unwrap_or(0);
+    assert_eq!(remaining, 0);
+    let _ = std::fs::remove_dir_all(&directory);
+}
+
+#[test]
+fn offline_without_cache_and_no_deps_are_clear() {
+    if !tool_available("python3", "--version") {
+        eprintln!("skip: python missing");
+        return;
+    }
+    let directory = temporary("openwork-cli-offline-deps");
+    let project = directory.join("remote");
+    std::fs::create_dir_all(&project).unwrap();
+    std::fs::write(project.join("main.py"), "print('hi')\n").unwrap();
+    std::fs::write(project.join("requirements.txt"), "requests==2.32.3\n").unwrap();
+    let cache = directory.join("cache");
+    let out = directory.join("out");
+    std::fs::create_dir_all(&out).unwrap();
+    let app = out.join("remote.ow");
+    let compiled = ow_with_cache(
+        &[
+            "compile",
+            &project.to_string_lossy(),
+            "-o",
+            &app.to_string_lossy(),
+        ],
+        &cache,
+    );
+    assert!(compiled.status.success(), "{}", stderr(&compiled));
+
+    let offline = ow_with_cache(&["run", "--offline", &app.to_string_lossy()], &cache);
+    assert_eq!(offline.status.code(), Some(1));
+    assert!(
+        stderr(&offline).contains("offline mode"),
+        "{}",
+        stderr(&offline)
+    );
+
+    // --no-deps runs with the system interpreter and prepares nothing.
+    let no_deps = ow_with_cache(&["run", "--no-deps", &app.to_string_lossy()], &cache);
+    assert!(no_deps.status.success(), "{}", stderr(&no_deps));
+    assert_eq!(normalize_newlines(&stdout(&no_deps)), "hi\n");
+    assert!(!cache.join("deps").exists());
+    let _ = std::fs::remove_dir_all(&directory);
+}
+
+#[test]
+fn javascript_dependencies_are_prepared_for_esm() {
+    if !tool_available("node", "--version") || !tool_available("npm", "--version") {
+        eprintln!("skip: node/npm missing");
+        return;
+    }
+    let directory = temporary("openwork-cli-js-deps");
+    let project = directory.join("jsproj");
+    let local = project.join("local-left");
+    std::fs::create_dir_all(&local).unwrap();
+    std::fs::write(
+        project.join("package.json"),
+        "{\"name\":\"jsproj\",\"private\":true,\"type\":\"module\",\"dependencies\":{\"ow-left\":\"file:./local-left\"}}\n",
+    )
+    .unwrap();
+    std::fs::write(
+        project.join("main.js"),
+        "import { value } from \"ow-left\";\nconsole.log(value);\n",
+    )
+    .unwrap();
+    std::fs::write(
+        local.join("package.json"),
+        "{\"name\":\"ow-left\",\"version\":\"1.0.0\",\"type\":\"module\",\"exports\":\"./index.js\"}\n",
+    )
+    .unwrap();
+    std::fs::write(
+        local.join("index.js"),
+        "export const value = \"hello from local npm package\";\n",
+    )
+    .unwrap();
+    let cache = directory.join("cache");
+    let out = directory.join("out");
+    std::fs::create_dir_all(&out).unwrap();
+    let app = out.join("jsproj.ow");
+    let compiled = ow_with_cache(
+        &[
+            "compile",
+            &project.to_string_lossy(),
+            "-o",
+            &app.to_string_lossy(),
+        ],
+        &cache,
+    );
+    assert!(compiled.status.success(), "{}", stderr(&compiled));
+
+    let first = ow_with_cache(&["run", &app.to_string_lossy()], &cache);
+    assert!(first.status.success(), "{}", stderr(&first));
+    assert_eq!(
+        normalize_newlines(&stdout(&first)),
+        "hello from local npm package\n"
+    );
+    assert!(stderr(&first).contains("installing 1 javascript dependency"));
+
+    let second = ow_with_cache(&["run", "--offline", &app.to_string_lossy()], &cache);
+    assert!(second.status.success(), "{}", stderr(&second));
+    assert!(!stderr(&second).contains("installing"));
+    let _ = std::fs::remove_dir_all(&directory);
+}
