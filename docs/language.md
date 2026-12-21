@@ -223,11 +223,18 @@ against the current folder, since it has no folder of its own.
 
 `ow compile` understands `.ow` projects too: a folder with `main.ow` (or
 `app.ow`, or a single `.ow` file) plus its modules compiles to a wrapper
-that lists every source file and runs the entry module, with the project
-folder as working directory. Compiling checks the whole import graph
-first, so a broken module fails the compile instead of surprising whoever
-receives the app. The modules stay in their own files next to the wrapper,
-like every other language OpenWork wraps.
+that lists every source file and runs the entry module. Compiling checks
+the whole import graph first, so a broken module fails the compile instead
+of surprising whoever receives the app. The entry, its modules and the
+`assets/` folder are embedded in the wrapper, so the single file runs on
+its own; `--no-embed` keeps the old reference-only wrapper. See
+[single-file.md](single-file.md).
+
+Files under `assets/` are the app's shipped data. `asset_text(name)`
+returns one as text, `asset_bytes(name)` as a list of byte numbers, and
+`assets()` lists the names, all relative to `assets/`. In development the
+names read from the folder on disk; in a compiled single-file app they
+come from inside the file, so the same code runs in both worlds.
 
 There are limits against accidents: at most 256 modules, an import chain
 at most 32 deep, and 16 MB of source in total.
@@ -561,6 +568,9 @@ print format_date(1709164800)
 | `read(path)` | text | file contents as text | file cannot be read |
 | `write(path, text)` | two texts | bytes written; creates or replaces the file | file cannot be written; text above 10 MB |
 | `append_text(path, text)` | two texts | bytes written; adds to the end of the file | file cannot be written; text above 10 MB |
+| `asset_text(name)` | text | the named `assets/` file as text | asset missing, name escapes `assets/`, or not UTF-8 |
+| `asset_bytes(name)` | text | the named `assets/` file as a list of byte numbers | asset missing, or name escapes `assets/` |
+| `assets()` | none | sorted list of asset names | never |
 
 ## Exit codes
 

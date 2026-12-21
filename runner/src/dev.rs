@@ -196,10 +196,17 @@ fn run_test_file(file: &Path, update_snapshots: bool, records: &mut Vec<TestReco
         .and_then(|stem| stem.to_str())
         .unwrap_or("test")
         .to_owned();
-    let run = openwork_framework::Runtime::default()
+    let mut runtime = openwork_framework::Runtime::default()
         .with_input(Box::new(io::Cursor::new(Vec::new())))
-        .with_snapshots(snapshot_dir, prefix, update_snapshots)
-        .execute_tests(&program, &[]);
+        .with_snapshots(snapshot_dir, prefix, update_snapshots);
+    let asset_dir = file
+        .parent()
+        .map(|parent| parent.join("assets"))
+        .filter(|dir| dir.is_dir());
+    if let Some(dir) = asset_dir {
+        runtime = runtime.with_asset_dir(dir);
+    }
+    let run = runtime.execute_tests(&program, &[]);
     let run = match run {
         Ok(run) => run,
         Err(error) => {
@@ -324,7 +331,12 @@ fn repl_loop() -> i32 {
     let interactive = io::stdin().is_terminal();
     let reader = SharedReader(Arc::new(Mutex::new(io::BufReader::new(io::stdin()))));
     let base = env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
-    let mut session = openwork_framework::Session::new(base).with_input(Box::new(reader.clone()));
+    let mut session =
+        openwork_framework::Session::new(base.clone()).with_input(Box::new(reader.clone()));
+    let asset_dir = base.join("assets");
+    if asset_dir.is_dir() {
+        session = session.with_asset_dir(asset_dir);
+    }
     if interactive {
         out_line("OpenWork REPL - type code, :help for commands, :quit to exit");
     }
@@ -601,6 +613,11 @@ fn watch_files(path: &Path, list: bool) -> BTreeSet<PathBuf> {
     let Ok(source) = fs::read_to_string(path) else {
         return files;
     };
+    // A single-file app carries its project inside the wrapper:
+    // recompiling changes the wrapper, and that is what watch sees.
+    if source.contains("let embedded_format =") {
+        return files;
+    }
     match parse_wrapper_meta(&source) {
         Some((_project, language, entry, project_dir, _kind)) if !list => {
             let dir = find_project_dir(path, &project_dir, &entry);

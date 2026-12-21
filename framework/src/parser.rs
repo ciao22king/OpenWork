@@ -1542,14 +1542,14 @@ fn binary_operator(kind: &TokenKind) -> Option<(BinaryOperator, u8)> {
 fn builtin_arity(name: &str, count: usize) -> Option<(&'static str, bool)> {
     let (expected, allowed) = match name {
         "arg" | "len" | "str" | "num" | "upper" | "lower" | "trim" | "abs" | "sqrt" | "env"
-        | "open" | "read" | "keys" | "values" | "sort" | "reverse" | "json_parse"
-        | "format_date" | "format_time" => ("1 argument", count == 1),
+        | "open" | "read" | "asset_text" | "asset_bytes" | "keys" | "values" | "sort"
+        | "reverse" | "json_parse" | "format_date" | "format_time" => ("1 argument", count == 1),
         "contains" | "starts" | "ends" | "min" | "max" | "index" | "repeat" | "pow" | "append"
         | "gcd" | "lcm" | "join" | "has" | "remove" | "merge" | "write" | "append_text"
         | "random_int" => ("2 arguments", count == 2),
         "replace" | "sub" | "clamp" | "put" => ("3 arguments", count == 3),
         "input" => ("0 or 1 argument", count <= 1),
-        "os" | "home" | "sep" | "cwd" | "random" | "now" => ("0 arguments", count == 0),
+        "os" | "home" | "sep" | "cwd" | "random" | "now" | "assets" => ("0 arguments", count == 0),
         "split" | "json_stringify" | "assert" => ("1 or 2 arguments", count == 1 || count == 2),
         "assert_eq" | "assert_ne" | "assert_snapshot" => {
             ("2 or 3 arguments", count == 2 || count == 3)

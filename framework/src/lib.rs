@@ -168,6 +168,22 @@ pub fn compile_file(path: impl AsRef<Path>) -> Result<Program, Error> {
     Ok(Program { graph })
 }
 
+/// Load, parse and validate a program from an in-memory bundle of
+/// sources, as a compiled single-file app carries: `files` maps
+/// normalized relative paths (`main.ow`, `lib/util.ow`) to source text
+/// and `entry` names the entry module. Imports resolve inside the
+/// bundle and may not leave it; errors name the original file and line.
+pub fn compile_embedded(files: &[(String, String)], entry: &str) -> Result<Program, Error> {
+    let graph = modules::load_embedded(files, entry)?;
+    Ok(Program { graph })
+}
+
+/// Validate an embedded bundle without executing it; see
+/// [`compile_embedded`].
+pub fn check_embedded(files: &[(String, String)], entry: &str) -> Result<(), Error> {
+    compile_embedded(files, entry).map(|_| ())
+}
+
 /// Validate a source program without executing it.
 pub fn check(source: &str) -> Result<(), Error> {
     compile(source).map(|_| ())
@@ -2372,6 +2388,47 @@ print now() > 1700000000
             error.message
         );
     }
+    #[test]
+    fn embedded_bundle_runs_modules_and_assets_without_disk() {
+        let files = vec![
+            (
+                "main.ow".to_owned(),
+                "import \"lib/util.ow\" as util\nprint util.greet(\"Ada\")\nprint asset_text(\"data/words.txt\")\nprint assets()\nprint asset_bytes(\"blob.bin\")\n".to_owned(),
+            ),
+            (
+                "lib/util.ow".to_owned(),
+                "fn greet(name) {\n  return \"hello \" + name\n}\n".to_owned(),
+            ),
+        ];
+        let program = super::compile_embedded(&files, "main.ow").unwrap();
+        let mut output = Vec::new();
+        Runtime::default()
+            .with_assets([
+                ("data/words.txt".to_owned(), b"words here".to_vec()),
+                ("blob.bin".to_owned(), vec![0, 159, 255, 10]),
+            ])
+            .execute(&program, &[], &mut output)
+            .unwrap();
+        assert_eq!(
+            String::from_utf8(output).unwrap(),
+            "hello Ada\nwords here\n[blob.bin, data/words.txt]\n[0, 159, 255, 10]\n"
+        );
+        // Imports may not leave the bundle, and missing modules name
+        // the importing file.
+        let escaping = vec![(
+            "main.ow".to_owned(),
+            "import \"../outside.ow\"\n".to_owned(),
+        )];
+        let error = match super::compile_embedded(&escaping, "main.ow") {
+            Ok(_) => panic!("escaping import compiled"),
+            Err(error) => error,
+        };
+        assert_eq!(error.source.as_deref(), Some("main.ow"));
+        // Asset names may not escape the assets folder.
+        let error = error_of("print asset_text(\"../secret.txt\")\n");
+        assert!(error.message.contains("assets folder"), "{}", error.message);
+    }
+
     #[test]
     fn assertions_pass_and_report_expected_and_actual() {
         assert_eq!(

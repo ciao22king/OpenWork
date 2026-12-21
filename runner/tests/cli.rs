@@ -986,14 +986,26 @@ fn compiles_runs_and_moves_a_multi_file_openwork_project() {
     assert!(run.status.success(), "{}", stderr(&run));
     assert_eq!(normalize_newlines(&stdout(&run)), "42\n");
 
-    // Breaking a module is caught by checking the wrapper.
+    // The single file carries its modules: breaking the external copy
+    // changes nothing until the app is recompiled.
     std::fs::write(
         moved.join("app/lib/util.ow"),
         "fn triple(n) { return n * 3 }\n",
     )
     .unwrap();
     let check = ow(&["check", &moved_app.to_string_lossy()]);
-    assert!(!check.status.success());
+    assert!(check.status.success(), "{}", stderr(&check));
+    let run = ow(&["run", &moved_app.to_string_lossy()]);
+    assert_eq!(normalize_newlines(&stdout(&run)), "42\n");
+    // Recompiling the broken graph is caught at compile time.
+    let recompiled = ow(&[
+        "compile",
+        &moved.join("app").to_string_lossy(),
+        "-o",
+        &moved_app.to_string_lossy(),
+        "--force",
+    ]);
+    assert!(!recompiled.status.success());
     let _ = std::fs::remove_dir_all(&directory);
     let _ = std::fs::remove_dir_all(&moved);
 }
@@ -1278,18 +1290,33 @@ fn python_dependencies_are_prepared_once_and_reused_offline() {
 
     let info = ow_with_cache(&["info", &app.to_string_lossy()], &cache);
     assert!(stdout(&info).contains("deps:"), "{}", stdout(&info));
-    assert!(
-        stdout(&info).contains("cache prepared"),
-        "{}",
-        stdout(&info)
-    );
+    assert!(stdout(&info).contains("(embedded)"), "{}", stdout(&info));
 
-    // Changing the local dependency rebuilds the environment.
+    // The single file carries its dependency: changing the local wheel
+    // changes nothing until the app is recompiled, and then the new
+    // set installs into a fresh environment.
     write_local_wheel(&project, "hello again");
     let third = ow_with_cache(&["run", &app.to_string_lossy()], &cache);
     assert!(third.status.success(), "{}", stderr(&third));
-    assert_eq!(normalize_newlines(&stdout(&third)), "hello again\n");
-    assert!(stderr(&third).contains("installing"));
+    assert_eq!(
+        normalize_newlines(&stdout(&third)),
+        "hello from local wheel\n"
+    );
+    let recompiled = ow_with_cache(
+        &[
+            "compile",
+            &project.to_string_lossy(),
+            "-o",
+            &app.to_string_lossy(),
+            "--force",
+        ],
+        &cache,
+    );
+    assert!(recompiled.status.success(), "{}", stderr(&recompiled));
+    let fourth = ow_with_cache(&["run", &app.to_string_lossy()], &cache);
+    assert!(fourth.status.success(), "{}", stderr(&fourth));
+    assert_eq!(normalize_newlines(&stdout(&fourth)), "hello again\n");
+    assert!(stderr(&fourth).contains("installing"));
 
     // `ow clean` removes the prepared environments.
     let clean = ow_with_cache(&["clean"], &cache);
@@ -1406,5 +1433,247 @@ fn javascript_dependencies_are_prepared_for_esm() {
     let second = ow_with_cache(&["run", "--offline", &app.to_string_lossy()], &cache);
     assert!(second.status.success(), "{}", stderr(&second));
     assert!(!stderr(&second).contains("installing"));
+    let _ = std::fs::remove_dir_all(&directory);
+}
+
+#[test]
+fn single_file_ow_app_runs_alone_with_modules_and_assets() {
+    let directory = temporary("openwork-cli-single-file-ow");
+    let project = directory.join("demo");
+    std::fs::create_dir_all(project.join("lib")).unwrap();
+    std::fs::create_dir_all(project.join("assets/data")).unwrap();
+    std::fs::write(
+        project.join("main.ow"),
+        "import \"lib/util.ow\" as util\nprint util.greet(\"Ada\")\nprint asset_text(\"data/words.txt\")\nprint assets()\nprint asset_bytes(\"blob.bin\")\n",
+    )
+    .unwrap();
+    std::fs::write(
+        project.join("lib/util.ow"),
+        "fn greet(name) {\n  return \"hello \" + name\n}\n",
+    )
+    .unwrap();
+    std::fs::write(project.join("assets/data/words.txt"), "words here").unwrap();
+    std::fs::write(project.join("assets/blob.bin"), [0u8, 159, 255, 10]).unwrap();
+    std::fs::write(project.join("notes.txt"), "stays behind").unwrap();
+    let cache = directory.join("cache");
+    let out = directory.join("out");
+    std::fs::create_dir_all(&out).unwrap();
+    let app = out.join("demo.ow");
+    let compiled = ow_with_cache(
+        &[
+            "compile",
+            &project.to_string_lossy(),
+            "-o",
+            &app.to_string_lossy(),
+        ],
+        &cache,
+    );
+    assert!(compiled.status.success(), "{}", stderr(&compiled));
+    assert!(
+        stdout(&compiled).contains("Embedded 4 files"),
+        "{}",
+        stdout(&compiled)
+    );
+    assert!(
+        stdout(&compiled).contains("notes.txt"),
+        "{}",
+        stdout(&compiled)
+    );
+
+    // Only the wrapper travels: no project, no certificate.
+    let alone = directory.join("alone");
+    std::fs::create_dir_all(&alone).unwrap();
+    let solo = alone.join("demo.ow");
+    std::fs::copy(&app, &solo).unwrap();
+    std::fs::remove_dir_all(&project).unwrap();
+    let run = ow_with_cache(&["run", &solo.to_string_lossy()], &cache);
+    assert!(run.status.success(), "{}", stderr(&run));
+    assert_eq!(
+        normalize_newlines(&stdout(&run)),
+        "hello Ada\nwords here\n[blob.bin, data/words.txt]\n[0, 159, 255, 10]\n"
+    );
+    for command in ["check", "verify", "info"] {
+        let output = ow_with_cache(&[command, &solo.to_string_lossy()], &cache);
+        assert!(output.status.success(), "{command}: {}", stderr(&output));
+    }
+    let info = ow_with_cache(&["info", "--json", &solo.to_string_lossy()], &cache);
+    assert!(
+        stdout(&info).contains("\"embedded_files\": 4"),
+        "{}",
+        stdout(&info)
+    );
+
+    // A hand-edited payload is refused, not executed.
+    let wrapper = std::fs::read_to_string(&solo).unwrap();
+    let tampered = wrapper.replacen("d29yZHMgaGVyZQ==", "d29yZHMgaGVyZQ==x", 1);
+    assert_ne!(tampered, wrapper);
+    std::fs::write(&solo, tampered).unwrap();
+    let run = ow_with_cache(&["run", &solo.to_string_lossy()], &cache);
+    assert!(!run.status.success());
+    assert!(stderr(&run).contains("embedded"), "{}", stderr(&run));
+    let _ = std::fs::remove_dir_all(&directory);
+}
+
+#[test]
+fn single_file_python_app_runs_alone_with_local_dependency() {
+    if !tool_available("python3", "--version") {
+        eprintln!("skip: python missing");
+        return;
+    }
+    let directory = temporary("openwork-cli-single-file-python");
+    let project = directory.join("pyapp");
+    std::fs::create_dir_all(&project).unwrap();
+    write_local_wheel(&project, "hello from embedded wheel");
+    std::fs::write(
+        project.join("main.py"),
+        "# /// script\n# requires-python = \">=3.9\"\n# dependencies = [\"./vendor/owhello-1.0-py3-none-any.whl\"]\n# ///\nimport owhello, pathlib\nprint(owhello.VALUE)\nprint(pathlib.Path('data.txt').read_text().strip())\n",
+    )
+    .unwrap();
+    std::fs::write(project.join("data.txt"), "py data\n").unwrap();
+    std::fs::write(project.join(".env"), "SECRET=1\n").unwrap();
+    let cache = directory.join("cache");
+    let out = directory.join("out");
+    std::fs::create_dir_all(&out).unwrap();
+    let app = out.join("pyapp.ow");
+    let compiled = ow_with_cache(
+        &[
+            "compile",
+            &project.to_string_lossy(),
+            "-o",
+            &app.to_string_lossy(),
+        ],
+        &cache,
+    );
+    assert!(compiled.status.success(), "{}", stderr(&compiled));
+    assert!(
+        stdout(&compiled).contains(".env (hidden)"),
+        "{}",
+        stdout(&compiled)
+    );
+    let wrapper = std::fs::read_to_string(&app).unwrap();
+    assert!(
+        !wrapper.contains("SECRET"),
+        "secret travelled in the wrapper"
+    );
+
+    let alone = directory.join("alone");
+    std::fs::create_dir_all(&alone).unwrap();
+    let solo = alone.join("pyapp.ow");
+    std::fs::copy(&app, &solo).unwrap();
+    std::fs::remove_dir_all(&project).unwrap();
+    let run = ow_with_cache(&["run", &solo.to_string_lossy()], &cache);
+    assert!(run.status.success(), "{}", stderr(&run));
+    assert_eq!(
+        normalize_newlines(&stdout(&run)),
+        "hello from embedded wheel\npy data\n"
+    );
+    // Second run reuses extraction and dependency environment offline.
+    let run = ow_with_cache(&["run", "--offline", &solo.to_string_lossy()], &cache);
+    assert!(run.status.success(), "{}", stderr(&run));
+    let _ = std::fs::remove_dir_all(&directory);
+}
+
+#[test]
+fn single_file_javascript_app_runs_alone_with_local_dependency() {
+    if !tool_available("node", "--version") || !tool_available("npm", "--version") {
+        eprintln!("skip: node/npm missing");
+        return;
+    }
+    let directory = temporary("openwork-cli-single-file-js");
+    let project = directory.join("jsapp");
+    std::fs::create_dir_all(project.join("local-left")).unwrap();
+    std::fs::write(
+        project.join("package.json"),
+        "{\"name\":\"jsapp\",\"private\":true,\"type\":\"module\",\"dependencies\":{\"ow-left\":\"file:./local-left\"}}\n",
+    )
+    .unwrap();
+    std::fs::write(
+        project.join("local-left/package.json"),
+        "{\"name\":\"ow-left\",\"version\":\"1.0.0\",\"type\":\"module\",\"main\":\"index.js\"}\n",
+    )
+    .unwrap();
+    std::fs::write(
+        project.join("local-left/index.js"),
+        "export const value = \"hello from embedded npm package\";\n",
+    )
+    .unwrap();
+    std::fs::write(
+        project.join("main.js"),
+        "import { value } from \"ow-left\";\nconsole.log(value);\n",
+    )
+    .unwrap();
+    let cache = directory.join("cache");
+    let out = directory.join("out");
+    std::fs::create_dir_all(&out).unwrap();
+    let app = out.join("jsapp.ow");
+    let compiled = ow_with_cache(
+        &[
+            "compile",
+            &project.to_string_lossy(),
+            "-o",
+            &app.to_string_lossy(),
+        ],
+        &cache,
+    );
+    assert!(compiled.status.success(), "{}", stderr(&compiled));
+    let alone = directory.join("alone");
+    std::fs::create_dir_all(&alone).unwrap();
+    let solo = alone.join("jsapp.ow");
+    std::fs::copy(&app, &solo).unwrap();
+    std::fs::remove_dir_all(&project).unwrap();
+    let run = ow_with_cache(&["run", &solo.to_string_lossy()], &cache);
+    assert!(run.status.success(), "{}", stderr(&run));
+    assert_eq!(
+        normalize_newlines(&stdout(&run)),
+        "hello from embedded npm package\n"
+    );
+    let _ = std::fs::remove_dir_all(&directory);
+}
+
+#[test]
+fn no_embed_wrapper_still_references_the_project() {
+    let directory = temporary("openwork-cli-no-embed");
+    let project = directory.join("demo");
+    std::fs::create_dir_all(project.join("assets")).unwrap();
+    std::fs::write(project.join("main.ow"), "print asset_text(\"a.txt\")\n").unwrap();
+    std::fs::write(project.join("assets/a.txt"), "legacy assets").unwrap();
+    let app = directory.join("demo.ow");
+    let compiled = ow(&[
+        "compile",
+        &project.to_string_lossy(),
+        "-o",
+        &app.to_string_lossy(),
+        "--no-embed",
+    ]);
+    assert!(compiled.status.success(), "{}", stderr(&compiled));
+    let wrapper = std::fs::read_to_string(&app).unwrap();
+    assert!(!wrapper.contains("embedded_format"), "{wrapper}");
+    let run = ow(&["run", &app.to_string_lossy()]);
+    assert!(run.status.success(), "{}", stderr(&run));
+    assert_eq!(normalize_newlines(&stdout(&run)), "legacy assets\n");
+    let _ = std::fs::remove_dir_all(&directory);
+}
+
+#[test]
+fn embed_limit_is_a_clear_compile_error() {
+    let directory = temporary("openwork-cli-embed-limit");
+    let project = directory.join("demo");
+    std::fs::create_dir_all(project.join("assets")).unwrap();
+    std::fs::write(project.join("main.ow"), "print \"hi\"\n").unwrap();
+    std::fs::write(project.join("assets/big.bin"), vec![7u8; 10_000_001]).unwrap();
+    let app = directory.join("demo.ow");
+    let compiled = ow(&[
+        "compile",
+        &project.to_string_lossy(),
+        "-o",
+        &app.to_string_lossy(),
+    ]);
+    assert!(!compiled.status.success());
+    assert!(
+        stderr(&compiled).contains("limit for one embedded file"),
+        "{}",
+        stderr(&compiled)
+    );
+    assert!(!app.exists());
     let _ = std::fs::remove_dir_all(&directory);
 }

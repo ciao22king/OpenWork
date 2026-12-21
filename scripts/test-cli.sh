@@ -529,4 +529,58 @@ if OW_CACHE_DIR="$PWD/deps-cache-empty" "$OW" run --offline deps-out-remote/deps
 fi
 grep -q 'offline mode' deps-offline.err || fail "offline error is not clear"
 
+# Single-file apps: the wrapper alone runs, with modules and assets.
+mkdir -p single/demo/lib single/demo/assets single/alone single/out
+printf '%s\n' 'import "lib/util.ow" as util' 'print util.greet("Ada")' 'print asset_text("words.txt")' >single/demo/main.ow
+printf '%s\n' 'fn greet(name) {' '  return "hello " + name' '}' >single/demo/lib/util.ow
+printf 'words here' >single/demo/assets/words.txt
+"$OW" compile single/demo -o single/out/demo.ow >single-compile.txt ||
+  fail "compile single-file ow project"
+grep -q 'Embedded 3 files' single-compile.txt || fail "compile does not report embedding"
+cp single/out/demo.ow single/alone/
+rm -rf single/demo
+(cd single/alone && OW_CACHE_DIR="$PWD/../cache" "$OW" run demo.ow >run.txt) ||
+  fail "run single-file ow app alone"
+grep -qx 'hello Ada' single/alone/run.txt || fail "embedded module did not run"
+grep -qx 'words here' single/alone/run.txt || fail "embedded asset did not read"
+(cd single/alone && "$OW" verify demo.ow >/dev/null) ||
+  fail "verify single-file app without certificate"
+(cd single/alone && "$OW" info demo.ow >info.txt) ||
+  fail "info single-file app without certificate"
+grep -q 'embedded:  3 files' single/alone/info.txt || fail "info does not list embedded files"
+# A tampered payload is refused.
+sed 's/d29yZHMgaGVyZQ==/d29yZHMgaGVyZQ==x/' single/alone/demo.ow >single/alone/tampered.ow
+if (cd single/alone && "$OW" run tampered.ow >/dev/null 2>tampered.err); then
+  fail "tampered single-file app runs"
+fi
+grep -q 'embedded' single/alone/tampered.err || fail "tamper error is not clear"
+# --no-embed keeps the reference-only wrapper.
+mkdir -p single/legacy single/legacy-out
+printf '%s\n' 'print "legacy"' >single/legacy/main.ow
+"$OW" compile single/legacy -o single/legacy-out/legacy.ow --no-embed >/dev/null ||
+  fail "compile --no-embed"
+if grep -q 'embedded_format' single/legacy-out/legacy.ow; then
+  fail "--no-embed wrapper carries a bundle"
+fi
+"$OW" run single/legacy-out/legacy.ow >single-legacy.txt ||
+  fail "run legacy wrapper"
+grep -qx 'legacy' single-legacy.txt || fail "legacy wrapper output wrong"
+if command -v python3 >/dev/null 2>&1; then
+  mkdir -p single/pyapp single/pyalone single/pyout
+  printf '%s\n' 'import pathlib' 'print(pathlib.Path("data.txt").read_text().strip())' >single/pyapp/main.py
+  printf 'py data\n' >single/pyapp/data.txt
+  printf 'SECRET=1\n' >single/pyapp/.env
+  OW_CACHE_DIR="$PWD/single/cache" "$OW" compile single/pyapp -o single/pyout/pyapp.ow >single-py-compile.txt ||
+    fail "compile single-file python project"
+  grep -q '.env (hidden)' single-py-compile.txt || fail "compile does not report excluded .env"
+  if grep -q 'SECRET' single/pyout/pyapp.ow; then
+    fail "secret travelled in the single file"
+  fi
+  cp single/pyout/pyapp.ow single/pyalone/
+  rm -rf single/pyapp
+  (cd single/pyalone && OW_CACHE_DIR="$PWD/../cache" "$OW" run pyapp.ow >run.txt) ||
+    fail "run single-file python app alone"
+  grep -qx 'py data' single/pyalone/run.txt || fail "embedded python data missing"
+fi
+
 echo "All CLI checks passed."

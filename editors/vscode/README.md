@@ -17,7 +17,7 @@ the same `ow` binary on macOS, Linux, and Windows.
 - **Run, watch, test, check, REPL** commands in the editor title bar, the
   Explorer and editor context menus, and the Command Palette. Run and watch
   use the integrated terminal; a status bar button runs the current file.
-- **Hover and completion** for all 55 built-ins and the keywords, with
+- **Hover and completion** for all 58 built-ins and the keywords, with
   signatures, short descriptions, and parameter placeholders.
 - **OpenWork sidebar**: a dedicated activity-bar tab with three views.
   *OpenWork* shows the `ow` status (found version, or a shortcut to the

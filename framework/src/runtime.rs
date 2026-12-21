@@ -3,7 +3,7 @@ use std::collections::{HashMap, HashSet};
 use std::env;
 use std::fmt;
 use std::io::{BufRead, Write};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 use crate::json;
@@ -131,6 +131,86 @@ pub struct Runtime {
     opener: fn(&str) -> bool,
     random_seed: Option<u64>,
     snapshots: Option<SnapshotContext>,
+    assets: AssetStore,
+}
+
+/// Files an app ships with itself, read through `asset_text`,
+/// `asset_bytes` and `assets`. In a compiled single-file app the runner
+/// embeds the project's `assets/` folder and hands the bytes over with
+/// [`Runtime::with_assets`]; while developing, [`Runtime::with_asset_dir`]
+/// reads the same names from disk, so one program runs in both worlds.
+/// Names are relative paths with `/` separators, such as
+/// `data/words.txt`; absolute names and `..` are refused.
+#[derive(Clone, Default)]
+struct AssetStore {
+    embedded: std::collections::HashMap<String, Vec<u8>>,
+    directory: Option<PathBuf>,
+}
+
+impl AssetStore {
+    fn read(&self, name: &str) -> Result<Vec<u8>, String> {
+        let name = normalize_asset_name(name)?;
+        if let Some(bytes) = self.embedded.get(&name) {
+            return Ok(bytes.clone());
+        }
+        if let Some(directory) = &self.directory {
+            let path = directory.join(&name);
+            return std::fs::read(&path)
+                .map_err(|error| format!("cannot read asset `{name}`: {error}"));
+        }
+        Err(format!(
+            "asset `{name}` is not embedded in this app and no assets folder is available"
+        ))
+    }
+
+    fn list(&self) -> Vec<String> {
+        let mut names: Vec<String> = self.embedded.keys().cloned().collect();
+        if let Some(directory) = &self.directory {
+            collect_asset_names(directory, directory, &mut names, 0);
+        }
+        names.sort();
+        names.dedup();
+        names
+    }
+}
+
+fn normalize_asset_name(name: &str) -> Result<String, String> {
+    let unified = name.replace('\\', "/");
+    let mut parts: Vec<&str> = Vec::new();
+    for part in unified.split('/') {
+        match part {
+            "" | "." => {}
+            ".." => {
+                return Err(format!(
+                    "asset name `{name}` must stay inside the assets folder"
+                ))
+            }
+            other => parts.push(other),
+        }
+    }
+    if parts.is_empty() || unified.starts_with('/') {
+        return Err(format!("asset name `{name}` must be a relative path"));
+    }
+    Ok(parts.join("/"))
+}
+
+fn collect_asset_names(root: &Path, directory: &Path, names: &mut Vec<String>, depth: usize) {
+    if depth > 16 {
+        return;
+    }
+    let Ok(entries) = std::fs::read_dir(directory) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.is_dir() {
+            collect_asset_names(root, &path, names, depth + 1);
+        } else if path.is_file() {
+            if let Ok(relative) = path.strip_prefix(root) {
+                names.push(relative.to_string_lossy().replace('\\', "/"));
+            }
+        }
+    }
 }
 
 /// Where `assert_snapshot` reads and writes, set by `ow test`: a
@@ -177,6 +257,7 @@ impl Runtime {
             opener: open_path,
             random_seed: None,
             snapshots: None,
+            assets: AssetStore::default(),
         }
     }
 
@@ -210,6 +291,27 @@ impl Runtime {
             prefix: prefix.into(),
             update,
         });
+        self
+    }
+
+    /// Embed asset files in the app: `asset_text(name)`,
+    /// `asset_bytes(name)` and `assets()` read them by relative name,
+    /// such as `data/words.txt`. A compiled single-file app carries its
+    /// project's `assets/` folder this way.
+    pub fn with_assets(mut self, assets: impl IntoIterator<Item = (String, Vec<u8>)>) -> Self {
+        for (name, bytes) in assets {
+            if let Ok(name) = normalize_asset_name(&name) {
+                self.assets.embedded.insert(name, bytes);
+            }
+        }
+        self
+    }
+
+    /// Read assets from a folder on disk when they are not embedded:
+    /// the development counterpart of [`Runtime::with_assets`], so the
+    /// same program runs before and after `ow compile`.
+    pub fn with_asset_dir(mut self, directory: impl Into<PathBuf>) -> Self {
+        self.assets.directory = Some(directory.into());
         self
     }
 
@@ -271,6 +373,7 @@ impl Runtime {
             opener: self.opener,
             random: Random::new(self.random_seed),
             snapshots: self.snapshots.clone(),
+            assets: self.assets.clone(),
         };
         run_module_top_levels(&mut engine, graph)
     }
@@ -296,6 +399,7 @@ impl Runtime {
             opener: self.opener,
             random: Random::new(self.random_seed),
             snapshots: self.snapshots.clone(),
+            assets: self.assets.clone(),
         };
         run_module_top_levels(&mut engine, graph)?;
         let setup_output = String::from_utf8_lossy(engine.output).into_owned();
@@ -470,6 +574,7 @@ struct Engine<'a, 'input, W> {
     opener: fn(&str) -> bool,
     random: Random,
     snapshots: Option<SnapshotContext>,
+    assets: AssetStore,
 }
 
 /// A function body, shared between calls instead of cloned for each one.
@@ -1206,6 +1311,35 @@ impl<W: Write> Engine<'_, '_, W> {
                     )),
                 }
             }
+            "asset_text" => {
+                let name = self.text_argument(&arguments[0], line, name)?;
+                let bytes = self
+                    .assets
+                    .read(&name)
+                    .map_err(|message| Error::new(line, format!("`asset_text` {message}")))?;
+                String::from_utf8(bytes).map(Value::String).map_err(|_| {
+                    Error::new(
+                        line,
+                        format!("asset `{name}` is not UTF-8 text; use `asset_bytes`"),
+                    )
+                })
+            }
+            "asset_bytes" => {
+                let name = self.text_argument(&arguments[0], line, name)?;
+                let bytes = self
+                    .assets
+                    .read(&name)
+                    .map_err(|message| Error::new(line, format!("`asset_bytes` {message}")))?;
+                Ok(Value::List(
+                    bytes
+                        .into_iter()
+                        .map(|byte| Value::Number(f64::from(byte)))
+                        .collect(),
+                ))
+            }
+            "assets" => Ok(Value::List(
+                self.assets.list().into_iter().map(Value::String).collect(),
+            )),
             "split" => {
                 let text = self.text_argument(&arguments[0], line, name)?;
                 if arguments.len() == 1 {
@@ -2322,6 +2456,7 @@ pub struct Session {
     opener: fn(&str) -> bool,
     random: Random,
     args: Vec<String>,
+    assets: AssetStore,
 }
 
 impl Session {
@@ -2337,6 +2472,7 @@ impl Session {
             opener: open_path,
             random: Random::new(None),
             args: Vec::new(),
+            assets: AssetStore::default(),
         };
         session.reset_modules();
         session
@@ -2356,6 +2492,27 @@ impl Session {
     /// Seed `random()` and `random_int()` deterministically.
     pub fn with_random_seed(mut self, seed: u64) -> Self {
         self.random = Random::new(Some(seed));
+        self
+    }
+
+    /// Embed asset files in the app: `asset_text(name)`,
+    /// `asset_bytes(name)` and `assets()` read them by relative name,
+    /// such as `data/words.txt`. A compiled single-file app carries its
+    /// project's `assets/` folder this way.
+    pub fn with_assets(mut self, assets: impl IntoIterator<Item = (String, Vec<u8>)>) -> Self {
+        for (name, bytes) in assets {
+            if let Ok(name) = normalize_asset_name(&name) {
+                self.assets.embedded.insert(name, bytes);
+            }
+        }
+        self
+    }
+
+    /// Read assets from a folder on disk when they are not embedded:
+    /// the development counterpart of [`Runtime::with_assets`], so the
+    /// same program runs before and after `ow compile`.
+    pub fn with_asset_dir(mut self, directory: impl Into<PathBuf>) -> Self {
+        self.assets.directory = Some(directory.into());
         self
     }
 
@@ -2677,6 +2834,7 @@ impl Session {
             opener: self.opener,
             random,
             snapshots: None,
+            assets: self.assets.clone(),
         };
         let result = run(&mut engine);
         self.modules = engine.modules;
