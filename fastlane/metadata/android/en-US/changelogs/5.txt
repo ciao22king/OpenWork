@@ -1,0 +1,4 @@
+OpenWork Launcher 0.0.5
+
+- Fixes the app opening on a black screen with a "Failed to request http://127.0.0.1:1420" error: release builds now embed the interface instead of looking for the development server.
+- The F-Droid build still does not update itself; updates come from F-Droid.

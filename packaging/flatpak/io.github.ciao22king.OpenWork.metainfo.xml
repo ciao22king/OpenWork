@@ -51,6 +51,11 @@
     <display_length compare="ge">360</display_length>
   </requires>
   <releases>
+    <release version="0.0.5" date="2026-12-21">
+      <description>
+        <p>Fixes the Launcher opening on a black screen in manual, F-Droid and Flatpak builds: production builds now embed the interface instead of looking for the development server.</p>
+      </description>
+    </release>
     <release version="0.0.3" date="2026-12-19">
       <description>
         <p>Adds automatic updates in the Launcher and exact package hints for missing tools on each system.</p>
