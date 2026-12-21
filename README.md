@@ -84,6 +84,25 @@ framework, which is bundled with `ow`. Without a network or without
 permission, the card shows the error and the manual step. See
 [docs/updates.md](docs/updates.md).
 
+Apps update too: an author declares `version` and an `[update]`
+source (a JSON manifest URL, or a GitHub repository whose latest
+release carries the new single file) in `openwork.toml`, and
+`ow update <app>|--all [--check]` downloads the new version,
+verifies its SHA-256 (and publisher certificate when provided),
+checks it, asks fresh consent when permissions changed, and only
+then replaces the app — keeping the previous version for
+`ow rollback <app>` and restoring it automatically when the
+post-update check fails. Data and secrets are never touched, and
+nothing updates itself unless `app_updates = auto` opts the daemon
+in. Release packaging for winget, Scoop, Homebrew, Flatpak and
+F-Droid is generated from the published release by
+`scripts/release-channels.py` (dry-run diff by default), and
+`scripts/sign-release.sh` / `scripts/verify-release.sh` handle
+Authenticode, macOS notarization and signed `SHA256SUMS` when the
+maintainer's certificates are configured. See
+[docs/updates.md](docs/updates.md) and
+[docs/release.md](docs/release.md).
+
 ## Missing tools and packages
 
 When a language tool is missing, `ow run`, `ow compile`, `ow check`,

@@ -1133,6 +1133,32 @@ fn record_history(record: &RunRecord, stdout: &[u8], stderr: &[u8], secrets: &[(
     prune_history();
 }
 
+/// Record a non-run event (app update, rollback) in the same
+/// history `ow history` shows, with trigger `update`.
+pub(crate) fn record_event(
+    app: &str,
+    path: &Path,
+    trigger: &str,
+    exit_code: i32,
+    status: &str,
+    message: &str,
+) {
+    let started = now_epoch();
+    let bytes = fs::read(path).unwrap_or_default();
+    let record = RunRecord {
+        id: new_run_id(app, started),
+        app: app.to_owned(),
+        path: path.display().to_string(),
+        hash: crate::certificate::hex(&crate::certificate::digest(&bytes)),
+        trigger: trigger.to_owned(),
+        started,
+        duration_ms: 0,
+        exit_code,
+        status: status.to_owned(),
+    };
+    record_history(&record, message.as_bytes(), b"", &[]);
+}
+
 fn prune_history() {
     let map = config_map();
     let days: i64 = map
@@ -1925,8 +1951,15 @@ fn scheduler_loop() {
         .filter(|value| *value >= 50)
         .unwrap_or(1000);
     let running = std::sync::Arc::new(Mutex::new(std::collections::HashSet::<String>::new()));
+    let mut ticks: u64 = 0;
     loop {
         std::thread::sleep(Duration::from_millis(tick_ms));
+        ticks += 1;
+        if ticks % 60 == 0 {
+            // Opt-in only (app_updates = auto, default off), at most
+            // once a day inside; permission changes still block.
+            crate::update::auto_update_tick();
+        }
         let now = now_epoch();
         let schedules = load_schedules();
         for schedule in schedules

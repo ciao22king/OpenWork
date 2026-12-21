@@ -152,3 +152,60 @@ TypeScript prints `sudo apt install nodejs npm && sudo npm install -g
 typescript`. The same hint appears in `ow doctor`, `ow languages`, `ow info`,
 the error messages of `ow run`, `ow compile`, `ow check`, and the language
 list in Launcher Settings.
+
+## Per-app updates (`ow update`, `ow rollback`)
+
+Compiled apps and installed store packages can update themselves from
+a source the author declares. In the project's `openwork.toml`:
+
+```toml
+version = "1.2.0"
+
+[update]
+url = "https://example.com/myapp/update.json"
+# or, from GitHub releases:
+# github = "owner/repo"
+# asset = "myapp-{version}.ow"
+```
+
+`ow compile` records the version and the source in the wrapper,
+covered by the certificate, and registers the app for
+`ow update --all`. Store packages declare `version`, `update_url`,
+`update_github` and `update_asset` in `package.toml` instead.
+
+The update manifest is JSON: `version`, `url` (the new single `.ow`
+file, relative URLs resolve against the manifest), `sha256`
+(required), and optional `certificate_url` and `notes`. With
+`github`, the latest release is used: the tag is the version, the
+asset name comes from the pattern (`{version}` and `{app}` are
+substituted, default `<app>.ow`), and the checksum comes from the
+asset digest or a `SHA256SUMS` asset — a release with no verifiable
+checksum is refused, never installed on trust. Versions compare as
+semver, prereleases included.
+
+```sh
+ow update demo.ow --check   # report only, change nothing
+ow update demo.ow           # download, verify, replace
+ow update demo              # installed package by name
+ow update --all             # every registered app and package
+ow rollback demo            # restore the previous version
+```
+
+An update is installed only after every check passes: the SHA-256
+matches, a provided publisher certificate matches the download, the
+new file passes `ow check`, and — when the new version declares
+different permissions — fresh consent is given (`--yes` answers it);
+changed permissions are never granted silently. The previous
+version is kept under `~/.openwork/updates/<app>/`, a failed
+post-update check restores it automatically, and `ow rollback`
+restores it by hand (running rollback again goes forward). Per-app
+data (`~/.openwork/data/<app>`) and vault secrets live outside the
+app file and are never touched. Every update and rollback is
+recorded in `ow history` with trigger `update`.
+
+Nothing updates itself by default. Setting `app_updates = auto` in
+`~/.openwork/config.toml` (`ow config set app_updates auto`) lets
+the background daemon check registered apps once a day and apply
+updates whose permissions did not change; a permission change waits
+for a human. `app_updates = check` is accepted for symmetry and
+currently only documents intent — checks stay manual.

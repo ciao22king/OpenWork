@@ -14,6 +14,7 @@ mod deps;
 mod dev;
 mod embed;
 mod trust;
+mod update;
 // FFI calls into the Go translator live in this module.
 #[allow(unsafe_code)]
 mod translator;
@@ -239,6 +240,8 @@ fn execute(args: &[String]) -> Result<i32, String> {
                         | "secret"
                         | "trust"
                         | "data"
+                        | "update"
+                        | "rollback"
                 ) =>
         {
             print_command_help(command);
@@ -332,6 +335,8 @@ fn execute(args: &[String]) -> Result<i32, String> {
         [command, rest @ ..] if command == "schedule" => automation::schedule_command(rest),
         [command, rest @ ..] if command == "history" => automation::history_command(rest),
         [command, rest @ ..] if command == "logs" => automation::logs_command(rest),
+        [command, rest @ ..] if command == "update" => update::update_command(rest),
+        [command, rest @ ..] if command == "rollback" => update::rollback_command(rest),
         _ => Err(
             "usage: ow <run|check|verify> <file.ow> [-- <app arguments>]\n\
              \u{20}      ow run - [-- <app arguments>]\n\
@@ -350,7 +355,9 @@ fn execute(args: &[String]) -> Result<i32, String> {
              \u{20}      ow schedule list|remove|enable|disable|run-now|install\n\
              \u{20}      ow history [app] [--limit N] [--json]\n\
              \u{20}      ow logs <run-id>\n\
-             \u{20}      ow data <list|path|export|import|backup|restore|clear> <app>"
+             \u{20}      ow data <list|path|export|import|backup|restore|clear> <app>\n\
+             \u{20}      ow update <app>|--all [--check] [--yes]\n\
+             \u{20}      ow rollback <app>"
                 .to_owned(),
         ),
     }
@@ -615,7 +622,7 @@ fn run_package_entry(command: &str, target_dir: &Path, entry: &str) -> Result<i3
     Ok(status.code().unwrap_or(1))
 }
 
-fn manifest_field(manifest: &str, wanted: &str) -> String {
+pub(crate) fn manifest_field(manifest: &str, wanted: &str) -> String {
     for line in manifest.lines() {
         let line = line.trim();
         if line.is_empty() || line.starts_with('#') {
@@ -1789,6 +1796,15 @@ fn info_one_json(path: &str) -> Result<String, String> {
             .to_string()
     };
     out.push_str(&format!("\"data_dir\": \"{}\",", json_escape(&data_dir)));
+    out.push_str(&format!(
+        "\"version\": \"{}\",",
+        json_escape(&update::wrapper_version(&source_text).unwrap_or_default())
+    ));
+    let update_json = match update::wrapper_source(&source_text) {
+        Ok(Some(source)) => source.to_json(),
+        _ => "null".to_owned(),
+    };
+    out.push_str(&format!("\"update\": {},", update_json));
     out.push_str(&format!("\"status\": \"{}\"", json_escape(status)));
     out.push('}');
     Ok(out)
@@ -1814,7 +1830,7 @@ fn completions_command(shell: &str) -> Result<i32, String> {
 const BASH_COMPLETION: &str = r#"# bash completion for ow
 _ow() {
   local cur="${COMP_WORDS[COMP_CWORD]}"
-  local commands="run test repl check verify info new compile fmt clean install installed uninstall launch completions languages doctor scan secret trust data schedule history logs config service open"
+  local commands="run test repl check verify info new compile fmt clean install installed uninstall launch completions languages doctor scan secret trust data schedule history logs config service open update rollback update-check"
   if [[ $COMP_CWORD -eq 1 ]]; then
     COMPREPLY=( $(compgen -W "$commands --version --help" -- "$cur") )
     return 0
@@ -1832,6 +1848,8 @@ _ow() {
     history) COMPREPLY=( $(compgen -W "--limit --json --prune --help" -- "$cur") ) ;;
     logs) COMPREPLY=( $(compgen -W "--stdout --stderr --help" -- "$cur") ) ;;
     config) COMPREPLY=( $(compgen -W "path show set crash-reporting --help" -- "$cur") ) ;;
+    update) COMPREPLY=( $(compgen -W "--all --check --yes --help" -- "$cur") ) ;;
+    rollback) COMPREPLY=( $(compgen -W "--help" -- "$cur") ) ;;
     info|verify|check|fmt) COMPREPLY=( $(compgen -W "--json --help" -- "$cur") ) ;;
     doctor) COMPREPLY=( $(compgen -W "--json --lang --allow-missing --help" -- "$cur") ) ;;
     languages) COMPREPLY=( $(compgen -W "--json --wide --help" -- "$cur") ) ;;
@@ -1874,6 +1892,8 @@ _ow() {
     'config:Read and write config'
     'service:Background daemon'
     'open:Open an app through the daemon'
+    'update:Update an app (or --all) with rollback kept'
+    'rollback:Restore the previous app version'
   )
   _describe 'command' commands
 }
@@ -1882,7 +1902,7 @@ compdef _ow ow
 
 const FISH_COMPLETION: &str = r#"# fish completion for ow
 complete -c ow -f
-complete -c ow -n '__fish_use_subcommand' -a 'run test repl check verify info new compile fmt clean install installed uninstall launch completions languages doctor scan secret trust data schedule history logs config service open'
+complete -c ow -n '__fish_use_subcommand' -a 'run test repl check verify info new compile fmt clean install installed uninstall launch completions languages doctor scan secret trust data schedule history logs config service open update rollback'
 complete -c ow -n '__fish_seen_subcommand_from run' -l time -l list -l show-command -l watch -l no-deps -l offline -l yes -l deny -l dry-run -l report -l report-file
 complete -c ow -n '__fish_seen_subcommand_from test' -s u -l update-snapshots -l verbose -l json
 complete -c ow -n '__fish_seen_subcommand_from info verify check fmt' -l json
@@ -1897,6 +1917,7 @@ complete -c ow -n '__fish_seen_subcommand_from schedule' -a 'add list remove ena
 complete -c ow -n '__fish_seen_subcommand_from history' -l limit -l json -l prune
 complete -c ow -n '__fish_seen_subcommand_from logs' -l stdout -l stderr
 complete -c ow -n '__fish_seen_subcommand_from config' -a 'path show set crash-reporting'
+complete -c ow -n '__fish_seen_subcommand_from update' -l all -l check -l yes
 complete -c ow -n '__fish_seen_subcommand_from completions' -a 'bash zsh fish'
 "#;
 
@@ -1934,12 +1955,13 @@ pub(crate) fn read_config() -> Result<std::collections::BTreeMap<String, String>
         let value = value.trim().trim_matches('"').to_owned();
         match key.as_str() {
             "default_language" | "jobs" | "color" | "dependencies" | "offline" | "history"
-            | "history_days" | "history_max" | "crash_reporting" | "crash_endpoint" => {}
+            | "history_days" | "history_max" | "crash_reporting" | "crash_endpoint"
+            | "app_updates" => {}
             other => {
                 return Err(user_error(
                     "config",
                     &format!("unknown key `{other}` in {}", path.display()),
-                    "known keys: default_language, jobs, color, dependencies, offline, history, history_days, history_max, crash_reporting, crash_endpoint",
+                    "known keys: default_language, jobs, color, dependencies, offline, history, history_days, history_max, crash_reporting, crash_endpoint, app_updates",
                 ));
             }
         }
@@ -1973,11 +1995,13 @@ fn config_show() -> Result<i32, String> {
     out_line(format_args!("crash_reporting = {}  (from {})", crv, crsrc));
     let (cev, cesrc) = effective("crash_endpoint", &map, "", &["OW_CRASH_ENDPOINT"]);
     out_line(format_args!("crash_endpoint = {}  (from {})", cev, cesrc));
+    let (auv, ausrc) = effective("app_updates", &map, "off", &["OW_APP_UPDATES"]);
+    out_line(format_args!("app_updates = {}  (from {})", auv, ausrc));
     Ok(0)
 }
 
 fn config_set(key: &str, value: &str) -> Result<i32, String> {
-    const KEYS: [&str; 10] = [
+    const KEYS: [&str; 11] = [
         "default_language",
         "jobs",
         "color",
@@ -1988,6 +2012,7 @@ fn config_set(key: &str, value: &str) -> Result<i32, String> {
         "history_max",
         "crash_reporting",
         "crash_endpoint",
+        "app_updates",
     ];
     if !KEYS.contains(&key) {
         return Err(user_error(
@@ -1999,6 +2024,11 @@ fn config_set(key: &str, value: &str) -> Result<i32, String> {
     if matches!(key, "history_days" | "history_max") && value.parse::<u64>().is_err() {
         return Err(user_error_message(format!(
             "`{key}` needs a whole number, got `{value}`"
+        )));
+    }
+    if key == "app_updates" && !matches!(value, "off" | "check" | "auto") {
+        return Err(user_error_message(format!(
+            "`app_updates` is off, check or auto, got `{value}`"
         )));
     }
     if matches!(key, "history" | "crash_reporting" | "offline")
@@ -6809,7 +6839,7 @@ pub(crate) fn parse_wrapper_dependencies(source: &str) -> Option<String> {
         .find_map(|line| parse_let(line.trim(), "dependencies"))
 }
 
-fn parse_let(line: &str, name: &str) -> Option<String> {
+pub(crate) fn parse_let(line: &str, name: &str) -> Option<String> {
     let prefix = format!("let {} =", name);
     if !line.starts_with(&prefix) {
         return None;
@@ -7966,6 +7996,35 @@ fn compile_directory(
             }
         }
     }
+    // Record the app version and update source in the wrapper,
+    // covered by the certificate: `ow update` compares against
+    // exactly this version and source, and `ow info` shows them.
+    let update_source = update::load_project_source(directory).map_err(user_error_message)?;
+    if let Some(source) = &update_source {
+        if !source.version.is_empty() && !generated.contains("let version = ") {
+            let line = format!("let version = {}\n", quote_wrapper(&source.version));
+            if let Some(position) = generated.find("let language = ") {
+                if let Some(line_end) = generated[position..].find('\n') {
+                    generated.insert_str(position + line_end + 1, &line);
+                }
+            }
+        }
+        if !generated.contains("let update = ") {
+            let line = format!("let update = {}\n", quote_wrapper(&source.to_json()));
+            let anchor = if generated.contains("let arguments = ") {
+                "let arguments = "
+            } else if generated.contains("let permissions = ") {
+                "let permissions = "
+            } else {
+                "let language = "
+            };
+            if let Some(position) = generated.find(anchor) {
+                if let Some(line_end) = generated[position..].find('\n') {
+                    generated.insert_str(position + line_end + 1, &line);
+                }
+            }
+        }
+    }
     // Secret scan of the project being compiled: findings are
     // warnings with values redacted, and `--strict-secrets` turns
     // them into a failed compile before anything is written. A
@@ -8160,6 +8219,9 @@ fn compile_directory(
     for line in &embed_report {
         out_line(line);
     }
+    if update_source.is_some() {
+        update::register_app(&output_path);
+    }
     Ok(0)
 }
 
@@ -8197,7 +8259,17 @@ fn verify_files(paths: &[String]) -> Result<i32, String> {
     let mut errors = Vec::new();
     for path in paths {
         let path = Path::new(path);
-        match validate_extension(path).and_then(|()| verify_one(path)) {
+        // A downloaded release asset (any file) verifies against a
+        // SHA256SUMS next to it; .ow apps verify as before.
+        let result = if path.extension().and_then(|ext| ext.to_str()) != Some("ow") {
+            match update::verify_sums(path) {
+                Some(result) => result,
+                None => validate_extension(path).and_then(|()| verify_one(path)),
+            }
+        } else {
+            validate_extension(path).and_then(|()| verify_one(path))
+        };
+        match result {
             Ok(message) => out_line(format_args!("OK {message}")),
             Err(message) => errors.push(message),
         }
@@ -8326,6 +8398,21 @@ fn info_one(path: &str) -> Result<String, String> {
             "data dir:  {}\n",
             appdata::data_dir_for(&appdata::data_app_name(&project)).display()
         ));
+    }
+    if let Some(version) = update::wrapper_version(&source_text) {
+        text.push_str(&format!("version:   {version}\n"));
+    }
+    match update::wrapper_source(&source_text) {
+        Ok(Some(source)) => {
+            let from = if !source.github.is_empty() {
+                format!("github.com/{}", source.github)
+            } else {
+                source.url.clone()
+            };
+            text.push_str(&format!("updates:   {from} (`ow update` checks)\n"));
+        }
+        Ok(None) => {}
+        Err(message) => text.push_str(&format!("updates:   invalid ({message})\n")),
     }
     if let Some(bundle) = &bundle {
         text.push_str(&format!(
@@ -9134,7 +9221,7 @@ fn print_command_help(command: &str) {
              Read and write ~/.openwork/config.toml. Keys: default_language, jobs,\n\
              color (auto, always, never), dependencies, offline, history (on/off),\n\
              history_days, history_max, crash_reporting (off unless you turn it on),\n\
-             crash_endpoint (your own server; empty sends nothing).\n\
+             crash_endpoint (your own server; empty sends nothing), app_updates\n             (off by default; auto lets the daemon update registered apps daily,\n             permission changes still block).\n\
              Missing file is not an error. Unknown key is an error.\n"
         }
         "service" => {
@@ -9263,6 +9350,37 @@ fn print_command_help(command: &str) {
              Print the captured output of a recorded run (ids from `ow history`).\n\
              Each stream keeps at most 256 KiB; secret values are redacted.\n"
         }
+        "update" => {
+            "ow update <app>|--all [--check] [--yes]\n\
+             \n\
+             Update a compiled app or an installed package that declares an update\n\
+             source ([update] url or github in openwork.toml, recorded in the\n\
+             wrapper at compile time; update_url/update_github in package.toml).\n\
+             The new single file is downloaded, its SHA-256 must match the\n\
+             manifest (or the GitHub release digest / SHA256SUMS), a publisher\n\
+             certificate must match when provided, and the file must pass\n\
+             `ow check` before anything is replaced. Changed permissions ask\n\
+             fresh consent (--yes answers it); they are never granted silently.\n\
+             The previous version is kept under ~/.openwork/updates/<app>, a\n\
+             failed post-update check restores it automatically, and\n\
+             `ow rollback <app>` restores it by hand. Per-app data and secrets\n\
+             are never touched. --check only reports. --all covers registered\n\
+             compiled apps and installed packages. Nothing updates itself\n\
+             unless app_updates = auto in config (daemon, daily, permission\n\
+             changes still block). See docs/updates.md.\n\
+             \n\
+             Examples:\n\
+             ow update demo.ow --check\n\
+             ow update demo\n\
+             ow update --all\n"
+        }
+        "rollback" => {
+            "ow rollback <app>\n\
+             \n\
+             Restore the previous version kept by the last `ow update`. Running\n\
+             it again goes forward to the version you rolled back from. Data\n\
+             and secrets are not touched.\n"
+        }
         _ => "",
     };
     if text.is_empty() {
@@ -9316,6 +9434,8 @@ USAGE:\n\
   ow schedule list|remove|run-now       Manage schedules\n\
   ow history [app] [--limit N] [--json] Recorded runs and their outcome\n\
   ow logs <run-id>                      Captured output of a recorded run\n\
+  ow update <app>|--all [--check]       Update an app, previous version kept\n\
+  ow rollback <app>                     Restore the previous app version\n\
   ow register                           Install the .ow file association for the current user\n\
   ow unregister                         Remove the .ow file association\n\
   ow service <subcommand>               Manage the background daemon (install, uninstall, start, stop, restart, status, run)\n\

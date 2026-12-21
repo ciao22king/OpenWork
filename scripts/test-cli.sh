@@ -947,4 +947,140 @@ else
   echo "skip: http checks need python3 for the local server"
 fi
 
+
+# Per-app updates: manifest fixture on file://, checksum gate,
+# permission-change consent, rollback, history, SHA256SUMS verify,
+# and the release-channel generator in dry-run.
+mkdir -p upd/proj upd/remote upd/home
+cat >upd/proj/main.ow <<'EOF'
+print "demo v1"
+EOF
+cat >upd/proj/openwork.toml <<EOF
+version = "1.0.0"
+
+[update]
+url = "file://$PWD/upd/remote/update.json"
+EOF
+HOME="$PWD/upd/home" OW_HOME="$PWD/upd/home/.openwork" \
+  "$OW" compile upd/proj -o upd/demo.ow >/dev/null || fail "compile update demo"
+grep -q 'let version = "1.0.0"' upd/demo.ow || fail "wrapper has no version"
+grep -q 'let update = ' upd/demo.ow || fail "wrapper has no update source"
+HOME="$PWD/upd/home" OW_HOME="$PWD/upd/home/.openwork" \
+  "$OW" info upd/demo.ow >upd/info.txt || fail "info update demo"
+grep -q 'version:   1.0.0' upd/info.txt || fail "info hides the app version"
+# The v2 single file is a compiled wrapper of its own.
+mkdir -p upd/proj2
+cat >upd/proj2/main.ow <<'EOF'
+print "demo v2"
+EOF
+printf '%s\n' 'version = "2.0.0"' '' '[update]' "url = \"file://$PWD/upd/remote/update.json\"" \
+  >upd/proj2/openwork.toml
+HOME="$PWD/upd/home" OW_HOME="$PWD/upd/home/.openwork" \
+  "$OW" compile upd/proj2 -o upd/remote/demo.ow >/dev/null || fail "compile v2"
+if command -v sha256sum >/dev/null 2>&1; then
+  upd_hash=$(sha256sum upd/remote/demo.ow | cut -d' ' -f1)
+else
+  upd_hash=$(shasum -a 256 upd/remote/demo.ow | cut -d' ' -f1)
+fi
+printf '{"version":"2.0.0","url":"demo.ow","sha256":"%s","notes":"second"}\n' \
+  "$upd_hash" >upd/remote/update.json
+# --check reports and changes nothing.
+HOME="$PWD/upd/home" OW_HOME="$PWD/upd/home/.openwork" \
+  "$OW" update upd/demo.ow --check >upd/check.txt || fail "update --check"
+grep -q 'update available 1.0.0 -> 2.0.0' upd/check.txt || fail "check hides the update"
+grep -q 'let version = "1.0.0"' upd/demo.ow || fail "--check changed the app"
+# A wrong checksum is refused and changes nothing.
+printf '{"version":"2.0.0","url":"demo.ow","sha256":"%064d"}\n' 0 \
+  >upd/remote/update.json
+if HOME="$PWD/upd/home" OW_HOME="$PWD/upd/home/.openwork" \
+  "$OW" update upd/demo.ow >upd/bad.txt 2>upd/bad.err; then
+  fail "update with a wrong checksum was installed"
+fi
+grep -q 'checksum mismatch' upd/bad.err || fail "checksum refusal is unclear"
+grep -q 'let version = "1.0.0"' upd/demo.ow || fail "refused update changed the app"
+# The good update installs, keeps data, and records history.
+printf '{"version":"2.0.0","url":"demo.ow","sha256":"%s"}\n' \
+  "$upd_hash" >upd/remote/update.json
+mkdir -p upd/home/.openwork/data/proj
+printf 'keep-me' >upd/home/.openwork/data/proj/state.txt
+HOME="$PWD/upd/home" OW_HOME="$PWD/upd/home/.openwork" \
+  "$OW" update upd/demo.ow >upd/done.txt || fail "update install"
+grep -q 'Updated proj 1.0.0 -> 2.0.0' upd/done.txt || fail "update did not report"
+grep -q 'let version = "2.0.0"' upd/demo.ow || fail "app was not replaced"
+same "keep-me" "$(cat upd/home/.openwork/data/proj/state.txt)" "update touched app data"
+HOME="$PWD/upd/home" OW_HOME="$PWD/upd/home/.openwork" \
+  "$OW" update upd/demo.ow >upd/again.txt || fail "update when current"
+grep -q 'is up to date' upd/again.txt || fail "current app not reported up to date"
+HOME="$PWD/upd/home" OW_HOME="$PWD/upd/home/.openwork" \
+  "$OW" history proj >upd/history.txt || fail "history after update"
+grep -q 'updated' upd/history.txt || fail "update missing from history"
+# Rollback restores v1, and again goes forward to v2.
+HOME="$PWD/upd/home" OW_HOME="$PWD/upd/home/.openwork" \
+  "$OW" rollback upd/demo.ow >upd/rollback.txt || fail "rollback"
+grep -q 'let version = "1.0.0"' upd/demo.ow || fail "rollback did not restore v1"
+HOME="$PWD/upd/home" OW_HOME="$PWD/upd/home/.openwork" \
+  "$OW" rollback upd/demo.ow >/dev/null || fail "rollback forward"
+grep -q 'let version = "2.0.0"' upd/demo.ow || fail "second rollback did not go forward"
+# Permission changes block without consent and pass with --yes.
+mkdir -p upd/proj3
+cat >upd/proj3/main.ow <<'EOF'
+print "demo v3"
+EOF
+printf '%s\n' 'version = "3.0.0"' '' '[permissions]' 'read = ["data/**"]' '' \
+  '[update]' "url = \"file://$PWD/upd/remote/update.json\"" >upd/proj3/openwork.toml
+HOME="$PWD/upd/home" OW_HOME="$PWD/upd/home/.openwork" \
+  "$OW" compile upd/proj3 -o upd/remote/demo.ow --force >/dev/null || fail "compile v3"
+if command -v sha256sum >/dev/null 2>&1; then
+  upd_hash=$(sha256sum upd/remote/demo.ow | cut -d' ' -f1)
+else
+  upd_hash=$(shasum -a 256 upd/remote/demo.ow | cut -d' ' -f1)
+fi
+printf '{"version":"3.0.0","url":"demo.ow","sha256":"%s"}\n' \
+  "$upd_hash" >upd/remote/update.json
+if HOME="$PWD/upd/home" OW_HOME="$PWD/upd/home/.openwork" \
+  "$OW" update upd/demo.ow </dev/null >upd/perm.txt 2>upd/perm.err; then
+  fail "permission-changing update installed without consent"
+fi
+grep -q 'let version = "2.0.0"' upd/demo.ow || fail "blocked update changed the app"
+HOME="$PWD/upd/home" OW_HOME="$PWD/upd/home/.openwork" \
+  "$OW" update upd/demo.ow --yes >/dev/null || fail "update --yes with new permissions"
+grep -q 'let version = "3.0.0"' upd/demo.ow || fail "--yes update did not install v3"
+# SHA256SUMS verification for a downloaded asset.
+mkdir -p upd/release
+printf 'asset-bytes' >upd/release/ow-linux-x64
+if command -v sha256sum >/dev/null 2>&1; then
+  (cd upd/release && sha256sum ow-linux-x64 >SHA256SUMS)
+else
+  (cd upd/release && shasum -a 256 ow-linux-x64 >SHA256SUMS)
+fi
+"$OW" verify upd/release/ow-linux-x64 >upd/verify.txt || fail "verify asset sums"
+grep -q 'matches SHA256SUMS' upd/verify.txt || fail "verify sums message wrong"
+printf 'tampered' >upd/release/ow-linux-x64
+if "$OW" verify upd/release/ow-linux-x64 >/dev/null 2>&1; then
+  fail "verify accepted a tampered asset"
+fi
+# Release channels dry-run from a fixture: diff shown, nothing written.
+if command -v python3 >/dev/null 2>&1; then
+  cat >upd/release.json <<EOF
+{"tag_name":"v9.9.9","assets":[
+ {"name":"ow-windows-x64.exe","browser_download_url":"https://example.com/ow-windows-x64.exe","digest":"sha256:$(printf 'a%.0s' $(seq 64))"},
+ {"name":"ow-macos-arm64","browser_download_url":"https://example.com/ow-macos-arm64","digest":"sha256:$(printf 'b%.0s' $(seq 64))"},
+ {"name":"ow-macos-x64","browser_download_url":"https://example.com/ow-macos-x64","digest":"sha256:$(printf 'c%.0s' $(seq 64))"},
+ {"name":"ow-linux-x64","browser_download_url":"https://example.com/ow-linux-x64","digest":"sha256:$(printf 'd%.0s' $(seq 64))"}
+]}
+EOF
+  scoop_before=$(cat "$ROOT/packaging/scoop/openwork.json")
+  python3 "$ROOT/scripts/release-channels.py" --tag v9.9.9 \
+    --fixture upd/release.json >upd/channels.txt 2>upd/channels.err ||
+    fail "release-channels dry-run"
+  grep -q 'PackageVersion: 9.9.9' upd/channels.txt || fail "winget diff missing"
+  grep -q 'dry-run' upd/channels.txt || fail "channels did not stay a dry-run"
+  same "$scoop_before" "$(cat "$ROOT/packaging/scoop/openwork.json")" \
+    "dry-run wrote the scoop manifest"
+  sh "$ROOT/scripts/sign-release.sh" upd/release >upd/sign.txt ||
+    fail "sign-release without credentials"
+  grep -q 'wrote SHA256SUMS' upd/sign.txt || fail "sign-release wrote no sums"
+  grep -q 'skip:' upd/sign.txt || fail "sign-release hid its skips"
+fi
+
 echo "All CLI checks passed."
