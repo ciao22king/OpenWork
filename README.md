@@ -44,6 +44,18 @@ links it into the `ow` binary, so `ow compile` works with no extra file.
 
 ## Editor support
 
+[![Get it on the VS Code Marketplace](https://img.shields.io/badge/Get%20it%20on-VS%20Code%20Marketplace-007ACC?logo=visualstudiocode&logoColor=white)](https://marketplace.visualstudio.com/items?itemName=openwork.openwork-ext)
+[![Marketplace version](https://img.shields.io/visual-studio-marketplace/v/openwork.openwork-ext?label=OpenWork%20Runner)](https://marketplace.visualstudio.com/items?itemName=openwork.openwork-ext)
+[![Marketplace installs](https://img.shields.io/visual-studio-marketplace/i/openwork.openwork-ext)](https://marketplace.visualstudio.com/items?itemName=openwork.openwork-ext)
+
+Get the **OpenWork Runner** extension on the
+[VS Code Marketplace](https://marketplace.visualstudio.com/items?itemName=openwork.openwork-ext)
+(`openwork.openwork-ext`), or install it from the command line:
+
+```sh
+code --install-extension openwork.openwork-ext
+```
+
 The VS Code extension in [`editors/vscode/`](editors/vscode) adds syntax
 highlighting, snippets, hover and completion for every built-in,
 diagnostics from `ow check`, formatting through `ow fmt`, run / watch /
