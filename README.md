@@ -1,5 +1,9 @@
 # OpenWork
 
+[![Get it on the VS Code Marketplace](https://img.shields.io/badge/Get%20it%20on-VS%20Code%20Marketplace-007ACC?logo=visualstudiocode&logoColor=white)](https://marketplace.visualstudio.com/items?itemName=openwork.openwork-ext)
+[![Marketplace version](https://img.shields.io/visual-studio-marketplace/v/openwork.openwork-ext?label=OpenWork%20Runner)](https://marketplace.visualstudio.com/items?itemName=openwork.openwork-ext)
+[![Marketplace installs](https://img.shields.io/visual-studio-marketplace/i/openwork.openwork-ext)](https://marketplace.visualstudio.com/items?itemName=openwork.openwork-ext)
+
 OpenWork is a Rust framework and cross-platform runner for single-file `.ow`
 console applications. Build the runner for macOS, Linux, or Windows; the same
 UTF-8 `.ow` source runs on each platform.
