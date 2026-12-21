@@ -1,9 +1,11 @@
+use std::cell::RefCell;
 use std::collections::HashMap;
 use std::env;
 use std::fmt;
 use std::io::{BufRead, Write};
 use std::rc::Rc;
 
+use crate::json;
 use crate::logic::{self, LogicError, Operation};
 use crate::parser::{
     BinaryOperator, Expression, ExpressionKind, Literal, Statement, UnaryOperator,
@@ -30,12 +32,41 @@ const RUNTIME_STACK_SIZE: usize = 32 * 1024 * 1024;
 /// Largest text `repeat` may build, so a bad count cannot exhaust memory.
 const MAX_REPEAT_LENGTH: usize = 10_000_000;
 
-#[derive(Debug, Clone, PartialEq)]
+/// A value in a running `.ow` program. Maps keep their entries in
+/// insertion order: `keys`, `for`, printing and JSON output are all
+/// deterministic and follow the order keys were first added.
+#[derive(Debug, Clone)]
 pub enum Value {
     String(String),
     Number(f64),
     Boolean(bool),
     List(Vec<Value>),
+    Map(Vec<(String, Value)>),
+    Null,
+}
+
+impl PartialEq for Value {
+    fn eq(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::String(left), Self::String(right)) => left == right,
+            (Self::Number(left), Self::Number(right)) => left == right,
+            (Self::Boolean(left), Self::Boolean(right)) => left == right,
+            (Self::List(left), Self::List(right)) => left == right,
+            // Maps are equal when they hold the same keys and values,
+            // whatever order the keys were added in.
+            (Self::Map(left), Self::Map(right)) => {
+                left.len() == right.len()
+                    && left.iter().all(|(key, value)| {
+                        right
+                            .iter()
+                            .find(|(other_key, _)| other_key == key)
+                            .is_some_and(|(_, other_value)| other_value == value)
+                    })
+            }
+            (Self::Null, Self::Null) => true,
+            _ => false,
+        }
+    }
 }
 
 impl fmt::Display for Value {
@@ -50,6 +81,7 @@ impl fmt::Display for Value {
                 }
             }
             Self::Boolean(value) => write!(f, "{value}"),
+            Self::Null => f.write_str("null"),
             Self::List(values) => {
                 write!(f, "[")?;
                 for (index, value) in values.iter().enumerate() {
@@ -60,14 +92,42 @@ impl fmt::Display for Value {
                 }
                 write!(f, "]")
             }
+            Self::Map(entries) => {
+                write!(f, "{{")?;
+                for (index, (key, value)) in entries.iter().enumerate() {
+                    if index > 0 {
+                        write!(f, ", ")?;
+                    }
+                    write!(f, "{}", quoted(key))?;
+                    write!(f, ": {value}")?;
+                }
+                write!(f, "}}")
+            }
         }
     }
+}
+
+fn quoted(text: &str) -> String {
+    let mut result = String::from("\"");
+    for character in text.chars() {
+        match character {
+            '"' => result.push_str("\\\""),
+            '\\' => result.push_str("\\\\"),
+            '\n' => result.push_str("\\n"),
+            '\r' => result.push_str("\\r"),
+            '\t' => result.push_str("\\t"),
+            other => result.push(other),
+        }
+    }
+    result.push('"');
+    result
 }
 
 pub struct Runtime {
     execution_limit: usize,
     input: Option<Box<dyn BufRead + Send>>,
     opener: fn(&str) -> bool,
+    random_seed: Option<u64>,
 }
 
 impl Default for Runtime {
@@ -82,6 +142,7 @@ impl Runtime {
             execution_limit,
             input: None,
             opener: open_path,
+            random_seed: None,
         }
     }
 
@@ -89,6 +150,14 @@ impl Runtime {
     /// reader must be `Send`: `execute` runs the program on its own thread.
     pub fn with_input(mut self, input: Box<dyn BufRead + Send>) -> Self {
         self.input = Some(input);
+        self
+    }
+
+    /// Seed `random()` and `random_int()` deterministically instead of
+    /// from the operating system. Useful for tests and reproducible runs.
+    /// The generator is not cryptographic, seeded or not.
+    pub fn with_random_seed(mut self, seed: u64) -> Self {
+        self.random_seed = Some(seed);
         self
     }
 
@@ -150,39 +219,82 @@ impl Runtime {
         args: &[String],
         output: &mut impl Write,
     ) -> Result<(), Error> {
-        let mut functions = HashMap::new();
-        collect_functions(&program.statements, &mut functions);
+        let graph = &program.graph;
+        let mut modules = Vec::with_capacity(graph.modules.len());
+        for (index, module) in graph.modules.iter().enumerate() {
+            let mut functions = HashMap::new();
+            collect_functions(&module.statements, index, &mut functions);
+            modules.push(ModuleInstance {
+                name: module.name.clone(),
+                globals: Rc::new(RefCell::new(HashMap::new())),
+                functions,
+                imports: module
+                    .imports
+                    .iter()
+                    .map(|import| (import.alias.clone(), import.module))
+                    .collect(),
+            });
+        }
         let mut engine = Engine {
-            scopes: vec![HashMap::new()],
+            scopes: Vec::new(),
             args,
             output,
             input: self.input.as_deref_mut(),
             scope_pool: Vec::new(),
             steps: 0,
             execution_limit: self.execution_limit,
-            functions,
+            modules,
+            current_module: graph.entry,
             call_depth: 0,
             opener: self.opener,
+            random: Random::new(self.random_seed),
         };
-        engine.execute_statements(&program.statements).map(|_| ())
+        // Dependencies first, entry last; each module's top level runs once,
+        // in its own namespace, however many files imported it.
+        for &index in &graph.order {
+            engine.current_module = index;
+            engine.scopes = vec![engine.modules[index].globals.clone()];
+            let name = engine.modules[index].name.clone();
+            engine
+                .execute_statements(&graph.modules[index].statements)
+                .map_err(|error| error.in_source(&name))?;
+        }
+        Ok(())
     }
 }
 
+/// One running module: its own globals and functions, plus the aliases it
+/// imported. Globals are shared so a function can update a module variable
+/// and every importer sees the new value.
+struct ModuleInstance {
+    name: String,
+    globals: Rc<RefCell<HashMap<String, Value>>>,
+    functions: HashMap<String, Rc<Function>>,
+    imports: HashMap<String, usize>,
+}
+
 struct Engine<'a, 'input, W> {
-    scopes: Vec<HashMap<String, Value>>,
+    /// Local scopes of the code running now. The first entry is always the
+    /// current module's globals; blocks and calls push more.
+    scopes: Vec<Rc<RefCell<HashMap<String, Value>>>>,
     args: &'a [String],
     output: &'a mut W,
     input: Option<&'input mut (dyn BufRead + Send + 'static)>,
-    scope_pool: Vec<HashMap<String, Value>>,
+    scope_pool: Vec<Rc<RefCell<HashMap<String, Value>>>>,
     steps: usize,
     execution_limit: usize,
-    functions: HashMap<String, Rc<Function>>,
+    modules: Vec<ModuleInstance>,
+    current_module: usize,
     call_depth: usize,
     opener: fn(&str) -> bool,
+    random: Random,
 }
 
 /// A function body, shared between calls instead of cloned for each one.
 struct Function {
+    /// The module the function was defined in: it sees that module's
+    /// globals and imports, wherever it is called from.
+    module: usize,
     params: Vec<String>,
     defaults: Vec<Option<Expression>>,
     body: Rc<Vec<Statement>>,
@@ -201,30 +313,38 @@ impl<W: Write> Engine<'_, '_, W> {
         for statement in statements {
             self.tick(statement_line(statement))?;
             match statement {
+                // Imports were resolved and run before this module started.
+                Statement::Import { .. } => {}
                 Statement::Let { name, value, .. } => {
                     let value = self.evaluate(value)?;
                     // The root scope is always on the stack. If it is not, that
                     // is a bug: report it instead of stopping the host.
-                    let Some(scope) = self.scopes.last_mut() else {
+                    let Some(scope) = self.scopes.last() else {
                         return Err(Error::new(
                             statement_line(statement),
                             "internal error: the scope stack is empty",
                         ));
                     };
-                    scope.insert(name.clone(), value);
+                    scope.borrow_mut().insert(name.clone(), value);
                 }
                 Statement::Set { name, value, .. } => {
                     let value = self.evaluate(value)?;
                     let line = statement_line(statement);
-                    let target = self
-                        .scopes
-                        .iter_mut()
-                        .rev()
-                        .find_map(|scope| scope.get_mut(name))
-                        .ok_or_else(|| {
-                            Error::new(line, format!("variable `{name}` is not defined"))
-                        })?;
-                    *target = value;
+                    let mut assigned = false;
+                    for scope in self.scopes.iter().rev() {
+                        let mut scope = scope.borrow_mut();
+                        if let Some(target) = scope.get_mut(name) {
+                            *target = value.clone();
+                            assigned = true;
+                            break;
+                        }
+                    }
+                    if !assigned {
+                        return Err(Error::new(
+                            line,
+                            format!("variable `{name}` is not defined"),
+                        ));
+                    }
                 }
                 Statement::Print { value, line } => {
                     let value = self.evaluate(value)?;
@@ -291,20 +411,28 @@ impl<W: Write> Engine<'_, '_, W> {
                             Value::String(text) => {
                                 text.chars().map(|c| Value::String(c.to_string())).collect()
                             }
-                            _ => return Err(Error::new(*line, "`for ... in ...` expects a list")),
+                            Value::Map(entries) => entries
+                                .into_iter()
+                                .map(|(key, _)| Value::String(key))
+                                .collect(),
+                            _ => {
+                                return Err(Error::new(
+                                    *line,
+                                    "`for ... in ...` expects a list, map, or string",
+                                ))
+                            }
                         },
                     };
                     for value in values {
                         self.tick(*line)?;
-                        let mut scope = self.scope_pool.pop().unwrap_or_default();
-                        scope.clear();
-                        scope.insert(name.clone(), value);
+                        let scope = self.take_scope();
+                        scope.borrow_mut().insert(name.clone(), value);
                         self.scopes.push(scope);
-                        let flow = self.execute_statements(body)?;
-                        if let Some(mut scope) = self.scopes.pop() {
-                            scope.clear();
-                            self.scope_pool.push(scope);
+                        let flow = self.execute_statements(body);
+                        if let Some(scope) = self.scopes.pop() {
+                            self.release_scope(scope);
                         }
+                        let flow = flow?;
                         match flow {
                             Flow::Break => break,
                             Flow::None | Flow::Continue => {}
@@ -328,14 +456,14 @@ impl<W: Write> Engine<'_, '_, W> {
                         }
                         Err(error) => {
                             // execute catch block with catch_name bound to error message
-                            let mut scope = self.scope_pool.pop().unwrap_or_default();
-                            scope.clear();
-                            scope.insert(catch_name.clone(), Value::String(error.message.clone()));
+                            let scope = self.take_scope();
+                            scope
+                                .borrow_mut()
+                                .insert(catch_name.clone(), Value::String(error.message.clone()));
                             self.scopes.push(scope);
                             let catch_flow = self.execute_statements(catch_block);
-                            if let Some(mut scope) = self.scopes.pop() {
-                                scope.clear();
-                                self.scope_pool.push(scope);
+                            if let Some(scope) = self.scopes.pop() {
+                                self.release_scope(scope);
                             }
                             let flow = catch_flow?;
                             if flow != Flow::None {
@@ -360,15 +488,44 @@ impl<W: Write> Engine<'_, '_, W> {
     }
 
     fn execute_block(&mut self, statements: &[Statement]) -> Result<Flow, Error> {
-        let mut scope = self.scope_pool.pop().unwrap_or_default();
-        scope.clear();
+        let scope = self.take_scope();
         self.scopes.push(scope);
         let result = self.execute_statements(statements);
-        if let Some(mut scope) = self.scopes.pop() {
-            scope.clear();
-            self.scope_pool.push(scope);
+        if let Some(scope) = self.scopes.pop() {
+            self.release_scope(scope);
         }
         result
+    }
+
+    fn take_scope(&mut self) -> Rc<RefCell<HashMap<String, Value>>> {
+        let scope = self
+            .scope_pool
+            .pop()
+            .unwrap_or_else(|| Rc::new(RefCell::new(HashMap::new())));
+        scope.borrow_mut().clear();
+        scope
+    }
+
+    fn release_scope(&mut self, scope: Rc<RefCell<HashMap<String, Value>>>) {
+        scope.borrow_mut().clear();
+        self.scope_pool.push(scope);
+    }
+
+    /// The module behind an import alias in the current module, unless a
+    /// local variable shadows the alias.
+    fn imported_module(&self, alias: &str) -> Option<usize> {
+        let shadowed = self
+            .scopes
+            .iter()
+            .skip(1)
+            .any(|scope| scope.borrow().contains_key(alias));
+        if shadowed {
+            return None;
+        }
+        self.modules[self.current_module]
+            .imports
+            .get(alias)
+            .copied()
     }
 
     fn evaluate(&mut self, expression: &Expression) -> Result<Value, Error> {
@@ -377,16 +534,28 @@ impl<W: Write> Engine<'_, '_, W> {
                 Literal::String(value) => Value::String(value.clone()),
                 Literal::Number(value) => Value::Number(*value),
                 Literal::Boolean(value) => Value::Boolean(*value),
+                Literal::Null => Value::Null,
             }),
-            ExpressionKind::Variable(name) => self
-                .scopes
-                .iter()
-                .rev()
-                .find_map(|scope| scope.get(name))
-                .cloned()
-                .ok_or_else(|| {
-                    Error::new(expression.line, format!("variable `{name}` is not defined"))
-                }),
+            ExpressionKind::Variable(name) => {
+                let value = self
+                    .scopes
+                    .iter()
+                    .rev()
+                    .find_map(|scope| scope.borrow().get(name).cloned());
+                match value {
+                    Some(value) => Ok(value),
+                    None if self.imported_module(name).is_some() => Err(Error::new(
+                        expression.line,
+                        format!(
+                            "`{name}` is a module, not a value: use `{name}.name` to reach what it exports"
+                        ),
+                    )),
+                    None => Err(Error::new(
+                        expression.line,
+                        format!("variable `{name}` is not defined"),
+                    )),
+                }
+            }
             ExpressionKind::Unary { operator, operand } => {
                 let value = self.evaluate(operand)?;
                 match operator {
@@ -410,17 +579,28 @@ impl<W: Write> Engine<'_, '_, W> {
                 }
                 Ok(Value::List(values))
             }
+            ExpressionKind::Map(entries) => {
+                let mut values = Vec::with_capacity(entries.len());
+                for (key, value) in entries {
+                    values.push((key.clone(), self.evaluate(value)?));
+                }
+                Ok(Value::Map(values))
+            }
             ExpressionKind::Index { target, index } => {
                 let target = self.evaluate(target)?;
-                let index = self.evaluate(index)?.as_index(expression.line)?;
+                let index = self.evaluate(index)?;
                 match target {
-                    Value::List(values) => values.get(index).cloned().ok_or_else(|| {
-                        Error::new(
-                            expression.line,
-                            format!("list index {index} is out of range"),
-                        )
-                    }),
+                    Value::List(values) => {
+                        let index = index.as_index(expression.line)?;
+                        values.get(index).cloned().ok_or_else(|| {
+                            Error::new(
+                                expression.line,
+                                format!("list index {index} is out of range"),
+                            )
+                        })
+                    }
                     Value::String(text) => {
+                        let index = index.as_index(expression.line)?;
                         let ch = text.chars().nth(index).ok_or_else(|| {
                             Error::new(
                                 expression.line,
@@ -429,8 +609,82 @@ impl<W: Write> Engine<'_, '_, W> {
                         })?;
                         Ok(Value::String(ch.to_string()))
                     }
-                    _ => Err(type_error(expression.line, "expected a list or string")),
+                    Value::Map(entries) => {
+                        let key = match index {
+                            Value::String(key) => key,
+                            _ => {
+                                return Err(type_error(
+                                    expression.line,
+                                    "map index must be a string key",
+                                ))
+                            }
+                        };
+                        entries
+                            .iter()
+                            .find(|(name, _)| *name == key)
+                            .map(|(_, value)| value.clone())
+                            .ok_or_else(|| {
+                                Error::new(expression.line, format!("map has no key `{key}`"))
+                            })
+                    }
+                    _ => Err(type_error(
+                        expression.line,
+                        "expected a list, map, or string",
+                    )),
                 }
+            }
+            ExpressionKind::Member { target, name } => {
+                if let ExpressionKind::Variable(alias) = &target.kind {
+                    if let Some(module) = self.imported_module(alias) {
+                        let instance = &self.modules[module];
+                        if let Some(value) = instance.globals.borrow().get(name).cloned() {
+                            return Ok(value);
+                        }
+                        if instance.functions.contains_key(name) {
+                            return Err(Error::new(
+                                expression.line,
+                                format!(
+                                    "`{alias}.{name}` is a function: call it as `{alias}.{name}(...)`"
+                                ),
+                            ));
+                        }
+                        return Err(Error::new(
+                            expression.line,
+                            format!("module `{alias}` has no variable or function `{name}`"),
+                        ));
+                    }
+                }
+                match self.evaluate(target)? {
+                    Value::Map(entries) => entries
+                        .iter()
+                        .find(|(key, _)| key == name)
+                        .map(|(_, value)| value.clone())
+                        .ok_or_else(|| {
+                            Error::new(expression.line, format!("map has no key `{name}`"))
+                        }),
+                    _ => Err(type_error(
+                        expression.line,
+                        "member access expects a map or an imported module",
+                    )),
+                }
+            }
+            ExpressionKind::CallMember {
+                target,
+                name,
+                arguments,
+            } => {
+                if let ExpressionKind::Variable(alias) = &target.kind {
+                    if let Some(module) = self.imported_module(alias) {
+                        return self.call_function(module, name, arguments, expression.line);
+                    }
+                }
+                // Only module functions are callable through a dot: map
+                // values are data, never functions.
+                let _ = self.evaluate(target)?;
+                Err(type_error(
+                    expression.line,
+                    "only a function from an imported module can be called with `.name(...)`",
+                ))
             }
         }
     }
@@ -494,8 +748,11 @@ impl<W: Write> Engine<'_, '_, W> {
     }
 
     fn call(&mut self, name: &str, arguments: &[Expression], line: usize) -> Result<Value, Error> {
-        if self.functions.contains_key(name) {
-            return self.call_function(name, arguments, line);
+        if self.modules[self.current_module]
+            .functions
+            .contains_key(name)
+        {
+            return self.call_function(self.current_module, name, arguments, line);
         }
         match name {
             "arg" => {
@@ -511,7 +768,11 @@ impl<W: Write> Engine<'_, '_, W> {
             "len" => match self.evaluate(&arguments[0])? {
                 Value::String(value) => Ok(Value::Number(value.chars().count() as f64)),
                 Value::List(value) => Ok(Value::Number(value.len() as f64)),
-                _ => Err(Error::new(line, "`len` expects a string or list argument")),
+                Value::Map(value) => Ok(Value::Number(value.len() as f64)),
+                _ => Err(Error::new(
+                    line,
+                    "`len` expects a string, list, or map argument",
+                )),
             },
             "str" => Ok(Value::String(self.evaluate(&arguments[0])?.to_string())),
             "num" => {
@@ -561,9 +822,21 @@ impl<W: Write> Engine<'_, '_, W> {
                     Value::List(items) => {
                         Ok(Value::Boolean(items.iter().any(|item| item == &right)))
                     }
+                    Value::Map(entries) => {
+                        let key = match right {
+                            Value::String(key) => key,
+                            _ => {
+                                return Err(type_error(
+                                    line,
+                                    "`contains` expects a string key for a map",
+                                ))
+                            }
+                        };
+                        Ok(Value::Boolean(entries.iter().any(|(name, _)| *name == key)))
+                    }
                     _ => Err(type_error(
                         line,
-                        "`contains` expects a string or list as its first argument",
+                        "`contains` expects a string, list, or map as its first argument",
                     )),
                 }
             }
@@ -782,12 +1055,163 @@ impl<W: Write> Engine<'_, '_, W> {
                     )),
                 }
             }
+            "put" => {
+                let map = self.evaluate(&arguments[0])?;
+                let key = self.text_argument(&arguments[1], line, name)?;
+                let value = self.evaluate(&arguments[2])?;
+                match map {
+                    Value::Map(mut entries) => {
+                        if let Some(entry) = entries.iter_mut().find(|(name, _)| *name == key) {
+                            entry.1 = value;
+                        } else {
+                            entries.push((key, value));
+                        }
+                        Ok(Value::Map(entries))
+                    }
+                    _ => Err(type_error(
+                        line,
+                        "`put` expects a map as its first argument",
+                    )),
+                }
+            }
+            "remove" => {
+                let map = self.evaluate(&arguments[0])?;
+                let key = self.text_argument(&arguments[1], line, name)?;
+                match map {
+                    Value::Map(entries) => Ok(Value::Map(
+                        entries
+                            .into_iter()
+                            .filter(|(name, _)| *name != key)
+                            .collect(),
+                    )),
+                    _ => Err(type_error(
+                        line,
+                        "`remove` expects a map as its first argument",
+                    )),
+                }
+            }
+            "keys" => match self.evaluate(&arguments[0])? {
+                Value::Map(entries) => Ok(Value::List(
+                    entries
+                        .into_iter()
+                        .map(|(key, _)| Value::String(key))
+                        .collect(),
+                )),
+                _ => Err(type_error(line, "`keys` expects a map argument")),
+            },
+            "values" => match self.evaluate(&arguments[0])? {
+                Value::Map(entries) => Ok(Value::List(
+                    entries.into_iter().map(|(_, value)| value).collect(),
+                )),
+                _ => Err(type_error(line, "`values` expects a map argument")),
+            },
+            "has" => {
+                let map = self.evaluate(&arguments[0])?;
+                let key = self.text_argument(&arguments[1], line, name)?;
+                match map {
+                    Value::Map(entries) => {
+                        Ok(Value::Boolean(entries.iter().any(|(name, _)| *name == key)))
+                    }
+                    _ => Err(type_error(
+                        line,
+                        "`has` expects a map as its first argument",
+                    )),
+                }
+            }
+            "merge" => {
+                let left = self.evaluate(&arguments[0])?;
+                let right = self.evaluate(&arguments[1])?;
+                match (left, right) {
+                    (Value::Map(mut entries), Value::Map(other)) => {
+                        for (key, value) in other {
+                            if let Some(entry) = entries.iter_mut().find(|(name, _)| *name == key) {
+                                entry.1 = value;
+                            } else {
+                                entries.push((key, value));
+                            }
+                        }
+                        Ok(Value::Map(entries))
+                    }
+                    _ => Err(type_error(line, "`merge` expects two map arguments")),
+                }
+            }
+            "json_parse" => {
+                let text = self.text_argument(&arguments[0], line, name)?;
+                json::parse(&text, line)
+            }
+            "json_stringify" => {
+                let value = self.evaluate(&arguments[0])?;
+                let pretty = if arguments.len() == 2 {
+                    self.evaluate(&arguments[1])?
+                        .as_boolean(line)
+                        .map_err(|_| {
+                            Error::new(
+                                line,
+                                "`json_stringify` expects true or false as its second argument",
+                            )
+                        })?
+                } else {
+                    false
+                };
+                json::stringify(&value, pretty, line).map(Value::String)
+            }
+            "write" | "append_text" => {
+                let path = self.text_argument(&arguments[0], line, name)?;
+                let text = self.text_argument(&arguments[1], line, name)?;
+                write_text_file(&path, &text, name == "append_text", line)
+                    .map(|bytes| Value::Number(bytes as f64))
+            }
+            "sort" => match self.evaluate(&arguments[0])? {
+                Value::List(items) => sort_values(items, line).map(Value::List),
+                _ => Err(type_error(line, "`sort` expects a list argument")),
+            },
+            "reverse" => match self.evaluate(&arguments[0])? {
+                Value::List(mut items) => {
+                    items.reverse();
+                    Ok(Value::List(items))
+                }
+                _ => Err(type_error(line, "`reverse` expects a list argument")),
+            },
+            "random" => Ok(Value::Number(self.random.next_f64())),
+            "random_int" => {
+                let minimum = self.number_argument(&arguments[0], line, name)?;
+                let maximum = self.number_argument(&arguments[1], line, name)?;
+                if minimum.fract() != 0.0 || maximum.fract() != 0.0 {
+                    return Err(Error::new(line, "`random_int` expects whole-number bounds"));
+                }
+                if minimum > maximum {
+                    return Err(Error::new(
+                        line,
+                        "`random_int` minimum is greater than maximum",
+                    ));
+                }
+                // Bounds beyond the exact-integer range of a double cannot
+                // name every integer in between, so refuse them instead of
+                // returning a skewed result.
+                const MAX_EXACT: f64 = 9_007_199_254_740_992.0; // 2^53
+                if minimum < -MAX_EXACT || maximum > MAX_EXACT {
+                    return Err(Error::new(line, "`random_int` bounds are too large"));
+                }
+                let span = (maximum - minimum) as u64;
+                let offset = self.random.next_below(span.saturating_add(1));
+                Ok(Value::Number(minimum + offset as f64))
+            }
+            "now" => Ok(Value::Number(epoch_seconds_now())),
+            "format_date" => {
+                let epoch = self.number_argument(&arguments[0], line, name)?;
+                format_date(epoch, line).map(Value::String)
+            }
+            "format_time" => {
+                let epoch = self.number_argument(&arguments[0], line, name)?;
+                format_time(epoch, line).map(Value::String)
+            }
             _ => Err(Error::new(line, format!("unknown function `{name}`"))),
         }
     }
 
     fn call_function(
         &mut self,
+        module: usize,
         name: &str,
         arguments: &[Expression],
         line: usize,
@@ -795,11 +1219,19 @@ impl<W: Write> Engine<'_, '_, W> {
         if self.call_depth >= MAX_CALL_DEPTH {
             return Err(Error::new(line, "function call depth limit exceeded"));
         }
-        let function = self
+        let function = self.modules[module]
             .functions
             .get(name)
             .cloned()
-            .ok_or_else(|| Error::new(line, format!("unknown function `{name}`")))?;
+            .ok_or_else(|| {
+                Error::new(
+                    line,
+                    format!(
+                        "module `{}` has no function `{name}`",
+                        self.modules[module].name
+                    ),
+                )
+            })?;
         let required = function.defaults.iter().filter(|d| d.is_none()).count();
         let has_defaults = required < function.params.len();
         if !has_defaults {
@@ -838,36 +1270,62 @@ impl<W: Write> Engine<'_, '_, W> {
                 ));
             }
         }
+        // Arguments are evaluated where the call is written, in the caller's
+        // module and scopes.
         let mut arg_values = Vec::with_capacity(arguments.len());
         for argument in arguments {
             arg_values.push(self.evaluate(argument)?);
         }
-        let mut scope = self.scope_pool.pop().unwrap_or_default();
-        scope.clear();
-        // bind provided args first
+        // The body runs in its defining module: its globals and imports,
+        // never the caller's locals. Defaults are evaluated there too, with
+        // the earlier parameters already in scope.
+        let caller_module = self.current_module;
+        let caller_scopes = std::mem::replace(
+            &mut self.scopes,
+            vec![self.modules[function.module].globals.clone()],
+        );
+        self.current_module = function.module;
+        let scope = self.take_scope();
         for (i, param) in function.params.iter().enumerate() {
             if i < arg_values.len() {
-                scope.insert(param.clone(), arg_values[i].clone());
+                scope
+                    .borrow_mut()
+                    .insert(param.clone(), arg_values[i].clone());
             }
         }
         self.scopes.push(scope);
-        // evaluate defaults for missing params (earlier params are now in scope)
+        let mut result = Ok(());
         for i in arg_values.len()..function.params.len() {
             if let Some(Some(default_expr)) = function.defaults.get(i) {
-                let value = self.evaluate(default_expr)?;
-                if let Some(scope) = self.scopes.last_mut() {
-                    scope.insert(function.params[i].clone(), value);
+                match self.evaluate(default_expr) {
+                    Ok(value) => {
+                        if let Some(scope) = self.scopes.last() {
+                            scope.borrow_mut().insert(function.params[i].clone(), value);
+                        }
+                    }
+                    Err(error) => {
+                        result = Err(error);
+                        break;
+                    }
                 }
             }
         }
-        self.call_depth += 1;
-        let flow = self.execute_statements(&function.body);
-        self.call_depth -= 1;
-        if let Some(mut scope) = self.scopes.pop() {
-            scope.clear();
-            self.scope_pool.push(scope);
+        let flow = match result {
+            Ok(()) => {
+                self.call_depth += 1;
+                let flow = self.execute_statements(&function.body);
+                self.call_depth -= 1;
+                flow
+            }
+            Err(error) => Err(error),
+        };
+        if let Some(scope) = self.scopes.pop() {
+            self.release_scope(scope);
         }
-        match flow? {
+        self.scopes = caller_scopes;
+        self.current_module = caller_module;
+        let module_name = self.modules[function.module].name.clone();
+        match flow.map_err(|error| error.in_source(&module_name))? {
             Flow::Return(value) => Ok(value.unwrap_or(Value::Number(0.0))),
             Flow::None | Flow::Continue | Flow::Break => Ok(Value::Number(0.0)),
         }
@@ -1098,6 +1556,205 @@ fn spawn_opener(program: &str, path: &str) -> bool {
         .is_ok()
 }
 
+/// Largest text `write` and `append_text` accept, matching `repeat`.
+const MAX_WRITE_LENGTH: usize = 10_000_000;
+
+/// Write text to a file, creating or replacing it, or appending to it.
+/// Parent folders are not created: a missing folder is an error the
+/// program can catch, not a surprise directory tree.
+fn write_text_file(path: &str, text: &str, append: bool, line: usize) -> Result<usize, Error> {
+    if text.len() > MAX_WRITE_LENGTH {
+        return Err(Error::new(line, "text to write is too large"));
+    }
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create(true);
+    if append {
+        options.append(true);
+    } else {
+        options.truncate(true);
+    }
+    let verb = if append { "append_text" } else { "write" };
+    let mut file = options
+        .open(path)
+        .map_err(|error| Error::new(line, format!("`{verb}` cannot open `{path}`: {error}")))?;
+    file.write_all(text.as_bytes())
+        .map_err(|error| Error::new(line, format!("`{verb}` cannot write `{path}`: {error}")))?;
+    Ok(text.len())
+}
+
+/// Sort a list of numbers or a list of strings. The sort is stable, so
+/// equal elements keep their order. Mixed or other types are an error
+/// instead of an arbitrary order.
+fn sort_values(items: Vec<Value>, line: usize) -> Result<Vec<Value>, Error> {
+    let all_numbers = items.iter().all(|item| matches!(item, Value::Number(_)));
+    let all_strings = items.iter().all(|item| matches!(item, Value::String(_)));
+    if !all_numbers && !all_strings {
+        return Err(Error::new(
+            line,
+            "`sort` expects a list of numbers or a list of strings",
+        ));
+    }
+    let mut items = items;
+    // sort_by is stable. Numbers are always finite here: the runtime
+    // refuses non-finite results, and JSON parsing does the same.
+    items.sort_by(|left, right| match (left, right) {
+        (Value::Number(left), Value::Number(right)) => {
+            left.partial_cmp(right).unwrap_or(std::cmp::Ordering::Equal)
+        }
+        (Value::String(left), Value::String(right)) => left.cmp(right),
+        _ => std::cmp::Ordering::Equal,
+    });
+    Ok(items)
+}
+
+/// Seconds since the Unix epoch (1970-01-01 00:00:00 UTC), as a whole
+/// number. A clock set before the epoch reports 0 rather than failing.
+fn epoch_seconds_now() -> f64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|duration| duration.as_secs() as f64)
+        .unwrap_or(0.0)
+}
+
+/// Split epoch seconds into days and seconds of day, flooring so negative
+/// values land on the right calendar day.
+fn split_epoch(epoch: f64, line: usize, name: &str) -> Result<(i64, i64), Error> {
+    if !epoch.is_finite() {
+        return Err(Error::new(line, format!("`{name}` expects a finite epoch")));
+    }
+    let seconds = epoch.floor();
+    // Years 0000..=9999 keep the output a fixed-width ISO date.
+    const MIN_EPOCH: f64 = -62_167_219_200.0; // 0000-01-01
+    const MAX_EPOCH: f64 = 253_402_300_799.0; // 9999-12-31 23:59:59
+    if !(MIN_EPOCH..=MAX_EPOCH).contains(&seconds) {
+        return Err(Error::new(
+            line,
+            format!("`{name}` epoch is outside the supported range (years 0000 to 9999)"),
+        ));
+    }
+    let seconds = seconds as i64;
+    Ok((seconds.div_euclid(86_400), seconds.rem_euclid(86_400)))
+}
+
+/// Civil date from days since the epoch, after Howard Hinnant's
+/// `civil_from_days` algorithm. Exact for the whole supported range,
+/// leap years included, with no dependency.
+fn civil_from_days(days: i64) -> (i64, u32, u32) {
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let day_of_era = z.rem_euclid(146_097);
+    let year_of_era =
+        (day_of_era - day_of_era / 1_460 + day_of_era / 36_524 - day_of_era / 146_096) / 365;
+    let year = year_of_era + era * 400;
+    let day_of_year = day_of_era - (365 * year_of_era + year_of_era / 4 - year_of_era / 100);
+    let month_prime = (5 * day_of_year + 2) / 153;
+    let day = (day_of_year - (153 * month_prime + 2) / 5 + 1) as u32;
+    let month = if month_prime < 10 {
+        month_prime + 3
+    } else {
+        month_prime - 9
+    } as u32;
+    (if month <= 2 { year + 1 } else { year }, month, day)
+}
+
+fn format_date(epoch: f64, line: usize) -> Result<String, Error> {
+    let (days, _) = split_epoch(epoch, line, "format_date")?;
+    let (year, month, day) = civil_from_days(days);
+    Ok(format!("{year:04}-{month:02}-{day:02}"))
+}
+
+fn format_time(epoch: f64, line: usize) -> Result<String, Error> {
+    let (_, seconds) = split_epoch(epoch, line, "format_time")?;
+    let hour = seconds / 3_600;
+    let minute = (seconds % 3_600) / 60;
+    let second = seconds % 60;
+    Ok(format!("{hour:02}:{minute:02}:{second:02}"))
+}
+
+/// A small, fast, non-cryptographic random generator (xoshiro256** seeded
+/// through SplitMix64). Good enough for games, shuffling and sampling;
+/// never use it for tokens, passwords, or anything security-shaped.
+struct Random {
+    state: [u64; 4],
+}
+
+impl Random {
+    fn new(seed: Option<u64>) -> Self {
+        let mut splitmix = seed.unwrap_or_else(entropy_seed);
+        let mut next = || {
+            splitmix = splitmix.wrapping_add(0x9e37_79b9_7f4a_7c15);
+            let mut z = splitmix;
+            z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+            z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+            z ^ (z >> 31)
+        };
+        let mut state = [next(), next(), next(), next()];
+        if state.iter().all(|value| *value == 0) {
+            state[0] = 0x9e37_79b9_7f4a_7c15;
+        }
+        Self { state }
+    }
+
+    fn next_u64(&mut self) -> u64 {
+        let result = (self.state[1].wrapping_mul(5))
+            .rotate_left(7)
+            .wrapping_mul(9);
+        let t = self.state[1] << 17;
+        self.state[2] ^= self.state[0];
+        self.state[3] ^= self.state[1];
+        self.state[1] ^= self.state[2];
+        self.state[0] ^= self.state[3];
+        self.state[2] ^= t;
+        self.state[3] = self.state[3].rotate_left(45);
+        result
+    }
+
+    /// A number in [0, 1) with 53 bits of precision, like a double.
+    fn next_f64(&mut self) -> f64 {
+        (self.next_u64() >> 11) as f64 / (1u64 << 53) as f64
+    }
+
+    /// A number in [0, bound), without modulo bias.
+    fn next_below(&mut self, bound: u64) -> u64 {
+        if bound <= 1 {
+            return 0;
+        }
+        // Reject the first `2^64 mod bound` outcomes so every result is
+        // equally likely.
+        let threshold = bound.wrapping_neg() % bound;
+        loop {
+            let value = self.next_u64();
+            if value >= threshold {
+                return value % bound;
+            }
+        }
+    }
+}
+
+/// Seed material from the operating system where std can reach it
+/// (`/dev/urandom` on Unix), falling back to time, process id and a
+/// counter elsewhere. Not cryptographic either way.
+fn entropy_seed() -> u64 {
+    #[cfg(unix)]
+    {
+        use std::io::Read as _;
+        let mut bytes = [0u8; 8];
+        if let Ok(mut file) = std::fs::File::open("/dev/urandom") {
+            if file.read_exact(&mut bytes).is_ok() {
+                return u64::from_le_bytes(bytes);
+            }
+        }
+    }
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static COUNTER: AtomicU64 = AtomicU64::new(0);
+    let counter = COUNTER.fetch_add(1, Ordering::Relaxed);
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|duration| duration.as_nanos() as u64)
+        .unwrap_or(0);
+    nanos ^ (u64::from(std::process::id()) << 32) ^ counter.wrapping_mul(0x9e37_79b9_7f4a_7c15)
+}
+
 fn statement_line(statement: &Statement) -> usize {
     match statement {
         Statement::Let { line, .. }
@@ -1110,11 +1767,16 @@ fn statement_line(statement: &Statement) -> usize {
         | Statement::Return { line, .. }
         | Statement::Break { line }
         | Statement::Continue { line }
-        | Statement::Try { line, .. } => *line,
+        | Statement::Try { line, .. }
+        | Statement::Import { line, .. } => *line,
     }
 }
 
-fn collect_functions(statements: &[Statement], functions: &mut HashMap<String, Rc<Function>>) {
+fn collect_functions(
+    statements: &[Statement],
+    module: usize,
+    functions: &mut HashMap<String, Rc<Function>>,
+) {
     for statement in statements {
         match statement {
             Statement::Function {
@@ -1127,30 +1789,31 @@ fn collect_functions(statements: &[Statement], functions: &mut HashMap<String, R
                 functions.insert(
                     name.clone(),
                     Rc::new(Function {
+                        module,
                         params: params.clone(),
                         defaults: defaults.clone(),
                         body: Rc::new(body.clone()),
                     }),
                 );
-                collect_functions(body, functions);
+                collect_functions(body, module, functions);
             }
             Statement::If {
                 then_branch,
                 else_branch,
                 ..
             } => {
-                collect_functions(then_branch, functions);
-                collect_functions(else_branch, functions);
+                collect_functions(then_branch, module, functions);
+                collect_functions(else_branch, module, functions);
             }
-            Statement::While { body, .. } => collect_functions(body, functions),
-            Statement::For { body, .. } => collect_functions(body, functions),
+            Statement::While { body, .. } => collect_functions(body, module, functions),
+            Statement::For { body, .. } => collect_functions(body, module, functions),
             Statement::Try {
                 try_block,
                 catch_block,
                 ..
             } => {
-                collect_functions(try_block, functions);
-                collect_functions(catch_block, functions);
+                collect_functions(try_block, module, functions);
+                collect_functions(catch_block, module, functions);
             }
             _ => {}
         }

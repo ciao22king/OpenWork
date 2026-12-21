@@ -239,7 +239,7 @@ endings.
 `ow compile` creates one small `.ow` wrapper for a project. It finds the source
 files of every supported language (`.py`, `.js`, `.ts`, `.rb`, `.pl`, `.php`,
 `.java`, `.kt`, `.cs`, `.swift`, `.dart`, `.go`, `.c`, `.cc`, `.cpp`, `.cxx`,
-`.rs`, `.lua`, `.R`, `.r`, `.exs`, `.sh`) recursively, then writes the project
+`.rs`, `.lua`, `.R`, `.r`, `.exs`, `.sh`, and `.ow` itself) recursively, then writes the project
 name, its language, the startup file, and the list of files. It does not copy,
 rewrite or translate your code: the sources stay in their own files, so you keep
 coding normally with your own language and tools. For a
@@ -251,18 +251,25 @@ only `.php` file; for Java it chooses `Main.java` with `public static void main`
 `go run .`), or the only `.go` file (run with `go run <file>`); for C it
 uses `main.c`, or the only `.c` file; for C++ it uses `main.cpp`, `main.cc`,
 or `main.cxx`, or the only C++ source; for Rust it uses `Cargo.toml` with
-`cargo run --quiet`, or the only `.rs` file compiled with `rustc`. If it cannot
+`cargo run --quiet`, or the only `.rs` file compiled with `rustc`; for an
+OpenWork project it uses `main.ow`, then `app.ow`, then the only `.ow` file,
+and the wrapper lists every module the entry file imports. If it cannot
 choose, `ow compile` reports the problem instead of guessing. A project that
 contains more than one runnable language picks one with the fixed order Python,
 JavaScript, TypeScript, Ruby, Perl, PHP, Java, Kotlin, C#, Swift, Dart, Go, C,
-C++, Rust, Lua, R, Elixir, Shell, and the wrapper records which language it
-picked.
+C++, Rust, Lua, R, Elixir, Shell, OpenWork, and the wrapper records which
+language it picked. OpenWork comes last on purpose: a project that already
+compiled as another language keeps that language when `.ow` files appear next
+to it, and a project made only of `.ow` files compiles to a wrapper that runs
+its entry module. Compiling an `.ow` project also checks its whole import
+graph, so a missing module or a cycle fails the compile.
 `ow run project.ow` compiles C, C++ and Rust first when needed and runs the
 result in the project folder, passing the arguments after `--`, and returns the
 project's exit code. The project folder is the working directory for runnable
 projects. A plain `.ow` file run with `ow run file.ow` uses the current working
 directory instead, so use `cd` into the project folder before running it when
-relative paths are involved. `ow run --list project.ow` keeps the old behaviour
+relative data paths are involved; `import` paths are the exception, they always
+resolve relative to the importing file. `ow run --list project.ow` keeps the old behaviour
 and prints the project name and the file list; `--list` and `--time` can be used
 together. The default output is a sibling named
 after the project directory; use `-o` to choose another `.ow` path. It never
@@ -302,7 +309,7 @@ Swift packages (`Package.swift`) are not supported: OpenWork runs a single
 Elixir projects must use an `.exs` script; `ow compile` refuses a project with
 only compiled `.ex` files and says so.
 
-The fixed language order is Python, JavaScript, TypeScript, Ruby, Perl, PHP, Java, Kotlin, C#, Swift, Dart, Go, C, C++, Rust, Lua, R, Elixir, Shell. The CI runs a small real project for every supported language: Swift runs on macOS and in its own Linux job, and Dart and Kotlin run in the separate `sdks` job. C, C++ and
+The fixed language order is Python, JavaScript, TypeScript, Ruby, Perl, PHP, Java, Kotlin, C#, Swift, Dart, Go, C, C++, Rust, Lua, R, Elixir, Shell, OpenWork. The CI runs a small real project for every supported language: Swift runs on macOS and in its own Linux job, and Dart and Kotlin run in the separate `sdks` job. C, C++ and
 Rust are compiled before running; the binary is stored in a system temporary
 cache next to the project and is never written over a user file. A rebuild
 happens only when the contents of a source or a project file changed, so a
@@ -358,16 +365,20 @@ Try the included examples:
 - `ow run examples/functions.ow`: functions and recursion.
 - `ow run examples/lists.ow`: lists and indexing.
 - `printf 'Ada\n41\n' | ow run examples/input.ow`: standard input.
+- `ow run examples/stdlib.ow`: maps, JSON, sorting, and dates.
+- `ow run examples/modules/main.ow`: a program split over three files with `import`.
 
 ## `.ow` language
 
-The complete reference is in [docs/language.md](docs/language.md): variables, types, operators, statements, functions, `try`/`catch`, input/output, files, errors, and every built-in.
+The complete reference is in [docs/language.md](docs/language.md): variables, types, operators, statements, functions, `try`/`catch`, input/output, files, errors, and every built-in. The standard library covers maps, JSON (`json_parse`/`json_stringify`), file writing (`write`/`append_text`), `sort`/`reverse`, `random`/`random_int`, and UTC dates (`now`, `format_date`, `format_time`).
 
 A taste:
 
 ```ow
-let xs = [1, 2, 3]
-for x in xs { print x }
+let person = {"name": "Ada", "scores": [30, 10, 20]}
+print person["name"]
+print sort(person["scores"])
+print json_stringify(person)
 ```
 
 ## Embed the framework

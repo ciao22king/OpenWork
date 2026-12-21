@@ -32,6 +32,8 @@ pub(crate) enum TokenKind {
     LeftBrace,
     RightBrace,
     Comma,
+    Colon,
+    Dot,
     DotDot,
     Semicolon,
     Newline,
@@ -98,6 +100,16 @@ pub(crate) fn lex(source: &str) -> Result<Vec<Token>, Error> {
                         index += 1;
                     }
                 }
+                // `1.2.3` is a typo, not member access on a number.
+                if bytes.get(index) == Some(&b'.')
+                    && bytes.get(index + 1).is_some_and(u8::is_ascii_digit)
+                {
+                    return Err(Error::at(
+                        line,
+                        column + (index - start),
+                        "unexpected character `.`",
+                    ));
+                }
                 let number = source[start..index]
                     .parse::<f64>()
                     .map_err(|_| Error::at(line, column, "invalid number"))?;
@@ -152,6 +164,7 @@ pub(crate) fn lex(source: &str) -> Result<Vec<Token>, Error> {
             b'{' => push(&mut tokens, TokenKind::LeftBrace, line, column, &mut index),
             b'}' => push(&mut tokens, TokenKind::RightBrace, line, column, &mut index),
             b',' => push(&mut tokens, TokenKind::Comma, line, column, &mut index),
+            b':' => push(&mut tokens, TokenKind::Colon, line, column, &mut index),
             b';' => push(&mut tokens, TokenKind::Semicolon, line, column, &mut index),
             b'=' => {
                 let kind = if bytes.get(index + 1) == Some(&b'=') {
@@ -197,16 +210,7 @@ pub(crate) fn lex(source: &str) -> Result<Vec<Token>, Error> {
                 });
                 index += 2;
             }
-            b'.' => {
-                let Some(character) = char_at(source, index) else {
-                    return Err(Error::at(line, column, "unexpected end of input"));
-                };
-                return Err(Error::at(
-                    line,
-                    column,
-                    format!("unexpected character `{character}`"),
-                ));
-            }
+            b'.' => push(&mut tokens, TokenKind::Dot, line, column, &mut index),
             _ => {
                 let Some(character) = char_at(source, index) else {
                     return Err(Error::at(line, column, "unexpected end of input"));
@@ -455,7 +459,7 @@ mod tests {
     #[test]
     fn lexes_operators_punctuation_and_comments() {
         assert_eq!(
-            kinds("+ - * / % = == ! != < <= > >= ( ) [ ] { } , .. ;"),
+            kinds("+ - * / % = == ! != < <= > >= ( ) [ ] { } , : . .. ;"),
             vec![
                 TokenKind::Plus,
                 TokenKind::Minus,
@@ -477,6 +481,8 @@ mod tests {
                 TokenKind::LeftBrace,
                 TokenKind::RightBrace,
                 TokenKind::Comma,
+                TokenKind::Colon,
+                TokenKind::Dot,
                 TokenKind::DotDot,
                 TokenKind::Semicolon,
                 TokenKind::Eof,
@@ -533,10 +539,15 @@ mod tests {
     }
 
     #[test]
-    fn reports_a_lone_dot_and_a_second_dot() {
+    fn reports_a_second_dot_in_a_number() {
         assert_eq!(
-            lex(".").unwrap_err().message,
-            "unexpected character `.`".to_owned()
+            kinds("a.b"),
+            vec![
+                TokenKind::Identifier("a".to_owned()),
+                TokenKind::Dot,
+                TokenKind::Identifier("b".to_owned()),
+                TokenKind::Eof,
+            ]
         );
         let error = lex("1.2.3").unwrap_err();
         assert_eq!(error.line, 1);

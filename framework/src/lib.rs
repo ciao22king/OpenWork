@@ -7,14 +7,17 @@
 // instead. The tests use `unwrap` and `panic` on purpose, so the attribute is
 // off for them, and the runner binary is not covered here.
 
+mod json;
 mod lexer;
 #[allow(unsafe_code)]
 mod logic;
+mod modules;
 mod parser;
 mod runtime;
 
 use std::fmt;
 use std::io::Write;
+use std::path::Path;
 
 pub use runtime::{Runtime, Value, DEFAULT_EXECUTION_LIMIT};
 
@@ -25,6 +28,10 @@ pub struct Error {
     /// position inside a line, such as a runtime error.
     pub column: usize,
     pub message: String,
+    /// The file the error happened in, when the program has more than one
+    /// file or was loaded from one. `None` for a program compiled from a
+    /// bare source string.
+    pub source: Option<String>,
 }
 
 impl Error {
@@ -33,6 +40,7 @@ impl Error {
             line,
             column: 0,
             message: message.into(),
+            source: None,
         }
     }
 
@@ -41,12 +49,26 @@ impl Error {
             line,
             column,
             message: message.into(),
+            source: None,
         }
+    }
+
+    /// Name the file this error belongs to, unless it already has one: the
+    /// innermost file wins, so an error inside an imported module keeps
+    /// pointing at that module as it travels up to the entry file.
+    pub(crate) fn in_source(mut self, source: &str) -> Self {
+        if self.source.is_none() {
+            self.source = Some(source.to_owned());
+        }
+        self
     }
 }
 
 impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        if let Some(source) = &self.source {
+            write!(f, "{source}: ")?;
+        }
         if self.column == 0 {
             write!(f, "line {}: {}", self.line, self.message)
         } else {
@@ -61,23 +83,75 @@ impl fmt::Display for Error {
 
 impl std::error::Error for Error {}
 
+/// A compiled program: one module, or several when the entry file imports
+/// others. Modules run once each, dependencies first.
 pub struct Program {
-    statements: Vec<parser::Statement>,
+    pub(crate) graph: modules::ProgramGraph,
 }
 
-/// Parse and validate a complete `.ow` program.
+/// Parse and validate a complete `.ow` program from a source string.
+///
+/// A source string has no folder of its own, so `import` is refused here:
+/// use [`compile_file`] for a program on disk, or [`compile_with_base`] to
+/// resolve imports against a folder you choose.
 pub fn compile(source: &str) -> Result<Program, Error> {
     // Editors on Windows sometimes save a UTF-8 byte order mark.
-    let source = source.strip_prefix('\u{feff}').unwrap_or(source);
-    let tokens = lexer::lex(source)?;
+    let stripped = source.strip_prefix('\u{feff}').unwrap_or(source);
+    let tokens = lexer::lex(stripped)?;
     let statements = parser::parse(tokens)?;
-    parser::validate(&statements)?;
-    Ok(Program { statements })
+    if let Some(line) = statements.iter().find_map(|statement| match statement {
+        parser::Statement::Import { line, .. } => Some(*line),
+        _ => None,
+    }) {
+        return Err(Error::new(
+            line,
+            "imports need a file: compile the program with compile_file, or give compile_with_base a folder to resolve them against",
+        ));
+    }
+    let graph = modules::load(source, "", Path::new("."), None).map_err(|error| {
+        // The loader names the entry file "" in this mode; a bare source
+        // string has no file name to report.
+        Error {
+            source: None,
+            ..error
+        }
+    })?;
+    Ok(Program { graph })
+}
+
+/// Parse and validate a program from a source string, resolving `import`
+/// paths against `base_dir`. `name` is how errors name the entry source,
+/// for example `"<stdin>"`.
+pub fn compile_with_base(
+    source: &str,
+    base_dir: impl AsRef<Path>,
+    name: &str,
+) -> Result<Program, Error> {
+    let graph = modules::load(source, name, base_dir.as_ref(), None)?;
+    Ok(Program { graph })
+}
+
+/// Load, parse and validate a program from a file, following its imports.
+pub fn compile_file(path: impl AsRef<Path>) -> Result<Program, Error> {
+    let path = path.as_ref();
+    let source = std::fs::read_to_string(path).map_err(|error| {
+        Error::new(0, format!("could not read {}: {error}", path.display()))
+            .in_source(&path.display().to_string())
+    })?;
+    let base_dir = path.parent().unwrap_or_else(|| Path::new("."));
+    let identity = std::fs::canonicalize(path).ok();
+    let graph = modules::load(&source, &path.display().to_string(), base_dir, identity)?;
+    Ok(Program { graph })
 }
 
 /// Validate a source program without executing it.
 pub fn check(source: &str) -> Result<(), Error> {
     compile(source).map(|_| ())
+}
+
+/// Validate a program file and everything it imports, without executing it.
+pub fn check_file(path: impl AsRef<Path>) -> Result<(), Error> {
+    compile_file(path).map(|_| ())
 }
 
 /// Compile and run a program without command-line arguments.
@@ -866,7 +940,7 @@ if n == 1 {
     fn reports_type_errors_for_builtins() {
         assert_eq!(
             error_of("print len(42)").message,
-            "`len` expects a string or list argument"
+            "`len` expects a string, list, or map argument"
         );
         assert_eq!(
             error_of("print (1 + \"a\")").message,
@@ -1026,7 +1100,10 @@ if n == 1 {
             error_of("print [1][5]").message,
             "list index 5 is out of range"
         );
-        assert_eq!(error_of("print 1[0]").message, "expected a list or string");
+        assert_eq!(
+            error_of("print 1[0]").message,
+            "expected a list, map, or string"
+        );
     }
 
     #[test]
@@ -1596,5 +1673,679 @@ print sum
     fn interp_in_catch() {
         let source = "try { print num(\"x\") } catch e { print \"err: ${e}\" }\n";
         assert!(run_output(source).contains("err:"));
+    }
+
+    #[test]
+    fn maps_hold_values_in_insertion_order() {
+        let source = r#"
+let person = {"name": "Ada", "age": 41, "tags": ["math", "code"], "address": {"city": "Turin"}}
+print person["name"]
+print person["age"] + 1
+print person["tags"][1]
+print person["address"]["city"]
+print keys(person)
+print values(person)
+print len(person)
+print has(person, "age")
+print contains(person, "missing")
+for key in person { print key }
+print person
+print {}
+print len({})
+"#;
+        assert_eq!(
+            run_output(source),
+            "Ada\n42\ncode\nTurin\n[name, age, tags, address]\n[Ada, 41, [math, code], {\"city\": Turin}]\n4\ntrue\nfalse\nname\nage\ntags\naddress\n{\"name\": Ada, \"age\": 41, \"tags\": [math, code], \"address\": {\"city\": Turin}}\n{}\n0\n"
+        );
+    }
+
+    #[test]
+    fn put_remove_and_merge_return_new_maps() {
+        let source = r#"
+let base = {"a": 1, "b": 2}
+let grown = put(base, "c", 3)
+let updated = put(grown, "a", 10)
+print base
+print grown
+print updated
+print keys(updated)
+print remove(updated, "b")
+print remove(updated, "missing")
+print merge({"a": 1, "b": 2}, {"b": 20, "c": 30})
+print {"a": 1, "b": 2} == {"b": 2, "a": 1}
+print {"a": 1} == {"a": 2}
+print {"a": 1} != [1]
+let dup = {"a": 1, "b": 2, "a": 3}
+print dup
+print keys(dup)
+"#;
+        assert_eq!(
+            run_output(source),
+            "{\"a\": 1, \"b\": 2}\n{\"a\": 1, \"b\": 2, \"c\": 3}\n{\"a\": 10, \"b\": 2, \"c\": 3}\n[a, b, c]\n{\"a\": 10, \"c\": 3}\n{\"a\": 10, \"b\": 2, \"c\": 3}\n{\"a\": 1, \"b\": 20, \"c\": 30}\ntrue\nfalse\ntrue\n{\"a\": 3, \"b\": 2}\n[a, b]\n"
+        );
+    }
+
+    #[test]
+    fn map_errors_are_clear() {
+        assert_eq!(
+            error_of("let m = {\"a\": 1}\nprint m[\"b\"]\n").message,
+            "map has no key `b`"
+        );
+        assert_eq!(
+            error_of("let m = {\"a\": 1}\nprint m[0]\n").message,
+            "map index must be a string key"
+        );
+        assert!(error_of("print put([1], \"a\", 2)\n")
+            .message
+            .contains("expects a map"));
+        assert!(error_of("print keys(42)\n")
+            .message
+            .contains("expects a map"));
+        assert!(error_of("let m = {a: 1}\n")
+            .message
+            .contains("map keys must be strings"));
+        assert!(error_of("let m = {\"a\" 1}\n")
+            .message
+            .contains("expected `:`"));
+        // A missing key can be caught like any other runtime error.
+        assert_eq!(
+            run_output("try { print {\"a\": 1}[\"b\"] } catch e { print e }\n"),
+            "map has no key `b`\n"
+        );
+    }
+
+    #[test]
+    fn null_is_a_value() {
+        let source = r#"
+print null
+print null == null
+print null == 0
+print null != false
+print [1, null, "x"]
+print {"a": null}
+print "value: ${null}"
+"#;
+        assert_eq!(
+            run_output(source),
+            "null\ntrue\nfalse\ntrue\n[1, null, x]\n{\"a\": null}\nvalue: null\n"
+        );
+        assert!(error_of("print null + 1\n").message.contains("expects"));
+        assert!(error_of("if null { print 1 }\n")
+            .message
+            .contains("boolean"));
+    }
+
+    #[test]
+    fn json_round_trips() {
+        let source = r#"
+let data = json_parse("{\"name\": \"Ada\", \"scores\": [10, 2.5, -3], \"ok\": true, \"note\": null}")
+print data["name"]
+print data["scores"][1]
+print data["ok"]
+print data["note"]
+print json_stringify(data)
+print json_stringify({"a": [1, 2], "b": {"c": "x\ny\"z\\"}})
+print json_stringify([1, "two", true, null], true)
+print json_parse(json_stringify(data)) == data
+print json_parse("  [ 1 , 2 ]  ")
+print json_parse("\"a\\u00e9\\ud83d\\ude42\"")
+print json_parse("1e3") + json_parse("-0.5")
+print json_parse("{\"a\": 1, \"a\": 2}")
+"#;
+        assert_eq!(
+            run_output(source),
+            "Ada\n2.5\ntrue\nnull\n{\"name\":\"Ada\",\"scores\":[10,2.5,-3],\"ok\":true,\"note\":null}\n{\"a\":[1,2],\"b\":{\"c\":\"x\\ny\\\"z\\\\\"}}\n[\n  1,\n  \"two\",\n  true,\n  null\n]\ntrue\n[1, 2]\naé🙂\n999.5\n{\"a\": 2}\n"
+        );
+    }
+
+    #[test]
+    fn json_errors_carry_a_position() {
+        for bad in [
+            "",
+            "{",
+            "[1,]",
+            "{\"a\":}",
+            "{a: 1}",
+            "'single'",
+            "01",
+            "1.",
+            "tru",
+            "\"unterminated",
+            "\"bad \\q escape\"",
+            "\"\\ud800 lone\"",
+            "\"\\udc00 lone\"",
+            "[1] extra",
+            "1e999",
+        ] {
+            let source = format!("print json_parse({bad:?})\n");
+            let error = error_of(&source);
+            assert!(
+                error.message.contains("json_parse"),
+                "input {bad:?} gave: {}",
+                error.message
+            );
+        }
+        let deep = "[".repeat(200) + &"]".repeat(200);
+        assert!(error_of(&format!("print json_parse({deep:?})\n"))
+            .message
+            .contains("nested too deeply"));
+        assert!(error_of("print json_stringify(1, \"yes\")\n")
+            .message
+            .contains("true or false"));
+        // JSON errors are catchable.
+        assert!(
+            run_output("try { print json_parse(\"nope\") } catch e { print e }\n")
+                .contains("json_parse")
+        );
+    }
+
+    #[test]
+    fn write_and_append_text_round_trip_through_read() {
+        let dir = std::env::temp_dir().join(format!("openwork-stdlib-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("note.txt");
+        let path_text = path.display().to_string().replace('\\', "/");
+        let source = format!(
+            "print write(\"{path_text}\", \"hello\")\n\
+             print append_text(\"{path_text}\", \" world\\n\")\n\
+             print read(\"{path_text}\")\n\
+             print write(\"{path_text}\", \"again\")\n\
+             print read(\"{path_text}\")\n"
+        );
+        assert_eq!(run_output(&source), "5\n7\nhello world\n\n5\nagain\n");
+        // A missing parent folder is a catchable error, not a new tree.
+        let missing = format!("{path_text}-missing-dir/note.txt");
+        let caught = run_output(&format!(
+            "try {{ print write(\"{missing}\", \"x\") }} catch e {{ print \"caught\" }}\n"
+        ));
+        assert_eq!(caught, "caught\n");
+        assert!(!std::path::Path::new(&missing).exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn sort_and_reverse_lists() {
+        let source = r#"
+print sort([3, 1, 2, 1])
+print sort(["pear", "apple", "Apple"])
+print sort([])
+print sort([7])
+print reverse([1, 2, 3])
+print reverse([])
+let xs = [2, 1]
+print sort(xs)
+print xs
+"#;
+        assert_eq!(
+            run_output(source),
+            "[1, 1, 2, 3]\n[Apple, apple, pear]\n[]\n[7]\n[3, 2, 1]\n[]\n[1, 2]\n[2, 1]\n"
+        );
+        assert!(error_of("print sort([1, \"two\"])\n")
+            .message
+            .contains("list of numbers or a list of strings"));
+        assert!(error_of("print sort([true, false])\n")
+            .message
+            .contains("list of numbers"));
+        assert!(error_of("print reverse(\"abc\")\n")
+            .message
+            .contains("expects a list"));
+    }
+
+    #[test]
+    fn random_is_seeded_and_in_range() {
+        let program = super::compile(
+            "print random_int(1, 6)\nprint random_int(1, 6)\nprint random_int(5, 5)\nlet r = random()\nprint r >= 0 and r < 1\n",
+        )
+        .unwrap();
+        let run_seeded = |seed: u64| {
+            let mut output = Vec::new();
+            super::Runtime::default()
+                .with_random_seed(seed)
+                .execute(&program, &[], &mut output)
+                .unwrap();
+            String::from_utf8(output).unwrap()
+        };
+        // Same seed, same sequence; the dice stay in range.
+        assert_eq!(run_seeded(42), run_seeded(42));
+        let lines: Vec<String> = run_seeded(42).lines().map(str::to_owned).collect();
+        for line in &lines[..2] {
+            let value: i64 = line.parse().unwrap();
+            assert!((1..=6).contains(&value), "dice out of range: {value}");
+        }
+        assert_eq!(lines[2], "5");
+        assert_eq!(lines[3], "true");
+        // Unseeded values are still in range.
+        assert_eq!(
+            run_output(
+                "let r = random()\nprint r >= 0 and r < 1\nprint random_int(-3, -1) >= -3\n"
+            ),
+            "true\ntrue\n"
+        );
+        assert!(error_of("print random_int(6, 1)\n")
+            .message
+            .contains("greater than maximum"));
+        assert!(error_of("print random_int(1.5, 6)\n")
+            .message
+            .contains("whole-number"));
+    }
+
+    #[test]
+    fn datetime_formats_utc_dates_and_times() {
+        let source = r#"
+print format_date(0)
+print format_time(0)
+print format_date(951782400)
+print format_date(1709164800)
+print format_time(3661)
+print format_date(-86400)
+print format_time(-1)
+print format_date(253402300799)
+print now() > 1700000000
+"#;
+        assert_eq!(
+            run_output(source),
+            "1970-01-01\n00:00:00\n2000-02-29\n2024-02-29\n01:01:01\n1969-12-31\n23:59:59\n9999-12-31\ntrue\n"
+        );
+        assert!(error_of("print format_date(253402300800)\n")
+            .message
+            .contains("outside the supported range"));
+        assert!(error_of("print format_time(\"noon\")\n")
+            .message
+            .contains("expects a number"));
+    }
+
+    #[test]
+    fn new_builtins_check_arity_and_can_be_shadowed() {
+        assert!(error_of("print put({\"a\": 1}, \"b\")\n")
+            .message
+            .contains("expects 3 arguments"));
+        assert!(error_of("print random(1)\n")
+            .message
+            .contains("expects 0 arguments"));
+        assert!(error_of("print json_stringify()\n")
+            .message
+            .contains("expects 1 or 2 arguments"));
+        // Like every built-in, a user function with the same name wins.
+        assert_eq!(
+            run_output("fn sort(xs) { return \"mine\" }\nprint sort([2, 1])\n"),
+            "mine\n"
+        );
+    }
+
+    /// A throwaway folder of `.ow` files for the module tests.
+    struct Project(std::path::PathBuf);
+
+    impl Project {
+        fn new(name: &str, files: &[(&str, &str)]) -> Self {
+            use std::sync::atomic::{AtomicUsize, Ordering};
+            static NEXT: AtomicUsize = AtomicUsize::new(0);
+            let dir = std::env::temp_dir().join(format!(
+                "openwork-modules-{name}-{}-{}",
+                std::process::id(),
+                NEXT.fetch_add(1, Ordering::Relaxed)
+            ));
+            let _ = std::fs::remove_dir_all(&dir);
+            for (relative, source) in files {
+                let path = dir.join(relative);
+                std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+                std::fs::write(path, source).unwrap();
+            }
+            Self(dir)
+        }
+
+        fn run(&self, entry: &str) -> Result<String, Error> {
+            let program = super::compile_file(self.0.join(entry))?;
+            let mut output = Vec::new();
+            super::Runtime::default().execute(&program, &[], &mut output)?;
+            Ok(String::from_utf8(output).unwrap())
+        }
+
+        fn error(&self, entry: &str) -> Error {
+            self.run(entry).unwrap_err()
+        }
+    }
+
+    impl Drop for Project {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    #[test]
+    fn modules_import_functions_and_variables() {
+        let project = Project::new(
+            "basic",
+            &[
+                (
+                    "main.ow",
+                    "import \"lib/util.ow\" as util\nprint util.greet(\"Ada\")\nprint util.answer\n",
+                ),
+                (
+                    "lib/util.ow",
+                    "let answer = 42\nfn greet(name) { return \"hi \" + name }\n",
+                ),
+            ],
+        );
+        assert_eq!(project.run("main.ow").unwrap(), "hi Ada\n42\n");
+    }
+
+    #[test]
+    fn modules_default_alias_and_nested_parent_paths() {
+        let project = Project::new(
+            "nested",
+            &[
+                ("main.ow", "import \"lib/deep/mod.ow\"\nprint mod.value\n"),
+                (
+                    "lib/deep/mod.ow",
+                    "import \"../shared.ow\"\nlet value = shared.base + 1\n",
+                ),
+                ("lib/shared.ow", "let base = 41\n"),
+            ],
+        );
+        assert_eq!(project.run("main.ow").unwrap(), "42\n");
+    }
+
+    #[test]
+    fn modules_run_once_in_a_diamond() {
+        let project = Project::new(
+            "diamond",
+            &[
+                (
+                    "main.ow",
+                    "import \"a.ow\"\nimport \"b.ow\"\nimport \"counter.ow\"\nprint counter.count\n",
+                ),
+                ("a.ow", "import \"counter.ow\"\nprint \"a \" + str(counter.bump())\n"),
+                ("b.ow", "import \"counter.ow\"\nprint \"b \" + str(counter.bump())\n"),
+                (
+                    "counter.ow",
+                    "print \"counter starts\"\nlet count = 0\nfn bump() { set count = count + 1\nreturn count }\n",
+                ),
+            ],
+        );
+        assert_eq!(
+            project.run("main.ow").unwrap(),
+            "counter starts\na 1\nb 2\n2\n"
+        );
+    }
+
+    #[test]
+    fn modules_keep_namespaces_apart() {
+        let project = Project::new(
+            "isolation",
+            &[
+                (
+                    "main.ow",
+                    "import \"lib.ow\"\nlet secret = \"main\"\nprint lib.reveal()\nprint secret\nprint lib.secret\n",
+                ),
+                (
+                    "lib.ow",
+                    "let secret = \"lib\"\nfn reveal() { return secret }\n",
+                ),
+            ],
+        );
+        assert_eq!(project.run("main.ow").unwrap(), "lib\nmain\nlib\n");
+    }
+
+    #[test]
+    fn modules_do_not_see_caller_locals() {
+        let project = Project::new(
+            "caller",
+            &[
+                (
+                    "main.ow",
+                    "import \"lib.ow\"\nfn run() {\nlet x = \"caller\"\nreturn lib.read()\n}\nprint run()\n",
+                ),
+                ("lib.ow", "let x = \"lib\"\nfn read() { return x }\n"),
+            ],
+        );
+        assert_eq!(project.run("main.ow").unwrap(), "lib\n");
+    }
+
+    #[test]
+    fn module_functions_can_shadow_builtins_locally() {
+        let project = Project::new(
+            "shadow",
+            &[
+                (
+                    "main.ow",
+                    "import \"lib.ow\"\nprint lib.len([1])\nprint len([1, 2])\n",
+                ),
+                ("lib.ow", "fn len(xs) { return 99 }\n"),
+            ],
+        );
+        assert_eq!(project.run("main.ow").unwrap(), "99\n2\n");
+    }
+
+    #[test]
+    fn import_cycles_show_the_chain() {
+        let project = Project::new(
+            "cycle",
+            &[
+                ("main.ow", "import \"a.ow\"\n"),
+                ("a.ow", "import \"b.ow\"\n"),
+                ("b.ow", "import \"a.ow\"\n"),
+            ],
+        );
+        let error = project.error("main.ow");
+        assert!(error.message.contains("import cycle"), "{}", error.message);
+        assert!(error.message.contains("a.ow"), "{}", error.message);
+        assert!(error.message.contains("b.ow"), "{}", error.message);
+        assert!(error.source.unwrap().ends_with("b.ow"));
+    }
+
+    #[test]
+    fn missing_module_and_bad_paths_are_clear_errors() {
+        let project = Project::new("missing", &[("main.ow", "import \"nope.ow\"\nprint 1\n")]);
+        let error = project.error("main.ow");
+        assert!(
+            error.message.contains("cannot find module"),
+            "{}",
+            error.message
+        );
+        assert_eq!(error.line, 1);
+
+        for (source, expected) in [
+            ("import \"/etc/passwd.ow\"\n", "must be relative"),
+            (
+                "import \"lib/util.txt\" as util\n",
+                "must name a `.ow` file",
+            ),
+            ("import \"\"\n", "import path is empty"),
+        ] {
+            let project = Project::new("badpath", &[("main.ow", source)]);
+            let error = project.error("main.ow");
+            assert!(
+                error.message.contains(expected),
+                "{} vs {expected}",
+                error.message
+            );
+        }
+    }
+
+    #[test]
+    fn import_collisions_are_errors_not_shadowing() {
+        for (main, expected) in [
+            (
+                "import \"lib.ow\"\nlet lib = 1\n",
+                "collides with a name defined in this module",
+            ),
+            (
+                "import \"lib.ow\"\nfn lib() { return 1 }\n",
+                "collides with a name defined in this module",
+            ),
+            (
+                "import \"lib.ow\" as lib\nimport \"other.ow\" as lib\n",
+                "is already used",
+            ),
+            ("import \"lib.ow\" as len\n", "reserved name"),
+        ] {
+            let project = Project::new(
+                "collision",
+                &[
+                    ("main.ow", main),
+                    ("lib.ow", "let x = 1\n"),
+                    ("other.ow", "let y = 2\n"),
+                ],
+            );
+            let error = project.error("main.ow");
+            assert!(
+                error.message.contains(expected),
+                "{} vs {expected}",
+                error.message
+            );
+        }
+    }
+
+    #[test]
+    fn module_member_errors_are_checked() {
+        for (main, expected) in [
+            (
+                "import \"lib.ow\"\nprint lib.nope\n",
+                "has no variable or function",
+            ),
+            ("import \"lib.ow\"\nprint lib.nope()\n", "has no function"),
+            ("import \"lib.ow\"\nprint lib.x()\n", "is a variable"),
+            ("import \"lib.ow\"\nprint lib.f\n", "is a function"),
+            ("import \"lib.ow\"\nprint lib\n", "is a module, not a value"),
+            (
+                "import \"lib.ow\"\nprint lib()\n",
+                "is a module, not a function",
+            ),
+            (
+                "import \"lib.ow\"\nprint lib.f(1, 2)\n",
+                "expects 1 argument",
+            ),
+        ] {
+            let project = Project::new(
+                "members",
+                &[
+                    ("main.ow", main),
+                    ("lib.ow", "let x = 1\nfn f(a) { return a }\n"),
+                ],
+            );
+            let error = project.error("main.ow");
+            assert!(
+                error.message.contains(expected),
+                "{} vs {expected}",
+                error.message
+            );
+        }
+    }
+
+    #[test]
+    fn errors_inside_a_module_name_that_file() {
+        let project = Project::new(
+            "moduleerror",
+            &[
+                ("main.ow", "import \"lib.ow\"\nprint lib.boom()\n"),
+                ("lib.ow", "fn boom() {\nlet xs = [1]\nreturn xs[5]\n}\n"),
+            ],
+        );
+        let error = project.error("main.ow");
+        assert!(
+            error.source.as_deref().unwrap().ends_with("lib.ow"),
+            "{error}"
+        );
+        assert_eq!(error.line, 3);
+        assert!(format!("{error}").contains("lib.ow: line 3"), "{error}");
+    }
+
+    #[test]
+    fn syntax_errors_inside_a_module_name_that_file() {
+        let project = Project::new(
+            "modulesyntax",
+            &[("main.ow", "import \"lib.ow\"\n"), ("lib.ow", "let x = \n")],
+        );
+        let error = project.error("main.ow");
+        assert!(
+            error.source.as_deref().unwrap().ends_with("lib.ow"),
+            "{error}"
+        );
+    }
+
+    #[test]
+    fn member_access_reads_maps_and_locals_shadow_aliases() {
+        assert_eq!(
+            run_output("let person = {\"name\": \"Ada\"}\nprint person.name\n"),
+            "Ada\n"
+        );
+        assert!(error_of("let person = {}\nprint person.name\n")
+            .message
+            .contains("map has no key"));
+        let project = Project::new(
+            "localshadow",
+            &[
+                (
+                    "main.ow",
+                    "import \"lib.ow\"\nfn show() {\nlet lib = {\"name\": \"local\"}\nreturn lib.name\n}\nprint show()\nprint lib.name\n",
+                ),
+                ("lib.ow", "let name = \"module\"\n"),
+            ],
+        );
+        assert_eq!(project.run("main.ow").unwrap(), "local\nmodule\n");
+    }
+
+    #[test]
+    fn imports_are_top_level_and_hoisted() {
+        let project = Project::new(
+            "hoisted",
+            &[
+                (
+                    "main.ow",
+                    "fn main() { return lib.value }\nimport \"lib.ow\"\nprint main()\n",
+                ),
+                ("lib.ow", "let value = 7\n"),
+            ],
+        );
+        assert_eq!(project.run("main.ow").unwrap(), "7\n");
+        assert!(error_of("if true {\nimport \"lib.ow\"\n}\n")
+            .message
+            .contains("top level"));
+    }
+
+    #[test]
+    fn bare_source_imports_point_at_the_file_api() {
+        let error = error_of("import \"lib.ow\"\nprint 1\n");
+        assert!(error.message.contains("compile_file"), "{}", error.message);
+        assert!(error.source.is_none());
+    }
+
+    #[test]
+    fn import_depth_is_limited() {
+        let mut files: Vec<(String, String)> = Vec::new();
+        for index in 0..40 {
+            files.push((
+                format!("m{index}.ow"),
+                format!("import \"m{}.ow\"\n", index + 1),
+            ));
+        }
+        files.push(("m40.ow".to_owned(), "let x = 1\n".to_owned()));
+        let refs: Vec<(&str, &str)> = files
+            .iter()
+            .map(|(name, source)| (name.as_str(), source.as_str()))
+            .collect();
+        let project = Project::new("depth", &refs);
+        let error = project.error("m0.ow");
+        assert!(error.message.contains("deeper than"), "{}", error.message);
+    }
+
+    #[test]
+    fn check_file_validates_the_whole_graph() {
+        let project = Project::new(
+            "checkgraph",
+            &[
+                ("main.ow", "import \"lib.ow\"\nprint lib.x\n"),
+                ("lib.ow", "let x = 1\n"),
+            ],
+        );
+        assert!(super::check_file(project.0.join("main.ow")).is_ok());
+        std::fs::write(project.0.join("lib.ow"), "let y = 1\n").unwrap();
+        let error = super::check_file(project.0.join("main.ow")).unwrap_err();
+        assert!(
+            error.message.contains("has no variable"),
+            "{}",
+            error.message
+        );
     }
 }
