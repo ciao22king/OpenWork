@@ -67,6 +67,37 @@ The GitHub release APKs (`assembleUniversalRelease`, `assembleArm64Release`
 and the other ABI tasks, built by `npx tauri android build`) keep the
 signed release flavor and the normal in-app updater.
 
+## Production mode (`custom-protocol`)
+
+Tauri decides between development and production mode with the
+`custom-protocol` Cargo feature, not with the Gradle build type. With the
+feature on, the frontend built into `launcher/dist` (`frontendDist`) is
+embedded in the library and served over the custom protocol. With it off,
+the app loads the `devUrl` development server
+(`http://127.0.0.1:1420`) instead, which does not exist on a phone: the
+installed APK opens on a black screen with a "Failed to request
+http://127.0.0.1:1420/" error.
+
+The Tauri CLI manages the feature for its own builds, but the F-Droid
+build runs Gradle and cargo directly, so the feature is pinned in three
+places:
+
+- `launcher/src-tauri/Cargo.toml` declares
+  `default = ["custom-protocol"]`, so every plain cargo build is a
+  production build. `tauri dev` and `tauri android dev` pass
+  `--no-default-features` and keep using the dev server.
+- `BuildTask.kt` passes `--features custom-protocol` explicitly for
+  release tasks and `--no-default-features` for debug tasks, and
+  `scripts/fdroid-prebuild.sh` does the same for its release library
+  build. The Flatpak manifest passes it too.
+- `launcher/src-tauri/src/lib.rs` refuses to compile a release build
+  without the feature, so this cannot regress into a black-screen APK.
+
+Because production builds embed `launcher/dist`, build the frontend
+(`npm run build` in `launcher/`, done by the prebuild script) before
+compiling the library in release mode, or use `--no-default-features`
+for a development-mode check without it.
+
 ## Build locally
 
 Requirements: Android SDK with `platforms;android-37.0`,
@@ -93,13 +124,13 @@ and fdroiddata run in `prebuild`.
 
 - `fastlane/metadata/android/en-US/` and `it-IT/`: `title.txt`,
   `short_description.txt`, `full_description.txt`,
-  `changelogs/4.txt` (versionCode 4 for 0.0.4), `images/icon.png` and
+  `changelogs/5.txt` (versionCode 5 for 0.0.5), `images/icon.png` and
   `images/phoneScreenshots/*.png` (1080x1920 screenshots of the Launcher
   UI).
 - `packaging/fdroid/metadata/dev.openwork.launcher.yml`: the file to copy
   into `fdroid/fdroiddata`. It sets `Categories`, `License: Apache-2.0`,
-  `SourceCode`, `IssueTracker`, `Repo`, `Builds` (versionName 0.0.4,
-  versionCode 4, pinned commit, `subdir: launcher/src-tauri/gen/android`,
+  `SourceCode`, `IssueTracker`, `Repo`, `Builds` (versionName 0.0.5,
+  versionCode 5, pinned commit, `subdir: launcher/src-tauri/gen/android`,
   `ndk: 29.0.14206865`, `gradle: [fdroid]`, `prebuild`, `sudo`),
   `AutoUpdateMode: Version`, `UpdateCheckMode: Tags`, `UpdateCheckData`
   (reads `versionCode` and `versionName` from `app/build.gradle.kts` at each
@@ -133,7 +164,7 @@ as the Android release job, runs `scripts/fdroid-prebuild.sh`, builds
 `assembleFdroidRelease`, and checks the APK with `aapt2`, `unzip` and
 `apksigner`:
 
-- package `dev.openwork.launcher`, versionCode 4, versionName 0.0.4,
+- package `dev.openwork.launcher`, versionCode 5, versionName 0.0.5,
   minSdk 24, targetSdk 37;
 - no `REQUEST_INSTALL_PACKAGES` permission, no update `FileProvider`, the
   `INTERNET` permission is present;

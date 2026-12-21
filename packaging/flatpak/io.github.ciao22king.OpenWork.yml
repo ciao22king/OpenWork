@@ -46,7 +46,10 @@ modules:
     build-commands:
       - cd launcher && npm ci --offline --no-audit --no-fund
       - cd launcher && npm run build
-      - cd launcher/src-tauri && cargo build --release --offline
+      # --features custom-protocol: production mode with the embedded
+      # frontend. Without it Tauri runs in development mode and the app
+      # tries to reach the devUrl server (http://127.0.0.1:1420).
+      - cd launcher/src-tauri && cargo build --release --offline --features custom-protocol
       - install -Dm755 launcher/src-tauri/target/release/openwork-launcher /app/bin/openwork-launcher
       - install -Dm644 io.github.ciao22king.OpenWork.desktop /app/share/applications/io.github.ciao22king.OpenWork.desktop
       - install -Dm644 io.github.ciao22king.OpenWork.metainfo.xml /app/share/metainfo/io.github.ciao22king.OpenWork.metainfo.xml
