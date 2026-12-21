@@ -1603,7 +1603,10 @@ fn info_one_json(path: &str) -> Result<String, String> {
             kind = k;
             let resolved = find_project_dir(path, &pd, "");
             project_dir = resolved.display().to_string();
-            if let Some(row) = language_row(&language) {
+            if language == "openwork" {
+                tool = "ow".to_owned();
+                tool_found = true;
+            } else if let Some(row) = language_row(&language) {
                 tool = row.tool.to_owned();
                 tool_found = probe_found(row);
                 if !tool_found {
@@ -3059,11 +3062,30 @@ fn read_source(path: &Path, command: &str) -> Result<String, String> {
 }
 
 fn run_writing(source: &str, path: &Path, args: &[String]) -> Result<i32, String> {
+    // A source string with imports resolves them against the folder the
+    // source belongs to: the wrapper's folder for `--list`, the working
+    // directory for standard input.
+    let base = path
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+        .map(|parent| parent.to_path_buf())
+        .unwrap_or_else(|| env::current_dir().unwrap_or_else(|_| PathBuf::from(".")));
+    let program = openwork_framework::compile_with_base(source, &base, &path.display().to_string())
+        .map_err(|error| report(path, source, &error))?;
+    run_compiled(&program, path, source, args)
+}
+
+fn run_compiled(
+    program: &openwork_framework::Program,
+    path: &Path,
+    source: &str,
+    args: &[String],
+) -> Result<i32, String> {
     // Not `stdout.lock()`: the program runs on the runtime thread, and a
     // `StdoutLock` cannot be sent to another thread. `Stdout` itself can;
     // it takes the lock again on every flush.
     let mut output = io::BufWriter::new(io::stdout());
-    let result = openwork_framework::run_with_args(source, args, &mut output);
+    let result = openwork_framework::Runtime::default().execute(program, args, &mut output);
     let flushed = output.flush();
     result.map_err(|error| report(path, source, &error))?;
     match flushed {
@@ -3076,6 +3098,62 @@ fn run_writing(source: &str, path: &Path, args: &[String]) -> Result<i32, String
             "check the path and try again",
         )),
     }
+}
+
+/// Run a compiled `.ow` project: the entry file and everything it imports,
+/// with the project folder as working directory like every other project.
+fn run_openwork_project(
+    ow_path: &Path,
+    project: &str,
+    entry: &str,
+    args: &[String],
+) -> Result<i32, String> {
+    let project_dir = find_project_dir(ow_path, project, entry);
+    if !project_dir.is_dir() {
+        return Err(user_error(
+            "run",
+            &format!("project directory not found: {}", project_dir.display()),
+            "check the path and try again",
+        ));
+    }
+    if entry.is_empty() {
+        return Err(user_error(
+            "run",
+            &format!("no startup file for project `{project}`"),
+            "check the project folder",
+        ));
+    }
+    let entry_path = project_dir.join(entry);
+    if !entry_path.is_file() {
+        return Err(user_error(
+            "run",
+            &format!("startup file not found: {}", entry_path.display()),
+            "check the path and try again",
+        ));
+    }
+    let source = read_source(&entry_path, "run")?;
+    let program = openwork_framework::compile_file(&entry_path)
+        .map_err(|error| report(&entry_path, &source, &error))?;
+    if SHOW_COMMAND.load(Ordering::Relaxed) {
+        note(format_args!("working directory: {}", project_dir.display()));
+        note(format_args!("command: ow run {}", entry_path.display()));
+    }
+    let previous = env::current_dir().ok();
+    env::set_current_dir(&project_dir).map_err(|error| {
+        user_error(
+            "run",
+            &format!(
+                "could not enter the project folder {}: {error}",
+                project_dir.display()
+            ),
+            "check the path and try again",
+        )
+    })?;
+    let result = run_compiled(&program, &entry_path, &source, args);
+    if let Some(previous) = previous {
+        let _ = env::set_current_dir(previous);
+    }
+    result
 }
 
 /// Print one line on standard output. A closed pipe, as in `ow check app.ow |
@@ -3237,11 +3315,12 @@ fn run_file(path: &str, args: &[String], timed: bool, list: bool) -> Result<i32,
             "elixir" => run_elixir_project(path, project, entry, args),
             "lua" => run_lua_project(path, project, entry, args),
             "shell" => run_shell_project(path, project, entry, args),
+            "openwork" => run_openwork_project(path, project, entry, args),
             "go" => run_go_project(path, project, entry, args),
             "c" => run_c_project(path, project, entry, args),
             "cpp" => run_cpp_project(path, project, entry, args),
             "rust" => run_rust_project(path, project, entry, args),
-            _ => Err(user_error("run", &format!("language `{language}` is not runnable yet"), "supported: Python, JavaScript, TypeScript, Ruby, Perl, PHP, Java, Kotlin, C#, Swift, Dart, Go, C, C++, Rust, Lua, R, Elixir, Shell")),
+            _ => Err(user_error("run", &format!("language `{language}` is not runnable yet"), "supported: OpenWork, Python, JavaScript, TypeScript, Ruby, Perl, PHP, Java, Kotlin, C#, Swift, Dart, Go, C, C++, Rust, Lua, R, Elixir, Shell")),
         }
         };
         if timed {
@@ -3252,13 +3331,26 @@ fn run_file(path: &str, args: &[String], timed: bool, list: bool) -> Result<i32,
         } else {
             run(path, &project_dir, &entry, args)
         }
-    } else if timed {
-        let start = Instant::now();
-        let result = run_writing(&source, path, args);
-        note(format_args!("elapsed: {} ms", start.elapsed().as_millis()));
-        result
     } else {
-        run_writing(&source, path, args)
+        // A plain `.ow` file: load it with its imports. `--list` runs the
+        // wrapper text itself, which resolves against its own folder.
+        let run_plain = |path: &Path, source: &str, args: &[String]| {
+            if list {
+                run_writing(source, path, args)
+            } else {
+                let program = openwork_framework::compile_file(path)
+                    .map_err(|error| report(path, source, &error))?;
+                run_compiled(&program, path, source, args)
+            }
+        };
+        if timed {
+            let start = Instant::now();
+            let result = run_plain(path, &source, args);
+            note(format_args!("elapsed: {} ms", start.elapsed().as_millis()));
+            result
+        } else {
+            run_plain(path, &source, args)
+        }
     }
 }
 
@@ -6106,7 +6198,20 @@ fn check_files(paths: &[String]) -> Result<i32, String> {
 fn check_one(path: &str) -> Result<(), String> {
     let path = Path::new(path);
     let source = read_source(path, "check")?;
-    openwork_framework::check(&source).map_err(|error| report(path, &source, &error))
+    // The whole import graph, not just this file.
+    openwork_framework::check_file(path).map_err(|error| report(path, &source, &error))?;
+    // A wrapper for an `.ow` project also checks the project it points at,
+    // so a broken module is caught before the app is handed out.
+    if let Some((_project, language, entry, project_dir, _kind)) = parse_wrapper_meta(&source) {
+        if language == "openwork" && !entry.is_empty() {
+            let dir = find_project_dir(path, &project_dir, &entry);
+            let entry_path = dir.join(&entry);
+            let entry_source = read_source(&entry_path, "check")?;
+            openwork_framework::check_file(&entry_path)
+                .map_err(|error| report(&entry_path, &entry_source, &error))?;
+        }
+    }
+    Ok(())
 }
 
 /// Name of the project directory. `.` and `..` have no file name, so resolve
@@ -6124,8 +6229,22 @@ fn project_name(directory: &Path) -> Result<std::ffi::OsString, String> {
 
 /// Add the source line to an error, so the user sees where it failed.
 fn report(path: &Path, source: &str, error: &openwork_framework::Error) -> String {
-    let mut message = format!("{}: {error}", path.display());
-    if let Some(line) = source.lines().nth(error.line.saturating_sub(1)) {
+    // An error inside an imported module names that module's file; show its
+    // source line, not the entry file's.
+    let (shown_path, shown_source) = match &error.source {
+        Some(name) if name != &path.display().to_string() => {
+            let text = fs::read_to_string(name).unwrap_or_default();
+            (name.clone(), text)
+        }
+        _ => (path.display().to_string(), source.to_owned()),
+    };
+    let mut message = if error.source.is_some() {
+        // The error text already starts with the file name.
+        format!("{error}")
+    } else {
+        format!("{shown_path}: {error}")
+    };
+    if let Some(line) = shown_source.lines().nth(error.line.saturating_sub(1)) {
         message.push_str(&format!("\n{:>5} | {}", error.line, line));
         if error.column > 0 {
             // Keep tabs so the caret lines up with the source text.
@@ -6982,6 +7101,17 @@ fn compile_directory(directory: &str, output: Option<&str>, force: bool) -> Resu
     }
     openwork_framework::check(&generated)
         .map_err(|error| format!("generated wrapper is not valid .ow: {error}"))?;
+    // An `.ow` project must compile as a whole graph before its wrapper is
+    // written: a missing module or a cycle is a compile error here, not a
+    // surprise for whoever receives the app.
+    if let Some((_project, language, entry, _dir, _kind)) = parse_wrapper_meta(&generated) {
+        if language == "openwork" && !entry.is_empty() {
+            let entry_path = directory.join(&entry);
+            let entry_source = read_source(&entry_path, "compile")?;
+            openwork_framework::check_file(&entry_path)
+                .map_err(|error| report(&entry_path, &entry_source, &error))?;
+        }
+    }
     validate_extension(&output_path)?;
     let app = output_path
         .file_name()
@@ -7162,7 +7292,9 @@ fn info_one(path: &str) -> Result<String, String> {
             text.push_str(&format!("kind:      {}\n", kind));
             text.push_str(&format!("project dir: {}\n", resolved.display()));
             let _ = project;
-            if let Some(row) = language_row(&language) {
+            if language == "openwork" {
+                text.push_str("tool:      ow (found)\n");
+            } else if let Some(row) = language_row(&language) {
                 let found = probe_found(row);
                 text.push_str(&format!(
                     "tool:      {} ({})\n",
@@ -8365,6 +8497,7 @@ mod tests {
             line: 2,
             column: 0,
             message: "division by zero".to_owned(),
+            source: None,
         };
 
         let message = report(Path::new("app.ow"), "print 1\nprint 1 / 0\n", &error);
@@ -8380,6 +8513,7 @@ mod tests {
             line: 2,
             column: 9,
             message: "unexpected character `@`".to_owned(),
+            source: None,
         };
 
         let message = report(Path::new("app.ow"), "print 1\nprint 2 @\n", &error);

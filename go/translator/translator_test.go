@@ -323,3 +323,86 @@ func TestCSharpWithNoMatchingProjectSaysWhatToDo(t *testing.T) {
 		}
 	}
 }
+
+func TestOpenWorkProjectUsesMainOwAndListsModules(t *testing.T) {
+	root := t.TempDir()
+	writeFile(t, root, "main.ow", "import \"lib/util.ow\" as util\nprint util.double(21)\n")
+	writeFile(t, root, "lib/util.ow", "fn double(n) { return n * 2 }\n")
+
+	wrapper, err := Generate(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		`let language = "openwork"`,
+		`let entry = "main.ow"`,
+		"lib/util.ow (openwork)",
+		"main.ow (openwork)",
+	} {
+		if !strings.Contains(wrapper, want) {
+			t.Fatalf("wrapper is missing %q:\n%s", want, wrapper)
+		}
+	}
+	if LastSelectedLanguage() != "openwork" {
+		t.Fatalf("selected %q, want openwork", LastSelectedLanguage())
+	}
+}
+
+func TestOpenWorkEntryFallsBackToAppThenSingleFile(t *testing.T) {
+	root := t.TempDir()
+	writeFile(t, root, "app.ow", "print 1\n")
+	writeFile(t, root, "lib.ow", "let x = 1\n")
+	wrapper, err := Generate(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(wrapper, `let entry = "app.ow"`) {
+		t.Fatalf("want app.ow entry:\n%s", wrapper)
+	}
+
+	root = t.TempDir()
+	writeFile(t, root, "tool.ow", "print 1\n")
+	wrapper, err = Generate(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(wrapper, `let entry = "tool.ow"`) {
+		t.Fatalf("want tool.ow entry:\n%s", wrapper)
+	}
+}
+
+func TestOpenWorkSeveralFilesWithoutMainIsAnError(t *testing.T) {
+	root := t.TempDir()
+	writeFile(t, root, "one.ow", "print 1\n")
+	writeFile(t, root, "two.ow", "print 2\n")
+	if _, err := Generate(root); err == nil ||
+		!strings.Contains(err.Error(), "several .ow files and no main.ow or app.ow") {
+		t.Fatalf("want a startup error, got %v", err)
+	}
+}
+
+func TestMixedProjectKeepsItsOriginalLanguage(t *testing.T) {
+	root := t.TempDir()
+	writeFile(t, root, "main.py", "print('hi')\n")
+	writeFile(t, root, "main.ow", "print 1\n")
+	wrapper, err := Generate(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(wrapper, `let language = "python"`) {
+		t.Fatalf("want python to keep winning:\n%s", wrapper)
+	}
+}
+
+func TestGeneratedWrapperInsideProjectIsNotASource(t *testing.T) {
+	root := t.TempDir()
+	writeFile(t, root, "main.ow", "print 1\n")
+	writeFile(t, root, "app.ow", "# OpenWork wrapper for the project in app.\nlet project = \"app\"\n")
+	sources, err := Scan(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Join(names(sources), ","); got != "main.ow" {
+		t.Fatalf("got %q, want only main.ow", got)
+	}
+}

@@ -169,9 +169,76 @@ fn fib(n) {
 print fib(10)
 ```
 
+## Modules
+
+A program can be split over several `.ow` files. `import` at the top level
+of a file brings another file in under a name, and its top-level variables
+and functions are reached through that name:
+
+```text
+# lib/greet.ow
+let visits = 0
+fn hello(name) {
+  set visits = visits + 1
+  return "Hello, " + name + "!"
+}
+
+# main.ow
+import "lib/greet.ow" as greet
+print greet.hello("Ada")
+print greet.visits
+```
+
+Without `as`, the name is the file name without `.ow`, so
+`import "lib/greet.ow"` also gives you `greet.hello(...)`. Add `as name`
+when the file name is not a usable identifier, or when two files would
+collide.
+
+The rules are deliberately small:
+
+- Paths are relative to the file that imports, never to the folder you
+  happen to run `ow` from, so a project folder can move as a whole. `../`
+  is allowed. Absolute paths are refused, and the path must name a `.ow`
+  file.
+- Imports live at the top level of a file. Their order does not matter:
+  a function can use an alias whose `import` line sits below it.
+- Each module runs once, before the file that imports it, however many
+  files import it. Importing the same file through different paths still
+  runs it once. A cycle is an error that shows the chain.
+- Names stay apart. A module sees its own top-level variables, its own
+  imports and the built-ins, never the importer's variables or the locals
+  of whoever called it. A function defined in a module can shadow a
+  built-in inside that module only; from outside it is `greet.len(...)`.
+- An alias cannot reuse a name the file already defines, or a built-in
+  name: that is an error, never silent shadowing. A local variable with
+  the same name inside a function does shadow the alias there.
+- `greet` on its own is not a value, and functions are not values either:
+  write `greet.hello("Ada")`, not `let f = greet.hello`.
+
+`ow check main.ow` validates the whole graph: missing files, cycles,
+syntax errors and names a module does not export are all reported with
+the file and line they belong to, and so are runtime errors inside a
+module. A program read from standard input (`ow run -`) resolves imports
+against the current folder, since it has no folder of its own.
+
+`ow compile` understands `.ow` projects too: a folder with `main.ow` (or
+`app.ow`, or a single `.ow` file) plus its modules compiles to a wrapper
+that lists every source file and runs the entry module, with the project
+folder as working directory. Compiling checks the whole import graph
+first, so a broken module fails the compile instead of surprising whoever
+receives the app. The modules stay in their own files next to the wrapper,
+like every other language OpenWork wraps.
+
+There are limits against accidents: at most 256 modules, an import chain
+at most 32 deep, and 16 MB of source in total.
+
+See `examples/modules/` for a runnable three-file program:
+`ow run examples/modules/main.ow`.
+
 ## Maps
 
-Read a value with its key: `person["name"]`. A missing key is a runtime
+Read a value with its key: `person["name"]`, or with a dot when the key
+is a plain name: `person.name` means the same thing. A missing key is a runtime
 error, like an out-of-range list index, and `try`/`catch` can catch it.
 Maps are values, like lists: `put` and `remove` return a new map and leave
 the original alone, the same way `append` works for lists.

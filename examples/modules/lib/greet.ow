@@ -1,0 +1,9 @@
+# A module: its variables and functions are reached through the alias the
+# importer chose, here `greet.hello(...)` and `greet.visits`.
+
+let visits = 0
+
+fn hello(name) {
+    set visits = visits + 1
+    return "Hello, " + name + "!"
+}

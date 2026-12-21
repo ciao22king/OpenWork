@@ -11,11 +11,13 @@ mod json;
 mod lexer;
 #[allow(unsafe_code)]
 mod logic;
+mod modules;
 mod parser;
 mod runtime;
 
 use std::fmt;
 use std::io::Write;
+use std::path::Path;
 
 pub use runtime::{Runtime, Value, DEFAULT_EXECUTION_LIMIT};
 
@@ -26,6 +28,10 @@ pub struct Error {
     /// position inside a line, such as a runtime error.
     pub column: usize,
     pub message: String,
+    /// The file the error happened in, when the program has more than one
+    /// file or was loaded from one. `None` for a program compiled from a
+    /// bare source string.
+    pub source: Option<String>,
 }
 
 impl Error {
@@ -34,6 +40,7 @@ impl Error {
             line,
             column: 0,
             message: message.into(),
+            source: None,
         }
     }
 
@@ -42,12 +49,26 @@ impl Error {
             line,
             column,
             message: message.into(),
+            source: None,
         }
+    }
+
+    /// Name the file this error belongs to, unless it already has one: the
+    /// innermost file wins, so an error inside an imported module keeps
+    /// pointing at that module as it travels up to the entry file.
+    pub(crate) fn in_source(mut self, source: &str) -> Self {
+        if self.source.is_none() {
+            self.source = Some(source.to_owned());
+        }
+        self
     }
 }
 
 impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        if let Some(source) = &self.source {
+            write!(f, "{source}: ")?;
+        }
         if self.column == 0 {
             write!(f, "line {}: {}", self.line, self.message)
         } else {
@@ -62,23 +83,75 @@ impl fmt::Display for Error {
 
 impl std::error::Error for Error {}
 
+/// A compiled program: one module, or several when the entry file imports
+/// others. Modules run once each, dependencies first.
 pub struct Program {
-    statements: Vec<parser::Statement>,
+    pub(crate) graph: modules::ProgramGraph,
 }
 
-/// Parse and validate a complete `.ow` program.
+/// Parse and validate a complete `.ow` program from a source string.
+///
+/// A source string has no folder of its own, so `import` is refused here:
+/// use [`compile_file`] for a program on disk, or [`compile_with_base`] to
+/// resolve imports against a folder you choose.
 pub fn compile(source: &str) -> Result<Program, Error> {
     // Editors on Windows sometimes save a UTF-8 byte order mark.
-    let source = source.strip_prefix('\u{feff}').unwrap_or(source);
-    let tokens = lexer::lex(source)?;
+    let stripped = source.strip_prefix('\u{feff}').unwrap_or(source);
+    let tokens = lexer::lex(stripped)?;
     let statements = parser::parse(tokens)?;
-    parser::validate(&statements)?;
-    Ok(Program { statements })
+    if let Some(line) = statements.iter().find_map(|statement| match statement {
+        parser::Statement::Import { line, .. } => Some(*line),
+        _ => None,
+    }) {
+        return Err(Error::new(
+            line,
+            "imports need a file: compile the program with compile_file, or give compile_with_base a folder to resolve them against",
+        ));
+    }
+    let graph = modules::load(source, "", Path::new("."), None).map_err(|error| {
+        // The loader names the entry file "" in this mode; a bare source
+        // string has no file name to report.
+        Error {
+            source: None,
+            ..error
+        }
+    })?;
+    Ok(Program { graph })
+}
+
+/// Parse and validate a program from a source string, resolving `import`
+/// paths against `base_dir`. `name` is how errors name the entry source,
+/// for example `"<stdin>"`.
+pub fn compile_with_base(
+    source: &str,
+    base_dir: impl AsRef<Path>,
+    name: &str,
+) -> Result<Program, Error> {
+    let graph = modules::load(source, name, base_dir.as_ref(), None)?;
+    Ok(Program { graph })
+}
+
+/// Load, parse and validate a program from a file, following its imports.
+pub fn compile_file(path: impl AsRef<Path>) -> Result<Program, Error> {
+    let path = path.as_ref();
+    let source = std::fs::read_to_string(path).map_err(|error| {
+        Error::new(0, format!("could not read {}: {error}", path.display()))
+            .in_source(&path.display().to_string())
+    })?;
+    let base_dir = path.parent().unwrap_or_else(|| Path::new("."));
+    let identity = std::fs::canonicalize(path).ok();
+    let graph = modules::load(&source, &path.display().to_string(), base_dir, identity)?;
+    Ok(Program { graph })
 }
 
 /// Validate a source program without executing it.
 pub fn check(source: &str) -> Result<(), Error> {
     compile(source).map(|_| ())
+}
+
+/// Validate a program file and everything it imports, without executing it.
+pub fn check_file(path: impl AsRef<Path>) -> Result<(), Error> {
+    compile_file(path).map(|_| ())
 }
 
 /// Compile and run a program without command-line arguments.
@@ -1897,6 +1970,382 @@ print now() > 1700000000
         assert_eq!(
             run_output("fn sort(xs) { return \"mine\" }\nprint sort([2, 1])\n"),
             "mine\n"
+        );
+    }
+
+    /// A throwaway folder of `.ow` files for the module tests.
+    struct Project(std::path::PathBuf);
+
+    impl Project {
+        fn new(name: &str, files: &[(&str, &str)]) -> Self {
+            use std::sync::atomic::{AtomicUsize, Ordering};
+            static NEXT: AtomicUsize = AtomicUsize::new(0);
+            let dir = std::env::temp_dir().join(format!(
+                "openwork-modules-{name}-{}-{}",
+                std::process::id(),
+                NEXT.fetch_add(1, Ordering::Relaxed)
+            ));
+            let _ = std::fs::remove_dir_all(&dir);
+            for (relative, source) in files {
+                let path = dir.join(relative);
+                std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+                std::fs::write(path, source).unwrap();
+            }
+            Self(dir)
+        }
+
+        fn run(&self, entry: &str) -> Result<String, Error> {
+            let program = super::compile_file(self.0.join(entry))?;
+            let mut output = Vec::new();
+            super::Runtime::default().execute(&program, &[], &mut output)?;
+            Ok(String::from_utf8(output).unwrap())
+        }
+
+        fn error(&self, entry: &str) -> Error {
+            self.run(entry).unwrap_err()
+        }
+    }
+
+    impl Drop for Project {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    #[test]
+    fn modules_import_functions_and_variables() {
+        let project = Project::new(
+            "basic",
+            &[
+                (
+                    "main.ow",
+                    "import \"lib/util.ow\" as util\nprint util.greet(\"Ada\")\nprint util.answer\n",
+                ),
+                (
+                    "lib/util.ow",
+                    "let answer = 42\nfn greet(name) { return \"hi \" + name }\n",
+                ),
+            ],
+        );
+        assert_eq!(project.run("main.ow").unwrap(), "hi Ada\n42\n");
+    }
+
+    #[test]
+    fn modules_default_alias_and_nested_parent_paths() {
+        let project = Project::new(
+            "nested",
+            &[
+                ("main.ow", "import \"lib/deep/mod.ow\"\nprint mod.value\n"),
+                (
+                    "lib/deep/mod.ow",
+                    "import \"../shared.ow\"\nlet value = shared.base + 1\n",
+                ),
+                ("lib/shared.ow", "let base = 41\n"),
+            ],
+        );
+        assert_eq!(project.run("main.ow").unwrap(), "42\n");
+    }
+
+    #[test]
+    fn modules_run_once_in_a_diamond() {
+        let project = Project::new(
+            "diamond",
+            &[
+                (
+                    "main.ow",
+                    "import \"a.ow\"\nimport \"b.ow\"\nimport \"counter.ow\"\nprint counter.count\n",
+                ),
+                ("a.ow", "import \"counter.ow\"\nprint \"a \" + str(counter.bump())\n"),
+                ("b.ow", "import \"counter.ow\"\nprint \"b \" + str(counter.bump())\n"),
+                (
+                    "counter.ow",
+                    "print \"counter starts\"\nlet count = 0\nfn bump() { set count = count + 1\nreturn count }\n",
+                ),
+            ],
+        );
+        assert_eq!(
+            project.run("main.ow").unwrap(),
+            "counter starts\na 1\nb 2\n2\n"
+        );
+    }
+
+    #[test]
+    fn modules_keep_namespaces_apart() {
+        let project = Project::new(
+            "isolation",
+            &[
+                (
+                    "main.ow",
+                    "import \"lib.ow\"\nlet secret = \"main\"\nprint lib.reveal()\nprint secret\nprint lib.secret\n",
+                ),
+                (
+                    "lib.ow",
+                    "let secret = \"lib\"\nfn reveal() { return secret }\n",
+                ),
+            ],
+        );
+        assert_eq!(project.run("main.ow").unwrap(), "lib\nmain\nlib\n");
+    }
+
+    #[test]
+    fn modules_do_not_see_caller_locals() {
+        let project = Project::new(
+            "caller",
+            &[
+                (
+                    "main.ow",
+                    "import \"lib.ow\"\nfn run() {\nlet x = \"caller\"\nreturn lib.read()\n}\nprint run()\n",
+                ),
+                ("lib.ow", "let x = \"lib\"\nfn read() { return x }\n"),
+            ],
+        );
+        assert_eq!(project.run("main.ow").unwrap(), "lib\n");
+    }
+
+    #[test]
+    fn module_functions_can_shadow_builtins_locally() {
+        let project = Project::new(
+            "shadow",
+            &[
+                (
+                    "main.ow",
+                    "import \"lib.ow\"\nprint lib.len([1])\nprint len([1, 2])\n",
+                ),
+                ("lib.ow", "fn len(xs) { return 99 }\n"),
+            ],
+        );
+        assert_eq!(project.run("main.ow").unwrap(), "99\n2\n");
+    }
+
+    #[test]
+    fn import_cycles_show_the_chain() {
+        let project = Project::new(
+            "cycle",
+            &[
+                ("main.ow", "import \"a.ow\"\n"),
+                ("a.ow", "import \"b.ow\"\n"),
+                ("b.ow", "import \"a.ow\"\n"),
+            ],
+        );
+        let error = project.error("main.ow");
+        assert!(error.message.contains("import cycle"), "{}", error.message);
+        assert!(error.message.contains("a.ow"), "{}", error.message);
+        assert!(error.message.contains("b.ow"), "{}", error.message);
+        assert!(error.source.unwrap().ends_with("b.ow"));
+    }
+
+    #[test]
+    fn missing_module_and_bad_paths_are_clear_errors() {
+        let project = Project::new("missing", &[("main.ow", "import \"nope.ow\"\nprint 1\n")]);
+        let error = project.error("main.ow");
+        assert!(
+            error.message.contains("cannot find module"),
+            "{}",
+            error.message
+        );
+        assert_eq!(error.line, 1);
+
+        for (source, expected) in [
+            ("import \"/etc/passwd.ow\"\n", "must be relative"),
+            (
+                "import \"lib/util.txt\" as util\n",
+                "must name a `.ow` file",
+            ),
+            ("import \"\"\n", "import path is empty"),
+        ] {
+            let project = Project::new("badpath", &[("main.ow", source)]);
+            let error = project.error("main.ow");
+            assert!(
+                error.message.contains(expected),
+                "{} vs {expected}",
+                error.message
+            );
+        }
+    }
+
+    #[test]
+    fn import_collisions_are_errors_not_shadowing() {
+        for (main, expected) in [
+            (
+                "import \"lib.ow\"\nlet lib = 1\n",
+                "collides with a name defined in this module",
+            ),
+            (
+                "import \"lib.ow\"\nfn lib() { return 1 }\n",
+                "collides with a name defined in this module",
+            ),
+            (
+                "import \"lib.ow\" as lib\nimport \"other.ow\" as lib\n",
+                "is already used",
+            ),
+            ("import \"lib.ow\" as len\n", "reserved name"),
+        ] {
+            let project = Project::new(
+                "collision",
+                &[
+                    ("main.ow", main),
+                    ("lib.ow", "let x = 1\n"),
+                    ("other.ow", "let y = 2\n"),
+                ],
+            );
+            let error = project.error("main.ow");
+            assert!(
+                error.message.contains(expected),
+                "{} vs {expected}",
+                error.message
+            );
+        }
+    }
+
+    #[test]
+    fn module_member_errors_are_checked() {
+        for (main, expected) in [
+            (
+                "import \"lib.ow\"\nprint lib.nope\n",
+                "has no variable or function",
+            ),
+            ("import \"lib.ow\"\nprint lib.nope()\n", "has no function"),
+            ("import \"lib.ow\"\nprint lib.x()\n", "is a variable"),
+            ("import \"lib.ow\"\nprint lib.f\n", "is a function"),
+            ("import \"lib.ow\"\nprint lib\n", "is a module, not a value"),
+            (
+                "import \"lib.ow\"\nprint lib()\n",
+                "is a module, not a function",
+            ),
+            (
+                "import \"lib.ow\"\nprint lib.f(1, 2)\n",
+                "expects 1 argument",
+            ),
+        ] {
+            let project = Project::new(
+                "members",
+                &[
+                    ("main.ow", main),
+                    ("lib.ow", "let x = 1\nfn f(a) { return a }\n"),
+                ],
+            );
+            let error = project.error("main.ow");
+            assert!(
+                error.message.contains(expected),
+                "{} vs {expected}",
+                error.message
+            );
+        }
+    }
+
+    #[test]
+    fn errors_inside_a_module_name_that_file() {
+        let project = Project::new(
+            "moduleerror",
+            &[
+                ("main.ow", "import \"lib.ow\"\nprint lib.boom()\n"),
+                ("lib.ow", "fn boom() {\nlet xs = [1]\nreturn xs[5]\n}\n"),
+            ],
+        );
+        let error = project.error("main.ow");
+        assert!(
+            error.source.as_deref().unwrap().ends_with("lib.ow"),
+            "{error}"
+        );
+        assert_eq!(error.line, 3);
+        assert!(format!("{error}").contains("lib.ow: line 3"), "{error}");
+    }
+
+    #[test]
+    fn syntax_errors_inside_a_module_name_that_file() {
+        let project = Project::new(
+            "modulesyntax",
+            &[("main.ow", "import \"lib.ow\"\n"), ("lib.ow", "let x = \n")],
+        );
+        let error = project.error("main.ow");
+        assert!(
+            error.source.as_deref().unwrap().ends_with("lib.ow"),
+            "{error}"
+        );
+    }
+
+    #[test]
+    fn member_access_reads_maps_and_locals_shadow_aliases() {
+        assert_eq!(
+            run_output("let person = {\"name\": \"Ada\"}\nprint person.name\n"),
+            "Ada\n"
+        );
+        assert!(error_of("let person = {}\nprint person.name\n")
+            .message
+            .contains("map has no key"));
+        let project = Project::new(
+            "localshadow",
+            &[
+                (
+                    "main.ow",
+                    "import \"lib.ow\"\nfn show() {\nlet lib = {\"name\": \"local\"}\nreturn lib.name\n}\nprint show()\nprint lib.name\n",
+                ),
+                ("lib.ow", "let name = \"module\"\n"),
+            ],
+        );
+        assert_eq!(project.run("main.ow").unwrap(), "local\nmodule\n");
+    }
+
+    #[test]
+    fn imports_are_top_level_and_hoisted() {
+        let project = Project::new(
+            "hoisted",
+            &[
+                (
+                    "main.ow",
+                    "fn main() { return lib.value }\nimport \"lib.ow\"\nprint main()\n",
+                ),
+                ("lib.ow", "let value = 7\n"),
+            ],
+        );
+        assert_eq!(project.run("main.ow").unwrap(), "7\n");
+        assert!(error_of("if true {\nimport \"lib.ow\"\n}\n")
+            .message
+            .contains("top level"));
+    }
+
+    #[test]
+    fn bare_source_imports_point_at_the_file_api() {
+        let error = error_of("import \"lib.ow\"\nprint 1\n");
+        assert!(error.message.contains("compile_file"), "{}", error.message);
+        assert!(error.source.is_none());
+    }
+
+    #[test]
+    fn import_depth_is_limited() {
+        let mut files: Vec<(String, String)> = Vec::new();
+        for index in 0..40 {
+            files.push((
+                format!("m{index}.ow"),
+                format!("import \"m{}.ow\"\n", index + 1),
+            ));
+        }
+        files.push(("m40.ow".to_owned(), "let x = 1\n".to_owned()));
+        let refs: Vec<(&str, &str)> = files
+            .iter()
+            .map(|(name, source)| (name.as_str(), source.as_str()))
+            .collect();
+        let project = Project::new("depth", &refs);
+        let error = project.error("m0.ow");
+        assert!(error.message.contains("deeper than"), "{}", error.message);
+    }
+
+    #[test]
+    fn check_file_validates_the_whole_graph() {
+        let project = Project::new(
+            "checkgraph",
+            &[
+                ("main.ow", "import \"lib.ow\"\nprint lib.x\n"),
+                ("lib.ow", "let x = 1\n"),
+            ],
+        );
+        assert!(super::check_file(project.0.join("main.ow")).is_ok());
+        std::fs::write(project.0.join("lib.ow"), "let y = 1\n").unwrap();
+        let error = super::check_file(project.0.join("main.ow")).unwrap_err();
+        assert!(
+            error.message.contains("has no variable"),
+            "{}",
+            error.message
         );
     }
 }

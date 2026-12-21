@@ -1,3 +1,4 @@
+use std::cell::RefCell;
 use std::collections::HashMap;
 use std::env;
 use std::fmt;
@@ -218,34 +219,72 @@ impl Runtime {
         args: &[String],
         output: &mut impl Write,
     ) -> Result<(), Error> {
-        let mut functions = HashMap::new();
-        collect_functions(&program.statements, &mut functions);
+        let graph = &program.graph;
+        let mut modules = Vec::with_capacity(graph.modules.len());
+        for (index, module) in graph.modules.iter().enumerate() {
+            let mut functions = HashMap::new();
+            collect_functions(&module.statements, index, &mut functions);
+            modules.push(ModuleInstance {
+                name: module.name.clone(),
+                globals: Rc::new(RefCell::new(HashMap::new())),
+                functions,
+                imports: module
+                    .imports
+                    .iter()
+                    .map(|import| (import.alias.clone(), import.module))
+                    .collect(),
+            });
+        }
         let mut engine = Engine {
-            scopes: vec![HashMap::new()],
+            scopes: Vec::new(),
             args,
             output,
             input: self.input.as_deref_mut(),
             scope_pool: Vec::new(),
             steps: 0,
             execution_limit: self.execution_limit,
-            functions,
+            modules,
+            current_module: graph.entry,
             call_depth: 0,
             opener: self.opener,
             random: Random::new(self.random_seed),
         };
-        engine.execute_statements(&program.statements).map(|_| ())
+        // Dependencies first, entry last; each module's top level runs once,
+        // in its own namespace, however many files imported it.
+        for &index in &graph.order {
+            engine.current_module = index;
+            engine.scopes = vec![engine.modules[index].globals.clone()];
+            let name = engine.modules[index].name.clone();
+            engine
+                .execute_statements(&graph.modules[index].statements)
+                .map_err(|error| error.in_source(&name))?;
+        }
+        Ok(())
     }
 }
 
+/// One running module: its own globals and functions, plus the aliases it
+/// imported. Globals are shared so a function can update a module variable
+/// and every importer sees the new value.
+struct ModuleInstance {
+    name: String,
+    globals: Rc<RefCell<HashMap<String, Value>>>,
+    functions: HashMap<String, Rc<Function>>,
+    imports: HashMap<String, usize>,
+}
+
 struct Engine<'a, 'input, W> {
-    scopes: Vec<HashMap<String, Value>>,
+    /// Local scopes of the code running now. The first entry is always the
+    /// current module's globals; blocks and calls push more.
+    scopes: Vec<Rc<RefCell<HashMap<String, Value>>>>,
     args: &'a [String],
     output: &'a mut W,
     input: Option<&'input mut (dyn BufRead + Send + 'static)>,
-    scope_pool: Vec<HashMap<String, Value>>,
+    scope_pool: Vec<Rc<RefCell<HashMap<String, Value>>>>,
     steps: usize,
     execution_limit: usize,
-    functions: HashMap<String, Rc<Function>>,
+    modules: Vec<ModuleInstance>,
+    current_module: usize,
     call_depth: usize,
     opener: fn(&str) -> bool,
     random: Random,
@@ -253,6 +292,9 @@ struct Engine<'a, 'input, W> {
 
 /// A function body, shared between calls instead of cloned for each one.
 struct Function {
+    /// The module the function was defined in: it sees that module's
+    /// globals and imports, wherever it is called from.
+    module: usize,
     params: Vec<String>,
     defaults: Vec<Option<Expression>>,
     body: Rc<Vec<Statement>>,
@@ -271,30 +313,38 @@ impl<W: Write> Engine<'_, '_, W> {
         for statement in statements {
             self.tick(statement_line(statement))?;
             match statement {
+                // Imports were resolved and run before this module started.
+                Statement::Import { .. } => {}
                 Statement::Let { name, value, .. } => {
                     let value = self.evaluate(value)?;
                     // The root scope is always on the stack. If it is not, that
                     // is a bug: report it instead of stopping the host.
-                    let Some(scope) = self.scopes.last_mut() else {
+                    let Some(scope) = self.scopes.last() else {
                         return Err(Error::new(
                             statement_line(statement),
                             "internal error: the scope stack is empty",
                         ));
                     };
-                    scope.insert(name.clone(), value);
+                    scope.borrow_mut().insert(name.clone(), value);
                 }
                 Statement::Set { name, value, .. } => {
                     let value = self.evaluate(value)?;
                     let line = statement_line(statement);
-                    let target = self
-                        .scopes
-                        .iter_mut()
-                        .rev()
-                        .find_map(|scope| scope.get_mut(name))
-                        .ok_or_else(|| {
-                            Error::new(line, format!("variable `{name}` is not defined"))
-                        })?;
-                    *target = value;
+                    let mut assigned = false;
+                    for scope in self.scopes.iter().rev() {
+                        let mut scope = scope.borrow_mut();
+                        if let Some(target) = scope.get_mut(name) {
+                            *target = value.clone();
+                            assigned = true;
+                            break;
+                        }
+                    }
+                    if !assigned {
+                        return Err(Error::new(
+                            line,
+                            format!("variable `{name}` is not defined"),
+                        ));
+                    }
                 }
                 Statement::Print { value, line } => {
                     let value = self.evaluate(value)?;
@@ -375,15 +425,14 @@ impl<W: Write> Engine<'_, '_, W> {
                     };
                     for value in values {
                         self.tick(*line)?;
-                        let mut scope = self.scope_pool.pop().unwrap_or_default();
-                        scope.clear();
-                        scope.insert(name.clone(), value);
+                        let scope = self.take_scope();
+                        scope.borrow_mut().insert(name.clone(), value);
                         self.scopes.push(scope);
-                        let flow = self.execute_statements(body)?;
-                        if let Some(mut scope) = self.scopes.pop() {
-                            scope.clear();
-                            self.scope_pool.push(scope);
+                        let flow = self.execute_statements(body);
+                        if let Some(scope) = self.scopes.pop() {
+                            self.release_scope(scope);
                         }
+                        let flow = flow?;
                         match flow {
                             Flow::Break => break,
                             Flow::None | Flow::Continue => {}
@@ -407,14 +456,14 @@ impl<W: Write> Engine<'_, '_, W> {
                         }
                         Err(error) => {
                             // execute catch block with catch_name bound to error message
-                            let mut scope = self.scope_pool.pop().unwrap_or_default();
-                            scope.clear();
-                            scope.insert(catch_name.clone(), Value::String(error.message.clone()));
+                            let scope = self.take_scope();
+                            scope
+                                .borrow_mut()
+                                .insert(catch_name.clone(), Value::String(error.message.clone()));
                             self.scopes.push(scope);
                             let catch_flow = self.execute_statements(catch_block);
-                            if let Some(mut scope) = self.scopes.pop() {
-                                scope.clear();
-                                self.scope_pool.push(scope);
+                            if let Some(scope) = self.scopes.pop() {
+                                self.release_scope(scope);
                             }
                             let flow = catch_flow?;
                             if flow != Flow::None {
@@ -439,15 +488,44 @@ impl<W: Write> Engine<'_, '_, W> {
     }
 
     fn execute_block(&mut self, statements: &[Statement]) -> Result<Flow, Error> {
-        let mut scope = self.scope_pool.pop().unwrap_or_default();
-        scope.clear();
+        let scope = self.take_scope();
         self.scopes.push(scope);
         let result = self.execute_statements(statements);
-        if let Some(mut scope) = self.scopes.pop() {
-            scope.clear();
-            self.scope_pool.push(scope);
+        if let Some(scope) = self.scopes.pop() {
+            self.release_scope(scope);
         }
         result
+    }
+
+    fn take_scope(&mut self) -> Rc<RefCell<HashMap<String, Value>>> {
+        let scope = self
+            .scope_pool
+            .pop()
+            .unwrap_or_else(|| Rc::new(RefCell::new(HashMap::new())));
+        scope.borrow_mut().clear();
+        scope
+    }
+
+    fn release_scope(&mut self, scope: Rc<RefCell<HashMap<String, Value>>>) {
+        scope.borrow_mut().clear();
+        self.scope_pool.push(scope);
+    }
+
+    /// The module behind an import alias in the current module, unless a
+    /// local variable shadows the alias.
+    fn imported_module(&self, alias: &str) -> Option<usize> {
+        let shadowed = self
+            .scopes
+            .iter()
+            .skip(1)
+            .any(|scope| scope.borrow().contains_key(alias));
+        if shadowed {
+            return None;
+        }
+        self.modules[self.current_module]
+            .imports
+            .get(alias)
+            .copied()
     }
 
     fn evaluate(&mut self, expression: &Expression) -> Result<Value, Error> {
@@ -458,15 +536,26 @@ impl<W: Write> Engine<'_, '_, W> {
                 Literal::Boolean(value) => Value::Boolean(*value),
                 Literal::Null => Value::Null,
             }),
-            ExpressionKind::Variable(name) => self
-                .scopes
-                .iter()
-                .rev()
-                .find_map(|scope| scope.get(name))
-                .cloned()
-                .ok_or_else(|| {
-                    Error::new(expression.line, format!("variable `{name}` is not defined"))
-                }),
+            ExpressionKind::Variable(name) => {
+                let value = self
+                    .scopes
+                    .iter()
+                    .rev()
+                    .find_map(|scope| scope.borrow().get(name).cloned());
+                match value {
+                    Some(value) => Ok(value),
+                    None if self.imported_module(name).is_some() => Err(Error::new(
+                        expression.line,
+                        format!(
+                            "`{name}` is a module, not a value: use `{name}.name` to reach what it exports"
+                        ),
+                    )),
+                    None => Err(Error::new(
+                        expression.line,
+                        format!("variable `{name}` is not defined"),
+                    )),
+                }
+            }
             ExpressionKind::Unary { operator, operand } => {
                 let value = self.evaluate(operand)?;
                 match operator {
@@ -544,6 +633,59 @@ impl<W: Write> Engine<'_, '_, W> {
                     )),
                 }
             }
+            ExpressionKind::Member { target, name } => {
+                if let ExpressionKind::Variable(alias) = &target.kind {
+                    if let Some(module) = self.imported_module(alias) {
+                        let instance = &self.modules[module];
+                        if let Some(value) = instance.globals.borrow().get(name).cloned() {
+                            return Ok(value);
+                        }
+                        if instance.functions.contains_key(name) {
+                            return Err(Error::new(
+                                expression.line,
+                                format!(
+                                    "`{alias}.{name}` is a function: call it as `{alias}.{name}(...)`"
+                                ),
+                            ));
+                        }
+                        return Err(Error::new(
+                            expression.line,
+                            format!("module `{alias}` has no variable or function `{name}`"),
+                        ));
+                    }
+                }
+                match self.evaluate(target)? {
+                    Value::Map(entries) => entries
+                        .iter()
+                        .find(|(key, _)| key == name)
+                        .map(|(_, value)| value.clone())
+                        .ok_or_else(|| {
+                            Error::new(expression.line, format!("map has no key `{name}`"))
+                        }),
+                    _ => Err(type_error(
+                        expression.line,
+                        "member access expects a map or an imported module",
+                    )),
+                }
+            }
+            ExpressionKind::CallMember {
+                target,
+                name,
+                arguments,
+            } => {
+                if let ExpressionKind::Variable(alias) = &target.kind {
+                    if let Some(module) = self.imported_module(alias) {
+                        return self.call_function(module, name, arguments, expression.line);
+                    }
+                }
+                // Only module functions are callable through a dot: map
+                // values are data, never functions.
+                let _ = self.evaluate(target)?;
+                Err(type_error(
+                    expression.line,
+                    "only a function from an imported module can be called with `.name(...)`",
+                ))
+            }
         }
     }
 
@@ -606,8 +748,11 @@ impl<W: Write> Engine<'_, '_, W> {
     }
 
     fn call(&mut self, name: &str, arguments: &[Expression], line: usize) -> Result<Value, Error> {
-        if self.functions.contains_key(name) {
-            return self.call_function(name, arguments, line);
+        if self.modules[self.current_module]
+            .functions
+            .contains_key(name)
+        {
+            return self.call_function(self.current_module, name, arguments, line);
         }
         match name {
             "arg" => {
@@ -1066,6 +1211,7 @@ impl<W: Write> Engine<'_, '_, W> {
 
     fn call_function(
         &mut self,
+        module: usize,
         name: &str,
         arguments: &[Expression],
         line: usize,
@@ -1073,11 +1219,19 @@ impl<W: Write> Engine<'_, '_, W> {
         if self.call_depth >= MAX_CALL_DEPTH {
             return Err(Error::new(line, "function call depth limit exceeded"));
         }
-        let function = self
+        let function = self.modules[module]
             .functions
             .get(name)
             .cloned()
-            .ok_or_else(|| Error::new(line, format!("unknown function `{name}`")))?;
+            .ok_or_else(|| {
+                Error::new(
+                    line,
+                    format!(
+                        "module `{}` has no function `{name}`",
+                        self.modules[module].name
+                    ),
+                )
+            })?;
         let required = function.defaults.iter().filter(|d| d.is_none()).count();
         let has_defaults = required < function.params.len();
         if !has_defaults {
@@ -1116,36 +1270,62 @@ impl<W: Write> Engine<'_, '_, W> {
                 ));
             }
         }
+        // Arguments are evaluated where the call is written, in the caller's
+        // module and scopes.
         let mut arg_values = Vec::with_capacity(arguments.len());
         for argument in arguments {
             arg_values.push(self.evaluate(argument)?);
         }
-        let mut scope = self.scope_pool.pop().unwrap_or_default();
-        scope.clear();
-        // bind provided args first
+        // The body runs in its defining module: its globals and imports,
+        // never the caller's locals. Defaults are evaluated there too, with
+        // the earlier parameters already in scope.
+        let caller_module = self.current_module;
+        let caller_scopes = std::mem::replace(
+            &mut self.scopes,
+            vec![self.modules[function.module].globals.clone()],
+        );
+        self.current_module = function.module;
+        let scope = self.take_scope();
         for (i, param) in function.params.iter().enumerate() {
             if i < arg_values.len() {
-                scope.insert(param.clone(), arg_values[i].clone());
+                scope
+                    .borrow_mut()
+                    .insert(param.clone(), arg_values[i].clone());
             }
         }
         self.scopes.push(scope);
-        // evaluate defaults for missing params (earlier params are now in scope)
+        let mut result = Ok(());
         for i in arg_values.len()..function.params.len() {
             if let Some(Some(default_expr)) = function.defaults.get(i) {
-                let value = self.evaluate(default_expr)?;
-                if let Some(scope) = self.scopes.last_mut() {
-                    scope.insert(function.params[i].clone(), value);
+                match self.evaluate(default_expr) {
+                    Ok(value) => {
+                        if let Some(scope) = self.scopes.last() {
+                            scope.borrow_mut().insert(function.params[i].clone(), value);
+                        }
+                    }
+                    Err(error) => {
+                        result = Err(error);
+                        break;
+                    }
                 }
             }
         }
-        self.call_depth += 1;
-        let flow = self.execute_statements(&function.body);
-        self.call_depth -= 1;
-        if let Some(mut scope) = self.scopes.pop() {
-            scope.clear();
-            self.scope_pool.push(scope);
+        let flow = match result {
+            Ok(()) => {
+                self.call_depth += 1;
+                let flow = self.execute_statements(&function.body);
+                self.call_depth -= 1;
+                flow
+            }
+            Err(error) => Err(error),
+        };
+        if let Some(scope) = self.scopes.pop() {
+            self.release_scope(scope);
         }
-        match flow? {
+        self.scopes = caller_scopes;
+        self.current_module = caller_module;
+        let module_name = self.modules[function.module].name.clone();
+        match flow.map_err(|error| error.in_source(&module_name))? {
             Flow::Return(value) => Ok(value.unwrap_or(Value::Number(0.0))),
             Flow::None | Flow::Continue | Flow::Break => Ok(Value::Number(0.0)),
         }
@@ -1587,11 +1767,16 @@ fn statement_line(statement: &Statement) -> usize {
         | Statement::Return { line, .. }
         | Statement::Break { line }
         | Statement::Continue { line }
-        | Statement::Try { line, .. } => *line,
+        | Statement::Try { line, .. }
+        | Statement::Import { line, .. } => *line,
     }
 }
 
-fn collect_functions(statements: &[Statement], functions: &mut HashMap<String, Rc<Function>>) {
+fn collect_functions(
+    statements: &[Statement],
+    module: usize,
+    functions: &mut HashMap<String, Rc<Function>>,
+) {
     for statement in statements {
         match statement {
             Statement::Function {
@@ -1604,30 +1789,31 @@ fn collect_functions(statements: &[Statement], functions: &mut HashMap<String, R
                 functions.insert(
                     name.clone(),
                     Rc::new(Function {
+                        module,
                         params: params.clone(),
                         defaults: defaults.clone(),
                         body: Rc::new(body.clone()),
                     }),
                 );
-                collect_functions(body, functions);
+                collect_functions(body, module, functions);
             }
             Statement::If {
                 then_branch,
                 else_branch,
                 ..
             } => {
-                collect_functions(then_branch, functions);
-                collect_functions(else_branch, functions);
+                collect_functions(then_branch, module, functions);
+                collect_functions(else_branch, module, functions);
             }
-            Statement::While { body, .. } => collect_functions(body, functions),
-            Statement::For { body, .. } => collect_functions(body, functions),
+            Statement::While { body, .. } => collect_functions(body, module, functions),
+            Statement::For { body, .. } => collect_functions(body, module, functions),
             Statement::Try {
                 try_block,
                 catch_block,
                 ..
             } => {
-                collect_functions(try_block, functions);
-                collect_functions(catch_block, functions);
+                collect_functions(try_block, module, functions);
+                collect_functions(catch_block, module, functions);
             }
             _ => {}
         }
