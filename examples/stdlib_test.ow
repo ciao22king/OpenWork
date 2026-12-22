@@ -13,3 +13,11 @@ fn test_maps_and_json() {
 fn test_report_snapshot() {
   assert_snapshot("report", "sorted: [10, 20, 30]\n")
 }
+
+fn test_csv() {
+  let people = csv_parse("name;age\nAda;41\n", {"delimiter": ";", "headers": true})
+  assert_eq("Ada", people[0]["name"])
+  assert_eq(42, num(people[0]["age"]) + 1)
+  assert_eq("name,age\nAda,41\n", csv_stringify(people))
+  assert_eq([["a,b", "c"]], csv_parse("\"a,b\",c\n"))
+}

@@ -1,0 +1,7 @@
+# CSV from a spreadsheet export (semicolon delimiter, header row),
+# turned back into CSV. Run with: ow run examples/csv.ow
+let people = csv_parse("name;age\nAda;41\n\"Bo, Jr.\";7\n", {"delimiter": ";", "headers": true})
+for person in people {
+  print person["name"] + " is " + person["age"]
+}
+print csv_stringify(people)
