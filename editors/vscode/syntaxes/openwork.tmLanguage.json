@@ -185,7 +185,7 @@
     },
     "builtin": {
       "name": "support.function.builtin.openwork",
-      "match": "\\b(?:str|num|upper|lower|trim|len|contains|starts|ends|replace|split|join|index|repeat|sub|append|sort|reverse|put|remove|keys|values|has|merge|json_parse|json_stringify|abs|sqrt|pow|clamp|min|max|gcd|lcm|random_int|random|now|format_date|format_time|assert_eq|assert_ne|assert_approx|assert_snapshot|assert|arg|input|os|home|sep|cwd|env|open|read|write|append_text)\\b(?=\\s*\\()"
+      "match": "\b(?:assert_snapshot|json_stringify|csv_stringify|assert_approx|http_request|format_date|format_time|asset_bytes|append_text|json_parse|random_int|asset_text|csv_parse|assert_eq|assert_ne|kv_delete|http_post|contains|data_dir|db_query|http_get|replace|reverse|kv_keys|db_exec|starts|repeat|append|remove|values|random|assert|kv_get|kv_set|secret|notify|assets|upper|lower|split|index|merge|clamp|input|write|trim|ends|join|sort|keys|sqrt|args|home|open|read|str|num|len|sub|put|has|abs|pow|min|max|gcd|lcm|now|arg|sep|cwd|env|os)\b(?=\s*\()"
     },
     "member-call": {
       "match": "\\.([A-Za-z_][A-Za-z0-9_]*)(?=\\s*\\()",
