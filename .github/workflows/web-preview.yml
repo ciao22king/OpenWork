@@ -6,6 +6,9 @@ on:
       - main
     paths:
       - "launcher/**"
+      - "playground/**"
+      - "framework/**"
+      - "scripts/build-playground.sh"
       - ".github/workflows/web-preview.yml"
   workflow_dispatch:
 
@@ -43,6 +46,14 @@ jobs:
         env:
           VITE_BASE: /OpenWork/
         run: npm run build:web
+      - name: Install the Rust wasm32 target
+        run: rustup target add wasm32-unknown-unknown
+      - name: Build the web playground
+        run: |
+          bash scripts/build-playground.sh
+          mkdir -p launcher/dist-web/playground
+          cp playground/index.html playground/playground.js playground/ow.wasm \
+            launcher/dist-web/playground/
       - name: Upload the Pages artifact
         uses: actions/upload-pages-artifact@v3
         with:
@@ -59,4 +70,3 @@ jobs:
       - name: Deploy to GitHub Pages
         id: deployment
         uses: actions/deploy-pages@v4
-        

@@ -116,7 +116,7 @@ jobs:
           fi
           echo "APK: $apk"
           "$aapt2" dump badging "$apk" > /tmp/badging.txt
-          grep -q "^package: name='dev.openwork.launcher' versionCode='4' versionName='0.0.4'" /tmp/badging.txt
+          grep -q "^package: name='dev.openwork.launcher' versionCode='5' versionName='0.0.5'" /tmp/badging.txt
           grep -q "^minSdkVersion:'24'" /tmp/badging.txt
           grep -q "^targetSdkVersion:'37'" /tmp/badging.txt
 
