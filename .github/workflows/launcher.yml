@@ -300,7 +300,9 @@ jobs:
 
   release:
     name: Publish the release
-    if: startsWith(github.ref, 'refs/tags/v')
+    # Publish even if one desktop matrix leg (e.g. macOS) could not get a
+    # runner; missing assets can be added by re-running later (--clobber).
+    if: ${{ always() && startsWith(github.ref, 'refs/tags/v') && needs.android.result == 'success' }}
     needs:
       - desktop
       - android

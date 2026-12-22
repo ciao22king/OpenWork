@@ -169,6 +169,9 @@ jobs:
           if-no-files-found: error
 
   release:
+    # Publish even if the macOS job could not get a runner; macOS assets
+    # can be added by re-running later (upload uses --clobber).
+    if: ${{ always() && needs.build.result == 'success' && needs.android.result == 'success' }}
     needs:
       - build
       - macos
