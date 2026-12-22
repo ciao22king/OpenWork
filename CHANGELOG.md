@@ -1,6 +1,8 @@
 # Changelog
 
-## Unreleased
+## 0.0.5 - 2026-12-22
+
+- **Package-manager update switch and Snap packaging**: `OPENWORK_DISABLE_UPDATES=1` disables the Launcher's built-in update check/install entirely (no GitHub check, no self-replacement); the Updates page then says updates are managed by the package manager and hides the automatic-update switch. `snap/snapcraft.yaml` (canonical location for build.snapcraft.io, strict confinement, Launcher GUI + `ow` CLI) sets it in both apps. The Launcher black-screen fix (Tauri `custom-protocol` feature) ships in this version.
 
 - **CSV in the standard library, and `ow data verify` restore drills**: new `.ow` built-ins `csv_parse(text[, options])` and `csv_stringify(rows[, options])` (hand-written RFC 4180 reader/writer, no new dependencies; quoted fields, doubled quotes, embedded newlines, CRLF, one-character `delimiter` option for `;`/TSV, `headers: true` returns a list of maps with short rows padded and long rows refused, maps stringify with the first row's keys as the header, unknown keys and mixed row kinds are errors, 10 MB input cap). Registered in the parser arity table, the framework analysis table (73 built-ins, so `ow lsp` offers them), the VS Code extension (built-in table, test count, and the TextMate grammar, which now highlights every built-in instead of an older subset), `docs/language.md`, `examples/csv.ow` with an `ow test` case, and `scripts/test-cli.sh`. `ow data verify <app> [file.owdata]` proves a backup can actually be restored without touching current data: every path and SHA-256 is checked, the archive is extracted into a throwaway staging folder, the extracted files are re-read and re-hashed, and staging is always removed; with no file it verifies the latest backup. Help, shell completions, `docs/data.md` and `scripts/test-cli.sh` (good archive verifies, tampered archive fails) included.
 
