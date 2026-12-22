@@ -1,0 +1,102 @@
+# Snap packaging for OpenWork (Launcher GUI + ow CLI).
+#
+# Canonical copy for build.snapcraft.io (it only reads snap/).
+# Version is 0.0.5, but the sources still point at the published
+# v0.0.4 release assets (the only ones that exist yet, with their
+# real checksums). After the v0.0.5 GitHub release is published,
+# bump both source URLs and checksums to the v0.0.5 assets; the
+# 0.0.4 desktop Launcher predates the production-frontend
+# (black screen) fix.
+#
+# Confinement is strict, with known functional limits (see bottom).
+
+name: openwork
+base: core24
+version: '0.0.5'
+summary: Build, run and discover OpenWork projects
+description: |
+  OpenWork Launcher builds and runs OpenWork projects, discovers apps
+  in the Store and installs the OpenWork ow command-line tool and its
+  framework. Every ow command has a button, so you can work without
+  the terminal.
+
+  The ow CLI is included: run `openwork.ow` from a terminal.
+license: Apache-2.0
+grade: stable
+confinement: strict
+architectures:
+  - build-on: amd64
+    build-for: amd64
+
+apps:
+  openwork:
+    command: usr/bin/openwork-launcher
+    desktop: usr/share/applications/openwork-launcher.desktop
+    extensions: [gnome]
+    plugs:
+      - desktop
+      - desktop-legacy
+      - wayland
+      - x11
+      - opengl
+      - network
+      - home
+      - removable-media
+      - audio-playback
+      - gsettings
+    environment:
+      # WebKitGTK inside strict confinement cannot use its bubblewrap
+      # sandbox; without this the Launcher window stays blank.
+      WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS: '1'
+      # The Snap Store owns updates: disable the built-in updater.
+      OPENWORK_DISABLE_UPDATES: '1'
+  ow:
+    command: usr/bin/ow
+    environment:
+      OPENWORK_DISABLE_UPDATES: '1'
+    plugs:
+      - network
+      - home
+      - removable-media
+
+parts:
+  launcher:
+    plugin: dump
+    source: https://github.com/ciao22king/OpenWork/releases/download/v0.0.4/OpenWork.Launcher_0.0.4_amd64.deb
+    source-checksum: sha256/a336be55917d215fdad4c2b431bef1c12895e70a8269469706c28bd0aadbf0d3
+    stage-packages:
+      - libwebkit2gtk-4.1-0
+      - libgtk-3-0t64
+      - libayatana-appindicator3-1
+      - librsvg2-common
+    override-prime: |
+      craftctl default
+      # The .deb ships the desktop file with a space in its name.
+      if [ -f "usr/share/applications/OpenWork Launcher.desktop" ]; then
+        mv "usr/share/applications/OpenWork Launcher.desktop" \
+           "usr/share/applications/openwork-launcher.desktop"
+      fi
+      # Point Icon= at the icon shipped inside the snap.
+      sed -i 's|^Icon=.*|Icon=${SNAP}/usr/share/icons/hicolor/128x128/apps/openwork-launcher.png|' \
+        usr/share/applications/openwork-launcher.desktop
+  ow-cli:
+    plugin: dump
+    source: https://github.com/ciao22king/OpenWork/releases/download/v0.0.4/ow-linux-x64
+    source-checksum: sha256/73063c2f654b390c22fa7d60940643d855f852a8b79cf8302485faba1b5b4775
+    source-type: file
+    organize:
+      ow-linux-x64: usr/bin/ow
+
+# Known limits of strict confinement for this app:
+# - The Launcher's core job is running other projects with the user's
+#   own toolchains (python, node, go, rust...). Under strict
+#   confinement it cannot see or execute host-installed tools, and it
+#   cannot install missing ones; only what is bundled in the snap or
+#   reachable through the home/network plugs works.
+# - Projects outside $HOME (and removable-media) are not accessible.
+# - Per-app data, trust store and caches live under
+#   ~/snap/openwork/common instead of ~/.openwork, so the snap does
+#   not share state with a non-snap install.
+# - If these limits are unacceptable, the alternative is classic
+#   confinement, which needs a manual review/approval by Canonical
+#   before the name can be published that way.
