@@ -44,6 +44,9 @@ export const BUILTINS: Builtin[] = [
   // JSON
   b("json_parse", "json_parse(text)", "The value the JSON describes: objects become maps, arrays become lists.", "JSON"),
   b("json_stringify", "json_stringify(value, pretty?)", "JSON text; pretty indents with two spaces.", "JSON"),
+  // CSV
+  b("csv_parse", "csv_parse(text, options?)", "Rows of a CSV text as lists of texts; options: delimiter (one character), headers (true returns maps).", "CSV"),
+  b("csv_stringify", "csv_stringify(rows, options?)", "CSV text from a list of lists or a list of maps (first map keys become the header). Option: delimiter.", "CSV"),
   // Numbers
   b("abs", "abs(number)", "Absolute value.", "Numbers"),
   b("sqrt", "sqrt(number)", "Square root; an error for a negative number.", "Numbers"),
