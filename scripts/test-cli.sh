@@ -815,6 +815,12 @@ HOME="$PWD/data8/home" OW_HOME="$PWD/data8/home/.openwork" "$OW" data export dem
   fail "data export"
 HOME="$PWD/data8/home" OW_HOME="$PWD/data8/home/.openwork" "$OW" data backup demo >/dev/null ||
   fail "data backup"
+# Restore drill: the latest backup verifies without touching data.
+HOME="$PWD/data8/home" OW_HOME="$PWD/data8/home/.openwork" "$OW" data verify demo >data8-verify.txt ||
+  fail "data verify latest backup"
+grep -q 'restore cleanly' data8-verify.txt || fail "data verify output unclear"
+HOME="$PWD/data8/home" OW_HOME="$PWD/data8/home/.openwork" "$OW" data verify demo data8/demo.owdata >/dev/null ||
+  fail "data verify exported archive"
 if HOME="$PWD/data8/home" OW_HOME="$PWD/data8/home/.openwork" "$OW" data import demo data8/demo.owdata >/dev/null 2>data8-import.err; then
   fail "import over existing data without --force succeeds"
 fi
@@ -829,8 +835,26 @@ if HOME="$PWD/data8/home" OW_HOME="$PWD/data8/home/.openwork" "$OW" data import 
   fail "tampered archive imported"
 fi
 grep -q 'truncated or damaged\|sha256' data8-tamper.err || fail "tamper error unclear"
+if HOME="$PWD/data8/home" OW_HOME="$PWD/data8/home/.openwork" "$OW" data verify demo data8/demo.owdata >/dev/null 2>data8-verify.err; then
+  fail "tampered archive verifies"
+fi
+grep -q 'truncated or damaged\|verification failed' data8-verify.err ||
+  fail "verify tamper error unclear"
+# CSV built-ins end to end.
+cat >csv9.ow <<'EOF'
+let people = csv_parse("name;age\nAda;41\n\"Bo, Jr.\";7\n", {"delimiter": ";", "headers": true})
+print people[1]["name"]
+print num(people[0]["age"]) + 1
+print csv_stringify(people)
+EOF
+"$OW" run csv9.ow >csv9.txt || fail "csv run"
+grep -qx 'Bo, Jr.' csv9.txt || fail "csv headers parse wrong"
+grep -qx '42' csv9.txt || fail "csv num conversion wrong"
+grep -qx 'name,age' csv9.txt || fail "csv stringify header wrong"
+grep -qx '"Bo, Jr.",7' csv9.txt || fail "csv stringify quoting wrong"
 "$OW" data --help >data8-data-help.txt || fail "data --help"
 grep -q 'ow data export' data8-data-help.txt || fail "data help incomplete"
+grep -q 'ow data verify' data8-data-help.txt || fail "data help misses verify"
 "$OW" completions bash | grep -q 'data' || fail "bash completion misses data"
 
 
