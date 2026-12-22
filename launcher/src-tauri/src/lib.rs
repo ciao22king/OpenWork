@@ -174,6 +174,23 @@ fn is_flatpak() -> bool {
     detect_flatpak(Path::new("/.flatpak-info").is_file(), flatpak_id.as_deref())
 }
 
+// Package-manager builds (Snap, distro packages) set
+// OPENWORK_DISABLE_UPDATES=1: the package manager owns updates, so the
+// Launcher must never check GitHub or replace itself or the ow CLI.
+fn updates_disabled_value(value: Option<&str>) -> bool {
+    matches!(
+        value.map(|v| v.trim().to_ascii_lowercase()).as_deref(),
+        Some("1" | "true" | "yes" | "on")
+    )
+}
+
+fn updates_disabled() -> bool {
+    updates_disabled_value(env::var("OPENWORK_DISABLE_UPDATES").ok().as_deref())
+}
+
+const UPDATES_MANAGED_MESSAGE: &str =
+    "Updates are managed by your package manager. OpenWork Launcher, the ow CLI and the framework update together with the package.";
+
 fn flatpak_spawn_program() -> Result<String, String> {
     if let Some(path) = find_in_path("flatpak-spawn") {
         return Ok(path.display().to_string());
@@ -1208,6 +1225,7 @@ struct UpdateStatus {
     cli_asset_name: Option<String>,
     cli_asset_url: Option<String>,
     install_kind: String,
+    updates_disabled: bool,
     action_hint: String,
     message: String,
     error: Option<String>,
@@ -1475,6 +1493,7 @@ fn update_status_error(current: &str, kind: &str, message: String) -> UpdateStat
         cli_asset_name: None,
         cli_asset_url: None,
         install_kind: kind.to_string(),
+        updates_disabled: false,
         action_hint: update_action_hint(kind),
         message: message.clone(),
         error: Some(message),
@@ -1581,6 +1600,7 @@ fn update_status_from_release(
         cli_asset_name: cli_asset.map(|asset| asset.name.clone()),
         cli_asset_url: cli_asset.map(|asset| asset.url.clone()),
         install_kind: kind.to_string(),
+        updates_disabled: false,
         action_hint: update_action_hint(kind),
         message,
         error: None,
@@ -1620,8 +1640,36 @@ fn cli_version_now(app: &AppHandle) -> Option<String> {
     version_from_ow_output(&text)
 }
 
+fn update_status_managed(current: &str, cli_version: Option<&str>, kind: &str) -> UpdateStatus {
+    UpdateStatus {
+        current_version: current.to_string(),
+        cli_version: cli_version.map(|value| value.to_string()),
+        latest_version: None,
+        available: false,
+        app_update_available: false,
+        cli_update_available: false,
+        release_url: None,
+        published_at: None,
+        notes: None,
+        asset_name: None,
+        asset_url: None,
+        asset_size: None,
+        cli_asset_name: None,
+        cli_asset_url: None,
+        install_kind: kind.to_string(),
+        updates_disabled: true,
+        action_hint: UPDATES_MANAGED_MESSAGE.to_string(),
+        message: UPDATES_MANAGED_MESSAGE.to_string(),
+        error: None,
+    }
+}
+
 fn check_updates_inner(app: &AppHandle) -> UpdateStatus {
     let kind = detect_install_kind();
+    if updates_disabled() {
+        // No network check at all: the package manager owns updates.
+        return update_status_managed(APP_VERSION, cli_version_now(app).as_deref(), &kind);
+    }
     let cli_version = cli_version_now(app);
     match fetch_latest_release() {
         Ok(release) => update_status_from_release(
@@ -2053,6 +2101,18 @@ fn install_update_inner(app: &AppHandle, task_id: &str) -> UpdateResult {
             needs_confirmation: false,
             message,
             detail,
+        };
+    }
+    if status.updates_disabled {
+        return UpdateResult {
+            success: true,
+            installed_version: Some(status.current_version.clone()),
+            app_updated: false,
+            cli_updated: false,
+            framework_updated: false,
+            needs_confirmation: false,
+            message: "Updates are managed by your package manager.".to_string(),
+            detail: UPDATES_MANAGED_MESSAGE.to_string(),
         };
     }
     if !status.available {
@@ -3067,8 +3127,8 @@ mod tests {
         detect_flatpak, executable_file, find_su_in, flatpak_spawn_args, install_kind_for,
         package_from_fields, parse_release_json, parse_root_identity, parse_toml_fields,
         parse_version, quote, root_detail_for, root_probe_inner, root_shell_line, select_app_asset,
-        shell_line, split_list, update_status_from_release, version_from_ow_output,
-        version_is_newer, ReleaseAsset,
+        shell_line, split_list, update_status_from_release, update_status_managed,
+        updates_disabled_value, version_from_ow_output, version_is_newer, ReleaseAsset,
     };
     use std::collections::HashMap;
     use std::path::Path;
@@ -3542,5 +3602,22 @@ mod tests {
         );
         assert!(!linux.app_update_available);
         assert!(linux.message.contains("no installer"));
+    }
+    #[test]
+    fn disable_updates_env_and_managed_status() {
+        assert!(updates_disabled_value(Some("1")));
+        assert!(updates_disabled_value(Some(" true ")));
+        assert!(updates_disabled_value(Some("YES")));
+        assert!(!updates_disabled_value(Some("0")));
+        assert!(!updates_disabled_value(Some("")));
+        assert!(!updates_disabled_value(None));
+        let status = update_status_managed("0.0.5", Some("0.0.5"), "deb");
+        assert!(status.updates_disabled);
+        assert!(!status.available);
+        assert!(!status.app_update_available);
+        assert!(!status.cli_update_available);
+        assert!(status.latest_version.is_none());
+        assert!(status.message.contains("package manager"));
+        assert!(status.error.is_none());
     }
 }
