@@ -1,0 +1,69 @@
+# Maintainer: ciao22king <ciao22king@gmail.com>
+#
+# Binary package built from the official GitHub release assets:
+#   - OpenWork Launcher (Tauri GUI) from the upstream .deb
+#   - ow CLI from the standalone ow-linux-x64 binary
+#
+# NOTE: pkgver tracks the latest published release (v0.0.4), not the
+# version in the source tree (0.0.5). Bump pkgver and both sha256sums
+# when the v0.0.5 release assets are published; the 0.0.4 desktop
+# Launcher predates the production-frontend (black screen) fix.
+
+pkgname=openwork-bin
+pkgver=0.0.4
+pkgrel=1
+pkgdesc="Build, run and discover OpenWork projects (Launcher GUI + ow CLI, binary release)"
+arch=('x86_64')
+url="https://github.com/ciao22king/OpenWork"
+license=('Apache-2.0')
+depends=('webkit2gtk-4.1' 'gtk3' 'glibc' 'gcc-libs')
+optdepends=(
+  'python: run Python OpenWork projects'
+  'nodejs: run JavaScript OpenWork projects'
+  'go: run Go OpenWork projects'
+  'rust: run Rust OpenWork projects'
+  'sqlite: ow data commands'
+  'curl: HTTPS support in .ow apps'
+)
+provides=('openwork' 'openwork-launcher')
+conflicts=('openwork' 'openwork-launcher')
+options=('!strip' '!debug')
+
+_deb="OpenWork.Launcher_${pkgver}_amd64.deb"
+source=(
+  "${_deb}::https://github.com/ciao22king/OpenWork/releases/download/v${pkgver}/${_deb}"
+  "ow-${pkgver}::https://github.com/ciao22king/OpenWork/releases/download/v${pkgver}/ow-linux-x64"
+  "LICENSE-${pkgver}::https://raw.githubusercontent.com/ciao22king/OpenWork/v${pkgver}/LICENSE"
+)
+# Real SHA-256 digests from the GitHub release API, verified locally
+# against the downloaded assets on 2026-12-22. The LICENSE file is not
+# a release asset and has no published digest, hence SKIP.
+sha256sums=(
+  'a336be55917d215fdad4c2b431bef1c12895e70a8269469706c28bd0aadbf0d3'
+  '73063c2f654b390c22fa7d60940643d855f852a8b79cf8302485faba1b5b4775'
+  'SKIP'
+)
+
+package() {
+  # Unpack the upstream .deb (ar archive with data.tar.gz inside).
+  mkdir -p "${srcdir}/deb"
+  if command -v bsdtar >/dev/null; then
+    bsdtar -xf "${srcdir}/${_deb}" -C "${srcdir}/deb"
+    bsdtar -xf "${srcdir}/deb/data.tar.gz" -C "${pkgdir}"
+  else
+    (cd "${srcdir}/deb" && ar x "${srcdir}/${_deb}")
+    tar -xf "${srcdir}/deb/data.tar.gz" -C "${pkgdir}"
+  fi
+
+  # The .deb ships the desktop file with a space in its name; normalize it.
+  if [[ -f "${pkgdir}/usr/share/applications/OpenWork Launcher.desktop" ]]; then
+    mv "${pkgdir}/usr/share/applications/OpenWork Launcher.desktop" \
+       "${pkgdir}/usr/share/applications/openwork-launcher.desktop"
+  fi
+
+  # ow CLI next to the Launcher binary.
+  install -Dm755 "${srcdir}/ow-${pkgver}" "${pkgdir}/usr/bin/ow"
+
+  install -Dm644 "${srcdir}/LICENSE-${pkgver}" \
+    "${pkgdir}/usr/share/licenses/${pkgname}/LICENSE"
+}
