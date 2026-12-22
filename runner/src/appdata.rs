@@ -1011,6 +1011,86 @@ fn import_archive(app: &str, source: &Path, force: bool) -> Result<(usize, u64),
     Ok((files.len(), payload.len() as u64))
 }
 
+/// The newest backup archive for `app` in the backups folder, if any.
+fn latest_backup(app: &str) -> Option<PathBuf> {
+    let mut candidates: Vec<PathBuf> = Vec::new();
+    if let Ok(entries) = fs::read_dir(backups_dir()) {
+        for entry in entries.flatten() {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if name.starts_with(&format!("{app}-")) && name.ends_with(".owdata") {
+                candidates.push(entry.path());
+            }
+        }
+    }
+    candidates.sort();
+    candidates.pop()
+}
+
+/// Restore drill for a data archive: verify every path and sha256,
+/// extract into a throwaway staging folder, then re-read and
+/// re-hash what landed on disk. The app's real data is never
+/// touched, so `ow data verify` proves a backup can actually be
+/// restored before the day it has to be. Returns the archive's app
+/// name, file count and payload bytes.
+fn verify_archive(source: &Path) -> Result<(String, usize, u64), String> {
+    let (archive_app, files, payload) = read_archive(source)?;
+    let mut offset = 0usize;
+    for file in &files {
+        if !valid_archive_path(&file.path) {
+            return Err(user_error_message(format!(
+                "archive entry `{}` would escape the data folder; verification failed",
+                file.path
+            )));
+        }
+        let slice = &payload[offset..offset + file.size as usize];
+        let actual = crate::certificate::hex(&crate::certificate::digest(slice));
+        if actual != file.sha256 {
+            return Err(user_error_message(format!(
+                "archive entry `{}` does not match its sha256; the archive is damaged or was modified, verification failed",
+                file.path
+            )));
+        }
+        offset += file.size as usize;
+    }
+    // Extract to staging and hash the extracted files back: this is
+    // the part a hash check alone cannot prove (paths, folders and
+    // writes all have to work on this machine).
+    let staging = std::env::temp_dir().join(format!(
+        "openwork-verify-{}-{}",
+        std::process::id(),
+        archive_app
+    ));
+    let _ = fs::remove_dir_all(&staging);
+    let result = (|| -> Result<(), String> {
+        ensure_private_dir(&staging)?;
+        let mut offset = 0usize;
+        for file in &files {
+            let target = staging.join(&file.path);
+            if let Some(parent) = target.parent() {
+                ensure_private_dir(parent)?;
+            }
+            fs::write(&target, &payload[offset..offset + file.size as usize])
+                .map_err(|error| format!("could not write {}: {error}", target.display()))?;
+            offset += file.size as usize;
+        }
+        for file in &files {
+            let extracted = fs::read(staging.join(&file.path))
+                .map_err(|error| format!("could not re-read extracted {}: {error}", file.path))?;
+            let actual = crate::certificate::hex(&crate::certificate::digest(&extracted));
+            if actual != file.sha256 {
+                return Err(user_error_message(format!(
+                    "extracted entry `{}` does not match its sha256; verification failed",
+                    file.path
+                )));
+            }
+        }
+        Ok(())
+    })();
+    let _ = fs::remove_dir_all(&staging);
+    result?;
+    Ok((archive_app, files.len(), payload.len() as u64))
+}
+
 fn backups_dir() -> PathBuf {
     crate::trust::trust_home().join("backups")
 }
@@ -1043,7 +1123,21 @@ fn check_app_name(app: &str) -> Result<(), String> {
     }
 }
 
-/// `ow data list|path|export|import|backup|restore|clear`.
+fn verify_report(app: &str, source: &Path) -> Result<i32, String> {
+    let (archive_app, count, bytes) = verify_archive(source)?;
+    if archive_app != app {
+        note(format_args!(
+            "ow: warning: this archive was exported from app `{archive_app}`, not `{app}`"
+        ));
+    }
+    out_line(format_args!(
+        "Verified {}: {count} file(s), {bytes} bytes of `{archive_app}` data restore cleanly (hashes checked, extracted to a throwaway folder, re-hashed; current data untouched).",
+        source.display()
+    ));
+    Ok(0)
+}
+
+/// `ow data list|path|export|import|backup|restore|verify|clear`.
 pub(crate) fn data_command(args: &[String]) -> Result<i32, String> {
     let force = args.iter().any(|arg| arg == "--force");
     let yes = args.iter().any(|arg| arg == "--yes");
@@ -1114,17 +1208,7 @@ pub(crate) fn data_command(args: &[String]) -> Result<i32, String> {
         }
         [sub, app] if *sub == "restore" => {
             check_app_name(app)?;
-            let mut candidates: Vec<PathBuf> = Vec::new();
-            if let Ok(entries) = fs::read_dir(backups_dir()) {
-                for entry in entries.flatten() {
-                    let name = entry.file_name().to_string_lossy().into_owned();
-                    if name.starts_with(&format!("{app}-")) && name.ends_with(".owdata") {
-                        candidates.push(entry.path());
-                    }
-                }
-            }
-            candidates.sort();
-            let Some(latest) = candidates.last() else {
+            let Some(latest) = latest_backup(app) else {
                 return Err(user_error_message(format!(
                     "no backup for `{app}` in {}; create one with `ow data backup {app}`",
                     backups_dir().display()
@@ -1141,7 +1225,7 @@ pub(crate) fn data_command(args: &[String]) -> Result<i32, String> {
                     latest.display()
                 )));
             }
-            let (count, bytes) = import_archive(app, latest, true)?;
+            let (count, bytes) = import_archive(app, &latest, true)?;
             out_line(format_args!(
                 "Restored {count} file(s), {bytes} bytes into `{app}` data from {}.",
                 latest.display()
@@ -1164,6 +1248,20 @@ pub(crate) fn data_command(args: &[String]) -> Result<i32, String> {
                 "Restored {count} file(s), {bytes} bytes into `{app}` data from {file}."
             ));
             Ok(0)
+        }
+        [sub, app] if *sub == "verify" => {
+            check_app_name(app)?;
+            let Some(latest) = latest_backup(app) else {
+                return Err(user_error_message(format!(
+                    "no backup for `{app}` in {}; create one with `ow data backup {app}`, then verify it",
+                    backups_dir().display()
+                )));
+            };
+            verify_report(app, &latest)
+        }
+        [sub, app, file] if *sub == "verify" => {
+            check_app_name(app)?;
+            verify_report(app, Path::new(file))
         }
         [sub, app] if *sub == "clear" => {
             check_app_name(app)?;
@@ -1190,7 +1288,7 @@ pub(crate) fn data_command(args: &[String]) -> Result<i32, String> {
         _ => Err(user_error(
             "data",
             "usage",
-            "ow data <list|path <app>|export <app> <file>|import <app> <file> [--force]|backup <app>|restore <app> [file] [--yes]|clear <app> [--yes]>",
+            "ow data <list|path <app>|export <app> <file>|import <app> <file> [--force]|backup <app>|restore <app> [file] [--yes]|verify <app> [file]|clear <app> [--yes]>",
         )),
     }
 }
@@ -1287,6 +1385,11 @@ mod tests {
             fs::read(root.join("sub/blob.bin")).unwrap(),
             vec![0u8, 1, 2, 255]
         );
+        // Restore drill: a good archive verifies without touching data.
+        let (archive_app, count, _) = verify_archive(&archive).unwrap();
+        assert_eq!(archive_app, "demo");
+        assert_eq!(count, 2);
+        assert_eq!(fs::read(root.join("kv.json")).unwrap(), b"{\"a\":1}");
         // Tampered payload: hash check refuses before writing.
         let mut bytes = fs::read(&archive).unwrap();
         let last = bytes.len() - 1;
@@ -1294,6 +1397,8 @@ mod tests {
         fs::write(&archive, &bytes).unwrap();
         let error = import_archive("other", &archive, true).unwrap_err();
         assert!(error.contains("sha256"), "{error}");
+        let error = verify_archive(&archive).unwrap_err();
+        assert!(error.contains("verification failed"), "{error}");
         assert!(!data_dir_for("other").exists());
         std::env::remove_var("OW_HOME");
         let _ = fs::remove_dir_all(&home);

@@ -358,7 +358,7 @@ fn execute(args: &[String]) -> Result<i32, String> {
              \u{20}      ow schedule list|remove|enable|disable|run-now|install\n\
              \u{20}      ow history [app] [--limit N] [--json]\n\
              \u{20}      ow logs <run-id>\n\
-             \u{20}      ow data <list|path|export|import|backup|restore|clear> <app>\n\
+             \u{20}      ow data <list|path|export|import|backup|restore|verify|clear> <app>\n\
              \u{20}      ow update <app>|--all [--check] [--yes]\n\
              \u{20}      ow rollback <app>"
                 .to_owned(),
@@ -1847,7 +1847,7 @@ _ow() {
     scan) COMPREPLY=( $(compgen -W "--json --help" -- "$cur") ) ;;
     secret) COMPREPLY=( $(compgen -W "set list remove --help" -- "$cur") ) ;;
     trust) COMPREPLY=( $(compgen -W "list forget --help" -- "$cur") ) ;;
-    data) COMPREPLY=( $(compgen -W "list path export import backup restore clear --force --yes --help" -- "$cur") ) ;;
+    data) COMPREPLY=( $(compgen -W "list path export import backup restore verify clear --force --yes --help" -- "$cur") ) ;;
     schedule) COMPREPLY=( $(compgen -W "add list remove enable disable run-now install --every --daily --weekly --cron --name --missed --notify --timeout --yes --disabled --json --help" -- "$cur") ) ;;
     history) COMPREPLY=( $(compgen -W "--limit --json --prune --help" -- "$cur") ) ;;
     logs) COMPREPLY=( $(compgen -W "--stdout --stderr --help" -- "$cur") ) ;;
@@ -9237,6 +9237,7 @@ fn print_command_help(command: &str) {
              ow data import <app> <file.owdata> [--force]\n\
              ow data backup <app>\n\
              ow data restore <app> [file.owdata] [--yes]\n\
+             ow data verify <app> [file.owdata]\n\
              ow data clear <app> [--yes]\n\
              \n\
              Every app has a data folder under ~/.openwork/data/<app> (OW_HOME is\n\
@@ -9245,13 +9246,17 @@ fn print_command_help(command: &str) {
              writes one portable .owdata archive with a sha256 per file; import\n\
              verifies every hash before writing and refuses to replace existing\n\
              data without --force. Backup writes a timestamped archive under\n\
-             ~/.openwork/backups; restore takes the latest. Clear and restore ask\n\
-             first unless --yes is given. See docs/data.md.\n\
+             ~/.openwork/backups; restore takes the latest. Verify is a restore\n\
+             drill for the latest backup (or a given archive): hashes are checked,\n\
+             the archive is extracted to a throwaway folder and re-hashed, and\n\
+             current data is never touched. Clear and restore ask first unless\n\
+             --yes is given. See docs/data.md.\n\
              \n\
              Examples:\n\
              ow data list\n\
              ow data export demo demo.owdata\n\
-             ow data backup demo\n"
+             ow data backup demo\n\
+             ow data verify demo\n"
         }
         "schedule" => {
             "ow schedule add <app.ow> (--every 1h | --daily 09:00 | --weekly mon 09:00 | --cron \"0 9 * * 1\") [--missed skip|run-once] [--notify never|always|success|failure] [--timeout 10m] [--yes] [-- <app arguments>]\n\
@@ -9371,7 +9376,7 @@ USAGE:\n\
   ow scan [file|folder] [--json]        Scan for likely secrets (values redacted)\n\
   ow secret <set|list|remove> <app> [NAME] Manage per-app secrets\n\
   ow trust <list|forget <app>>          Remembered permission decisions\n\
-  ow data list|export|backup|clear      Per-app data (kv, SQLite, files)\n\
+  ow data list|export|backup|verify|clear      Per-app data (kv, SQLite, files)\n\
   ow schedule add <app.ow> --daily 09:00 Run an app on a schedule (daemon)\n\
   ow schedule list|remove|run-now       Manage schedules\n\
   ow history [app] [--limit N] [--json] Recorded runs and their outcome\n\
