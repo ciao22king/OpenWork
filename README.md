@@ -553,7 +553,7 @@ Try the included examples:
 
 ## `.ow` language
 
-The complete reference is in [docs/language.md](docs/language.md): variables, types, operators, statements, functions, `try`/`catch`, input/output, files, errors, and every built-in. The standard library covers maps, JSON (`json_parse`/`json_stringify`), file writing (`write`/`append_text`), `sort`/`reverse`, `random`/`random_int`, UTC dates (`now`, `format_date`, `format_time`), per-app data (`kv_*`, `db_*`, see [docs/data.md](docs/data.md)) and an HTTP client (`http_get`/`http_post`/`http_request`, see [docs/http.md](docs/http.md)). The [web playground](docs/playground.md) runs the same language in the browser with a reduced runtime.
+The complete reference is in [docs/language.md](docs/language.md): variables, types, operators, statements, functions, `try`/`catch`, input/output, files, errors, and every built-in. The standard library covers maps, JSON (`json_parse`/`json_stringify`), CSV (`csv_parse`/`csv_stringify`), file writing (`write`/`append_text`), `sort`/`reverse`, `random`/`random_int`, UTC dates (`now`, `format_date`, `format_time`), per-app data (`kv_*`, `db_*`, see [docs/data.md](docs/data.md)) and an HTTP client (`http_get`/`http_post`/`http_request`, see [docs/http.md](docs/http.md)). The [web playground](docs/playground.md) runs the same language in the browser with a reduced runtime.
 
 A taste:
 
