@@ -1,6 +1,6 @@
 pkgbase = openwork-bin
 	pkgdesc = Build, run and discover OpenWork projects (Launcher GUI + ow CLI, binary release)
-	pkgver = 0.0.4
+	pkgver = 0.0.5
 	pkgrel = 1
 	url = https://github.com/ciao22king/OpenWork
 	arch = x86_64
@@ -21,11 +21,11 @@ pkgbase = openwork-bin
 	conflicts = openwork-launcher
 	options = !strip
 	options = !debug
-	source = OpenWork.Launcher_0.0.4_amd64.deb::https://github.com/ciao22king/OpenWork/releases/download/v0.0.4/OpenWork.Launcher_0.0.4_amd64.deb
-	source = ow-0.0.4::https://github.com/ciao22king/OpenWork/releases/download/v0.0.4/ow-linux-x64
-	source = LICENSE-0.0.4::https://raw.githubusercontent.com/ciao22king/OpenWork/v0.0.4/LICENSE
-	sha256sums = a336be55917d215fdad4c2b431bef1c12895e70a8269469706c28bd0aadbf0d3
-	sha256sums = 73063c2f654b390c22fa7d60940643d855f852a8b79cf8302485faba1b5b4775
+	source = OpenWork.Launcher_0.0.5_amd64.deb::https://github.com/ciao22king/OpenWork/releases/download/v0.0.5/OpenWork.Launcher_0.0.5_amd64.deb
+	source = ow-0.0.5::https://github.com/ciao22king/OpenWork/releases/download/v0.0.5/ow-linux-x64
+	source = LICENSE-0.0.5::https://raw.githubusercontent.com/ciao22king/OpenWork/v0.0.5/LICENSE
+	sha256sums = b3f80ea3edb793719bb8729c08e4e94e1f8560a937e28feab174fc3c7204e953
+	sha256sums = 278c1270362fab37e238609780a1171ef09ce7a8c2c14556fd3a2dcf5c6b7e32
 	sha256sums = SKIP
 
 pkgname = openwork-bin

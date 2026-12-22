@@ -1,14 +1,61 @@
-# OpenWork
+<p align="center">
+  <img src="launcher/src-tauri/icons/128x128.png" width="96" alt="OpenWork icon">
+</p>
 
-[![Get it on the VS Code Marketplace](https://img.shields.io/badge/Get%20it%20on-VS%20Code%20Marketplace-007ACC?logo=visualstudiocode&logoColor=white)](https://marketplace.visualstudio.com/items?itemName=openwork.openwork-ext)
-[![Marketplace version](https://img.shields.io/visual-studio-marketplace/v/openwork.openwork-ext?label=OpenWork%20Runner)](https://marketplace.visualstudio.com/items?itemName=openwork.openwork-ext)
-[![Marketplace installs](https://img.shields.io/visual-studio-marketplace/i/openwork.openwork-ext)](https://marketplace.visualstudio.com/items?itemName=openwork.openwork-ext)
+<h1 align="center">OpenWork</h1>
 
-OpenWork is a Rust framework and cross-platform runner for single-file `.ow`
-console applications. Build the runner for macOS, Linux, or Windows; the same
-UTF-8 `.ow` source runs on each platform.
+<p align="center"><strong>Your script. One file. Runs anywhere.</strong><br>
+Turn a small app into a single <code>.ow</code> file that runs on Windows, macOS, Linux and Android — no installer, no runtime setup for your users.</p>
 
-See [docs/install.md](docs/install.md) for install instructions.
+<p align="center">
+  <a href="https://github.com/ciao22king/OpenWork/releases/latest"><img alt="Get it on GitHub Releases" src="https://img.shields.io/badge/Get_it_on-GitHub_Releases-181717?style=for-the-badge&logo=github&logoColor=white"></a>
+  <a href="https://marketplace.visualstudio.com/items?itemName=openwork.openwork-ext"><img alt="Get it on the VS Code Marketplace" src="https://img.shields.io/badge/Get_it_on-VS_Code_Marketplace-007ACC?style=for-the-badge&logo=visualstudiocode&logoColor=white"></a>
+  <a href="https://www.instagram.com/openwork.runner/"><img alt="Follow on Instagram" src="https://img.shields.io/badge/Follow-Instagram-E4405F?style=for-the-badge&logo=instagram&logoColor=white"></a>
+</p>
+
+<p align="center">
+  <img alt="F-Droid coming soon" src="https://img.shields.io/badge/F--Droid-coming_soon-1976D2?style=for-the-badge&logo=fdroid&logoColor=white">
+  <img alt="Snap Store coming soon" src="https://img.shields.io/badge/Snap_Store-coming_soon-E95420?style=for-the-badge&logo=snapcraft&logoColor=white">
+  <img alt="Flathub coming soon" src="https://img.shields.io/badge/Flathub-coming_soon-4A86CF?style=for-the-badge&logo=flathub&logoColor=white">
+  <img alt="AUR coming soon" src="https://img.shields.io/badge/AUR_%2F_paru-coming_soon-1793D1?style=for-the-badge&logo=archlinux&logoColor=white">
+</p>
+
+<p align="center">
+  <a href="https://github.com/ciao22king/OpenWork/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/ciao22king/OpenWork?label=release"></a>
+  <a href="https://github.com/ciao22king/OpenWork/actions"><img alt="CI" src="https://img.shields.io/github/actions/workflow/status/ciao22king/OpenWork/ci.yml?label=CI"></a>
+  <a href="https://marketplace.visualstudio.com/items?itemName=openwork.openwork-ext"><img alt="Marketplace installs" src="https://img.shields.io/visual-studio-marketplace/i/openwork.openwork-ext?label=extension%20installs"></a>
+  <a href="LICENSE"><img alt="License Apache-2.0" src="https://img.shields.io/badge/license-Apache--2.0-blue"></a>
+  <a href="https://github.com/ciao22king/OpenWork/stargazers"><img alt="GitHub stars" src="https://img.shields.io/github/stars/ciao22king/OpenWork?style=social"></a>
+</p>
+
+<p align="center">
+  <img src="docs/screenshots/launcher-home.png" width="720" alt="OpenWork Launcher home screen">
+</p>
+
+## Why OpenWork?
+
+- **One file, everywhere** — a single UTF-8 `.ow` source runs on Windows, macOS, Linux and Android with the `ow` runner or the Launcher GUI.
+- **19 languages, one wrapper** — wrap existing Python, JavaScript, Go, Rust and more projects into a single shareable file.
+- **Batteries included** — stdlib (JSON, CSV, HTTP, SQLite/KV), modules/imports, test runner, REPL, watch mode and a web playground.
+- **Trust built in** — permission manifest, per-hash consent, secret vault and `ow scan` before anything runs.
+- **Real tooling** — VS Code extension + `ow lsp` language server: diagnostics, completion, go-to-definition, formatting.
+- **Self-updating** — Launcher and apps update themselves from GitHub releases, with rollback if a check fails.
+
+## Quick start
+
+Download the Launcher or the `ow` CLI for your system from the
+[latest release](https://github.com/ciao22king/OpenWork/releases/latest),
+then:
+
+```sh
+ow new hello.ow       # create a single-file app
+ow run hello.ow       # run it
+ow compile ./my-project  # wrap a project into one file
+```
+
+See [docs/install.md](docs/install.md) for install instructions per platform.
+
+> ⭐ If OpenWork saves you a setup headache, a star helps other people find it.
 
 ## Workspace layout
 
