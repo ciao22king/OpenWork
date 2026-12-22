@@ -1255,7 +1255,8 @@ function updateStatusCardHtml(): string {
   const checking = updateBusy === "check";
   const installing = updateBusy === "install";
   const kind = updateKind();
-  const fromStore = kind === "fdroid";
+  const updatesManaged = updateStatus?.updatesDisabled === true;
+  const fromStore = kind === "fdroid" || updatesManaged;
   const statusState: "ok" | "warn" | "missing" | "neutral" = updateError
     ? "missing"
     : updateStatus?.available
@@ -1269,8 +1270,10 @@ function updateStatusCardHtml(): string {
       ? t("Updating...", "Aggiornamento...")
       : updateError
         ? t("Check failed", "Controllo non riuscito")
-        : updateStatus?.available
-          ? t("Update available", "Aggiornamento disponibile")
+        : updatesManaged
+          ? t("Managed by package manager", "Gestiti dal package manager")
+          : updateStatus?.available
+            ? t("Update available", "Aggiornamento disponibile")
           : updateStatus
             ? t("Up to date", "Aggiornato")
             : t("Not checked", "Non controllato");
@@ -1331,7 +1334,14 @@ function updateStatusCardHtml(): string {
       </label>
     </div>`
     }
-    <p class="update-hint">${escapeHtml(updatePlatformNote(kind))}</p>
+    <p class="update-hint">${escapeHtml(
+      updatesManaged
+        ? t(
+            "Updates are managed by your package manager. OpenWork Launcher, the ow CLI and the framework update together with the package.",
+            "Gli aggiornamenti sono gestiti dal tuo package manager. OpenWork Launcher, la CLI ow e il framework si aggiornano insieme al pacchetto.",
+          )
+        : updatePlatformNote(kind),
+    )}</p>
     ${error}
     ${result}
     ${notes}
@@ -2873,7 +2883,7 @@ async function checkUpdates(auto = false): Promise<void> {
   }
   updateBusy = null;
   renderApp();
-  if (auto && state.autoUpdate && updateStatus?.available && updateStatus?.installKind !== "fdroid") {
+  if (auto && state.autoUpdate && updateStatus?.available && !updateStatus?.updatesDisabled && updateStatus?.installKind !== "fdroid") {
     await installUpdate(true);
   }
 }

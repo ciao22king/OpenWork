@@ -230,6 +230,7 @@ export interface UpdateStatus {
   cliAssetName: string | null;
   cliAssetUrl: string | null;
   installKind: string;
+  updatesDisabled: boolean;
   actionHint: string;
   message: string;
   error: string | null;

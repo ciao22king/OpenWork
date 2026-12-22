@@ -642,6 +642,7 @@ function mockCheckUpdates(): Promise<UpdateStatus> {
     cliAssetName: "ow-linux-x64",
     cliAssetUrl: null,
     installKind: "deb",
+    updatesDisabled: false,
     actionHint: "The new .deb package is downloaded and installed. Linux Mint may ask for your password.",
     message: "OpenWork is up to date.",
     error: null,
