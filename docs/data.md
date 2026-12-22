@@ -124,6 +124,7 @@ ow data export <app> <file.owdata>
 ow data import <app> <file.owdata> [--force]
 ow data backup <app>
 ow data restore <app> [file.owdata] [--yes]
+ow data verify <app> [file.owdata]
 ow data clear <app> [--yes]
 ```
 
@@ -138,6 +139,14 @@ and swaps it in, and refuses to replace existing data without
 `~/.openwork/backups/`; restore takes the latest (or a given file)
 and asks first unless `--yes`. Clear deletes the folder, also asking
 first unless `--yes`. Limits: 10,000 files, 512 MB per archive.
+
+`ow data verify <app>` is a restore drill for the latest backup (or
+for a given archive): it checks every path and SHA-256, extracts the
+archive into a throwaway folder, re-reads and re-hashes what landed
+on disk, and removes the staging folder. Current data is never
+touched, so a backup you have never tested stops being a hope: run
+`verify` after `backup`, or on a schedule, and a damaged archive
+fails loudly with the entry that does not match.
 
 ## Declared arguments
 

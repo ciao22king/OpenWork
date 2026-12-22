@@ -397,6 +397,30 @@ print json_parse(json_stringify(data)) == data
 Invalid JSON is a runtime error whose message gives the line and column
 inside the JSON text. Input is limited to 10 MB and 128 levels of nesting.
 
+## CSV
+
+`csv_parse(text)` reads CSV (RFC 4180: quoted fields, doubled quotes,
+newlines inside quotes, `\n` or `\r\n` rows) into a list of rows, each a
+list of texts. With `{"headers": true}` the first row names the columns
+and each later row becomes a map; a short row is padded with empty
+texts, a long row is an error. `{"delimiter": ";"}` picks another
+one-character delimiter (European spreadsheets, or `"\t"` for TSV).
+Fields are always texts: turn numbers with `num()` when you need them.
+
+`csv_stringify(rows)` writes CSV back, quoting fields that need it and
+ending every row with a newline. Rows are lists of scalars (text,
+numbers, booleans, `null` as an empty field) or maps: for maps the
+first row's keys become the header line, a missing key is an empty
+field and an unknown key is an error. The same `delimiter` option
+applies.
+
+```ow
+let people = csv_parse("name;age\nAda;41\nBo;7\n", {"delimiter": ";", "headers": true})
+print people[0]["name"]
+print num(people[1]["age"]) + 1
+print csv_stringify(people)
+```
+
 ## try and catch
 
 `try { ... } catch name { ... }` runs the first block. If a runtime error occurs, it runs the second block with `name` bound to the error message (a text). Syntax errors are not caught.
@@ -505,6 +529,13 @@ try {
 | --- | --- | --- | --- |
 | `json_parse(text)` | text | the value the JSON describes | invalid JSON, input above 10 MB, nesting above 128 |
 | `json_stringify(value)` / `json_stringify(value, pretty)` | value, optional boolean | JSON text; `pretty` indents with two spaces | second argument is not a boolean |
+
+### CSV
+
+| Name | Arguments | Returns | Error |
+| --- | --- | --- | --- |
+| `csv_parse(text)` / `csv_parse(text, options)` | text, optional options map (`delimiter`, `headers`) | list of rows (lists of texts), or list of maps with `headers` | unclosed quote, text after a closing quote, bad delimiter, duplicate/empty header, row longer than the header, input above 10 MB |
+| `csv_stringify(rows)` / `csv_stringify(rows, options)` | list of lists or list of maps, optional options map (`delimiter`) | CSV text, one newline-terminated row per line | mixed row kinds, non-scalar field, key the first map does not have, bad delimiter |
 
 ### Numbers
 
