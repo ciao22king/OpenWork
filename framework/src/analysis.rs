@@ -350,6 +350,8 @@ pub(crate) const BUILTINS: &[BuiltinInfo] = &[
     BuiltinInfo { name: "merge", signature: "merge(a, b)", detail: "A new map with both; on a shared key, b wins.", category: "Maps" },
     BuiltinInfo { name: "json_parse", signature: "json_parse(text)", detail: "The value the JSON describes: objects become maps, arrays become lists.", category: "JSON" },
     BuiltinInfo { name: "json_stringify", signature: "json_stringify(value, pretty?)", detail: "JSON text; pretty indents with two spaces.", category: "JSON" },
+    BuiltinInfo { name: "csv_parse", signature: "csv_parse(text, options?)", detail: "Rows of a CSV text as lists of texts; options: delimiter (one character), headers (true returns maps).", category: "CSV" },
+    BuiltinInfo { name: "csv_stringify", signature: "csv_stringify(rows, options?)", detail: "CSV text from a list of lists or a list of maps (first map keys become the header). Option: delimiter.", category: "CSV" },
     BuiltinInfo { name: "abs", signature: "abs(number)", detail: "Absolute value.", category: "Numbers" },
     BuiltinInfo { name: "sqrt", signature: "sqrt(number)", detail: "Square root; an error for a negative number.", category: "Numbers" },
     BuiltinInfo { name: "pow", signature: "pow(base, exponent)", detail: "Base raised to the exponent.", category: "Numbers" },
@@ -531,7 +533,7 @@ mod tests {
 
     #[test]
     fn builtin_and_keyword_tables_are_complete() {
-        assert_eq!(builtins().len(), 71);
+        assert_eq!(builtins().len(), 73);
         assert_eq!(keywords().len(), 22);
         assert_eq!(
             builtin_info("http_get").map(|entry| entry.category),

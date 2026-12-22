@@ -6,6 +6,7 @@ use std::io::{BufRead, Write};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
+use crate::csv;
 use crate::data;
 use crate::http;
 use crate::json;
@@ -1920,6 +1921,26 @@ impl<W: Write> Engine<'_, '_, W> {
                     false
                 };
                 json::stringify(&value, pretty, line).map(Value::String)
+            }
+            "csv_parse" => {
+                let text = self.text_argument(&arguments[0], line, name)?;
+                let options = if arguments.len() == 2 {
+                    let value = self.evaluate(&arguments[1])?;
+                    csv::options(Some(&value), line, name)?
+                } else {
+                    csv::options(None, line, name)?
+                };
+                csv::parse(&text, &options, line)
+            }
+            "csv_stringify" => {
+                let rows = self.evaluate(&arguments[0])?;
+                let options = if arguments.len() == 2 {
+                    let value = self.evaluate(&arguments[1])?;
+                    csv::options(Some(&value), line, name)?
+                } else {
+                    csv::options(None, line, name)?
+                };
+                csv::stringify(&rows, &options, line).map(Value::String)
             }
             "http_get" | "http_post" | "http_request" => {
                 self.http_call(name, arguments, line)

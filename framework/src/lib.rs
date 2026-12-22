@@ -8,6 +8,7 @@
 // off for them, and the runner binary is not covered here.
 
 mod analysis;
+mod csv;
 mod data;
 // The http built-ins are a clear error on wasm32 (no sockets, no
 // curl in the browser); the module still compiles there so the
@@ -1915,6 +1916,43 @@ print json_parse("{\"a\": 1, \"a\": 2}")
             run_output("try { print json_parse(\"nope\") } catch e { print e }\n")
                 .contains("json_parse")
         );
+    }
+
+    #[test]
+    fn csv_round_trips_with_headers_and_delimiters() {
+        let source = r#"
+let rows = csv_parse("name;age\nAda;41\n\"Bo, Jr.\";7\n", {"delimiter": ";", "headers": true})
+print rows[0]["name"]
+print rows[1]["name"]
+print num(rows[1]["age"]) + 1
+print csv_stringify(rows)
+print csv_parse(csv_stringify([["a,b", "c"], ["d", "e\"f"]]))[1][1]
+print csv_parse("")
+print len(csv_parse("a,b\r\n1,2\r\n"))
+"#;
+        assert_eq!(
+            run_output(source),
+            "Ada\nBo, Jr.\n8\nname,age\nAda,41\n\"Bo, Jr.\",7\n\ne\"f\n[]\n2\n"
+        );
+        // A user function may still replace the built-in name.
+        assert_eq!(
+            run_output("fn csv_parse(text) { return \"shadowed\" }\nprint csv_parse(\"a\")\n"),
+            "shadowed\n"
+        );
+        for bad in [
+            "print csv_parse(\"\\\"open\")\n",
+            "print csv_parse(\"a\", {\"delimiter\": \";;\"})\n",
+            "print csv_parse(\"a\", {\"sep\": \";\"})\n",
+            "print csv_stringify([[1], {\"a\": 2}])\n",
+            "print csv_stringify([[[1]]])\n",
+        ] {
+            let error = error_of(bad);
+            assert!(
+                error.message.contains("csv_"),
+                "{bad} gave: {}",
+                error.message
+            );
+        }
     }
 
     #[test]

@@ -1554,9 +1554,8 @@ fn builtin_arity(name: &str, count: usize) -> Option<(&'static str, bool)> {
         "os" | "home" | "sep" | "cwd" | "random" | "now" | "assets" | "args" | "data_dir" => {
             ("0 arguments", count == 0)
         }
-        "split" | "json_stringify" | "assert" | "kv_get" | "db_query" | "db_exec" | "http_get" => {
-            ("1 or 2 arguments", count == 1 || count == 2)
-        }
+        "split" | "json_stringify" | "csv_parse" | "csv_stringify" | "assert" | "kv_get"
+        | "db_query" | "db_exec" | "http_get" => ("1 or 2 arguments", count == 1 || count == 2),
         "http_post" | "http_request" => ("2 or 3 arguments", count == 2 || count == 3),
         "kv_set" => ("2 arguments", count == 2),
         "assert_eq" | "assert_ne" | "assert_snapshot" => {
