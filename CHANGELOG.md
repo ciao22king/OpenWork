@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Public feature status matrix (`docs/status.md`): beta, preview, local, inactive and CLI-only features with honest limits.
 - Launcher OWToO view: translate a declared subset of 19 languages to `.ow` from pasted code or a chosen file, with coverage, unsupported lines, source map, save, and quarantine run.
 
 ## 0.1.0 - 2026-12-22

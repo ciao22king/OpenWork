@@ -22,3 +22,4 @@
 - [Identity](identity.md) — publisher keys, in-file signing, rotation, trusted publishers, revocation
 - [OWToO](owtoo.md) — translate declared subsets of all 19 languages to `.ow`
 - [Platform status](platform.md) — roadmap phases and declared limits
+- [Feature status matrix](status.md) — stable, beta, preview, local, inactive, CLI-only
