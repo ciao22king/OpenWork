@@ -116,7 +116,10 @@ jobs:
           fi
           echo "APK: $apk"
           "$aapt2" dump badging "$apk" > /tmp/badging.txt
-          grep -q "^package: name='dev.openwork.launcher' versionCode='5' versionName='0.0.5'" /tmp/badging.txt
+          gradle=launcher/src-tauri/gen/android/app/build.gradle.kts
+          version=$(sed -n 's/.*versionName = "\([^"]*\)".*/\1/p' "$gradle" | head -1)
+          version_code=$(sed -n 's/.*versionCode = \([0-9]*\).*/\1/p' "$gradle" | head -1)
+          grep -q "^package: name='dev.openwork.launcher' versionCode='${version_code}' versionName='${version}'" /tmp/badging.txt
           grep -q "^minSdkVersion:'24'" /tmp/badging.txt
           grep -q "^targetSdkVersion:'37'" /tmp/badging.txt
 
