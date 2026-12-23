@@ -10,6 +10,7 @@ Turn a small app into a single <code>.ow</code> file that runs on Windows, macOS
 <p align="center">
   <a href="https://github.com/ciao22king/OpenWork/releases/latest"><img alt="Get it on GitHub Releases" src="https://img.shields.io/badge/Get_it_on-GitHub_Releases-181717?style=for-the-badge&logo=github&logoColor=white"></a>
   <a href="https://marketplace.visualstudio.com/items?itemName=openwork.openwork-ext"><img alt="Get it on the VS Code Marketplace" src="https://img.shields.io/badge/Get_it_on-VS_Code_Marketplace-007ACC?style=for-the-badge&logo=visualstudiocode&logoColor=white"></a>
+  <a href="https://www.reddit.com/r/OpenWorkRunner/"><img alt="Join r/OpenWorkRunner" src="https://img.shields.io/badge/Join-r%2FOpenWorkRunner-FF4500?style=for-the-badge&logo=reddit&logoColor=white"></a>
   <a href="https://www.instagram.com/openwork.runner/"><img alt="Follow on Instagram" src="https://img.shields.io/badge/Follow-Instagram-E4405F?style=for-the-badge&logo=instagram&logoColor=white"></a>
 </p>
 
