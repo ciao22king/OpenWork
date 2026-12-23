@@ -12,8 +12,8 @@ i = 0
 for j in range(1, 4):
     i += 1
 if total > 10:
-    print("big")
-    print(total)
+    print(f"big")
+    print(f"{total}")
 else:
     print("small")
 print(add(total, i))

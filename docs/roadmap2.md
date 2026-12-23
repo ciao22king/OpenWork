@@ -79,9 +79,7 @@ losing semantic honesty.
   (`examples/owtoo-corpus/`), not real-world projects, and not yet run
   in CI.
 - Writing the seed corpus exposed gaps the corpus routes around,
-  including three silent mistranslations that report 100% coverage:
-  Python f-strings, Ruby `#{...}` interpolation and Python `//` are
-  copied verbatim into invalid or wrong `.ow`. Go list literals,
+  Python f-strings and Ruby `#{...}` now translate, Python `//` blocks. Go list literals,
   Go condition-only `for` and Go statement `i++` block instead.
   The full list with repro lines is in the corpus README.
 - Numeric model differences (integer division, overflow, float
@@ -90,7 +88,7 @@ losing semantic honesty.
 
 **Next verifiable steps**
 
-- [ ] Block or correctly translate the three silent mistranslations;
+- [x] Block or correctly translate the three silent mistranslations;
       acceptance: each repro either exits 1 with the line named, or
       produces `.ow` whose output matches the original, with a
       regression test in `runner/src/owtoo.rs`.

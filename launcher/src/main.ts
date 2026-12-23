@@ -61,7 +61,7 @@ type ProjectAction = "compile" | "package" | "run" | "check" | "verify" | "info"
 type IconName = string;
 type OnboardingStep = 0 | 1 | 2;
 
-const APP_VERSION = "0.1.0";
+const APP_VERSION = "0.1.1";
 
 const DEFAULT_STATE: LauncherState = {
   theme: "light",

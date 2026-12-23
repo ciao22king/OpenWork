@@ -2034,6 +2034,144 @@ fn take_balanced_bracket(chars: &[char], start: usize) -> Option<(String, usize)
 /// references, paths...). String-literal-anchored concatenation wraps the
 /// other operands in `str(...)`, because `.ow` `+` refuses mixed types
 /// where Java/C#/JS would coerce.
+///
+/// Python f-strings `f"hi {name}"` and Ruby interpolation
+/// `"hi #{name}"` become `.ow` `"hi ${name}"`, anywhere in an
+/// expression. Format specs/conversions (`{x:.2f}`, `{x!r}`), Ruby
+/// `#@var`/`#$var`, and nested quotes block instead of mistranslating.
+fn convert_python_ruby_interpolation(
+    lang: SourceLang,
+    expr: &str,
+    string_vars: &BTreeSet<String>,
+    module_name: Option<&str>,
+) -> Option<String> {
+    if !matches!(lang, SourceLang::Python | SourceLang::Ruby) {
+        return Some(expr.to_owned());
+    }
+    let chars: Vec<char> = expr.chars().collect();
+    let mut out = String::new();
+    let mut i = 0;
+    while i < chars.len() {
+        let ch = chars[i];
+        // Python f-string prefix (also F, rf/fr block: raw escapes differ).
+        if lang == SourceLang::Python
+            && (ch == 'f' || ch == 'F')
+            && matches!(chars.get(i + 1), Some('"') | Some('\''))
+            && !chars
+                .get(i.wrapping_sub(1))
+                .is_some_and(|c| c.is_alphanumeric() || *c == '_')
+        {
+            let quote = chars[i + 1];
+            out.push('"');
+            i += 2;
+            let mut closed = false;
+            while i < chars.len() {
+                let c = chars[i];
+                if c == quote {
+                    out.push('"');
+                    i += 1;
+                    closed = true;
+                    break;
+                }
+                if c == '"' && quote == '\'' {
+                    return None;
+                }
+                if c == '{' && chars.get(i + 1) == Some(&'{') {
+                    out.push('{');
+                    i += 2;
+                    continue;
+                }
+                if c == '}' && chars.get(i + 1) == Some(&'}') {
+                    out.push('}');
+                    i += 2;
+                    continue;
+                }
+                if c == '{' {
+                    let (inner, used) = take_balanced(&chars, i)?;
+                    let inner = inner.trim();
+                    // Format spec, conversion, debug `=` are outside subset.
+                    if inner.is_empty()
+                        || inner.contains(':')
+                        || inner.contains('!')
+                        || inner.ends_with('=')
+                    {
+                        return None;
+                    }
+                    let converted = convert_expr_with(lang, inner, string_vars, module_name)?;
+                    out.push_str(&format!("${{{converted}}}"));
+                    i += used;
+                    continue;
+                }
+                if c == '}' {
+                    return None;
+                }
+                out.push(c);
+                i += 1;
+            }
+            if !closed {
+                return None;
+            }
+            continue;
+        }
+        // Raw/bytes prefixes are outside the subset.
+        if lang == SourceLang::Python
+            && matches!(ch, 'r' | 'R' | 'b' | 'B')
+            && matches!(chars.get(i + 1), Some('"') | Some('\''))
+            && !chars
+                .get(i.wrapping_sub(1))
+                .is_some_and(|c| c.is_alphanumeric() || *c == '_')
+        {
+            return None;
+        }
+        if ch == '"' || ch == '\'' {
+            let quote = ch;
+            out.push(ch);
+            i += 1;
+            let mut closed = false;
+            while i < chars.len() {
+                let c = chars[i];
+                if c == quote {
+                    out.push(c);
+                    i += 1;
+                    closed = true;
+                    break;
+                }
+                if c == '\\' {
+                    out.push(c);
+                    if let Some(n) = chars.get(i + 1) {
+                        out.push(*n);
+                    }
+                    i += 2;
+                    continue;
+                }
+                if lang == SourceLang::Ruby && quote == '"' && c == '#' {
+                    match chars.get(i + 1) {
+                        Some('{') => {
+                            let (inner, used) = take_balanced(&chars, i + 1)?;
+                            let converted =
+                                convert_expr_with(lang, inner.trim(), string_vars, module_name)?;
+                            out.push_str(&format!("${{{converted}}}"));
+                            i += used + 1;
+                            continue;
+                        }
+                        Some('@') | Some('$') => return None,
+                        _ => {}
+                    }
+                }
+                out.push(c);
+                i += 1;
+            }
+            if !closed {
+                return None;
+            }
+            continue;
+        }
+        out.push(ch);
+        i += 1;
+    }
+    Some(out)
+}
+
 fn convert_expr(lang: SourceLang, expr: &str) -> Option<String> {
     convert_expr_with(lang, expr, &BTreeSet::new(), None)
 }
@@ -2048,6 +2186,7 @@ fn convert_expr_with(
     if out.is_empty() {
         return None;
     }
+    out = convert_python_ruby_interpolation(lang, &out, string_vars, module_name)?;
     out = convert_interpolated(lang, &out)?;
     out = convert_string_interpolation(lang, &out, string_vars, module_name)?;
     out = convert_single_quotes(&out)?;
@@ -2087,6 +2226,9 @@ fn convert_expr_with(
 
     // Reject what is left outside the subset, looking past string literals.
     let bare = strip_strings(&out);
+    if lang == SourceLang::Python && bare.contains("//") {
+        return None; // floor division: .ow has no floor builtin, do not fake it
+    }
     if bare.contains(';') {
         return None;
     }
@@ -7238,6 +7380,40 @@ mod tests {
         assert!(out.contains("} else if n == 2 {"), "{out}");
         assert!(out.contains("} else {"), "{out}");
         assert_eq!(out.matches('{').count(), out.matches('}').count(), "{out}");
+    }
+
+    #[test]
+    fn python_fstring_and_ruby_interpolation_translate() {
+        let (out, _) = clean(
+            SourceLang::Python,
+            "name = \"Ada\"\nn = 3\nprint(f\"hi {name}, {n + 1}\")\nprint(f'{{literal}} {name}')\n",
+        );
+        assert!(out.contains("print \"hi ${name}, ${n + 1}\""), "{out}");
+        assert_eq!(run_ow(&out), "hi Ada, 4\n{literal} Ada\n");
+        let (out, _) = clean(
+            SourceLang::Ruby,
+            "name = \"Ada\"\nn = 3\nputs \"hi #{name}, #{n + 1}\"\nputs 'no #{name}'\n",
+        );
+        assert!(out.contains("print \"hi ${name}, ${n + 1}\""), "{out}");
+        assert_eq!(run_ow(&out), "hi Ada, 4\nno #{name}\n");
+    }
+
+    #[test]
+    fn python_floor_division_and_format_specs_block() {
+        for src in [
+            "x = 7 // 2\nprint(x)\n",
+            "x = 1.5\nprint(f\"{x:.2f}\")\n",
+            "x = 1\nprint(f\"{x!r}\")\n",
+        ] {
+            let (_, report) = translate(SourceLang::Python, src);
+            assert!(!report.unsupported.is_empty(), "{src} must block");
+            assert!(
+                report.coverage_percent() < 100.0,
+                "{src} coverage must be honest"
+            );
+        }
+        let (_, report) = translate(SourceLang::Ruby, "puts \"#{@name}\"\n");
+        assert!(!report.unsupported.is_empty());
     }
 
     #[test]

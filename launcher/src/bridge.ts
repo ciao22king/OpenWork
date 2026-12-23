@@ -170,7 +170,7 @@ function mockSystemStatus(defaultLanguage: string): Promise<SystemStatus> {
     rootSuPath: null,
     rootDetail: "Root is not needed on this system.",
     owPath: "/home/demo/.local/bin/ow",
-    owVersion: "ow 0.1.0 (build 1)",
+    owVersion: "ow 0.1.1 (build 1)",
     cliInstalled: true,
     runtime: {
       found,
@@ -182,7 +182,7 @@ function mockSystemStatus(defaultLanguage: string): Promise<SystemStatus> {
     framework: {
       installed: true,
       sourcePath: "/home/demo/OpenWork/framework",
-      version: "0.1.0",
+      version: "0.1.1",
     },
     repoPath: "/home/demo/OpenWork",
   });
@@ -592,7 +592,7 @@ async function mockRunOw(args: RunOwArgs): Promise<CommandResult> {
     return { code: 0, success: true };
   }
   if (args.command === "update-check") {
-    await mockStreamLines(args.taskId, [[160, "stdout", "OpenWork is up to date (0.1.0)."]]);
+    await mockStreamLines(args.taskId, [[160, "stdout", "OpenWork is up to date (0.1.1)."]]);
     return { code: 0, success: true };
   }
   if (args.command === "clean") {
@@ -607,8 +607,8 @@ async function mockRunInstall(args: RunInstallArgs): Promise<CommandResult> {
   if (args.component === "cli") {
     await mockStreamLines(args.taskId, [
       [200, "stdout", "Building the release runner..."],
-      [400, "stdout", "Compiling openwork-framework v0.1.0"],
-      [400, "stdout", "Compiling openwork-runner v0.1.0"],
+      [400, "stdout", "Compiling openwork-framework v0.1.1"],
+      [400, "stdout", "Compiling openwork-runner v0.1.1"],
       [300, "stdout", "Installed /home/demo/.local/bin/ow"],
     ]);
     return { code: 0, success: true };
@@ -623,7 +623,7 @@ async function mockRunInstall(args: RunInstallArgs): Promise<CommandResult> {
     return { code: 0, success: true };
   }
   await mockStreamLines(args.taskId, [
-    [200, "stdout", "Compiling openwork-framework v0.1.0"],
+    [200, "stdout", "Compiling openwork-framework v0.1.1"],
     [400, "stdout", "Finished release profile"],
   ]);
   return { code: 0, success: true };
@@ -631,13 +631,13 @@ async function mockRunInstall(args: RunInstallArgs): Promise<CommandResult> {
 
 function mockCheckUpdates(): Promise<UpdateStatus> {
   return Promise.resolve({
-    currentVersion: "0.1.0",
-    cliVersion: "0.1.0",
-    latestVersion: "0.1.0",
+    currentVersion: "0.1.1",
+    cliVersion: "0.1.1",
+    latestVersion: "0.1.1",
     available: false,
     appUpdateAvailable: false,
     cliUpdateAvailable: false,
-    releaseUrl: "https://github.com/ciao22king/OpenWork/releases/tag/v0.1.0",
+    releaseUrl: "https://github.com/ciao22king/OpenWork/releases/tag/v0.1.1",
     publishedAt: "2026-12-19T10:00:00Z",
     notes: "Automatic updates and exact package install hints.",
     assetName: null,
@@ -661,13 +661,13 @@ async function mockInstallUpdate(taskId: string): Promise<UpdateResult> {
   ]);
   return {
     success: true,
-    installedVersion: "0.1.0",
+    installedVersion: "0.1.1",
     appUpdated: false,
     cliUpdated: false,
     frameworkUpdated: false,
     needsConfirmation: false,
     message: "OpenWork is up to date.",
-    detail: "Version 0.1.0 is the latest release.",
+    detail: "Version 0.1.1 is the latest release.",
   };
 }
 

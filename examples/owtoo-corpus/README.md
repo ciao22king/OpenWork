@@ -37,17 +37,7 @@ natural form and this list should shrink.
   (`03-gcd` uses a guard loop instead of `while a != b`).
 - **Go `i++` as a statement blocks** ("multi-line construct");
   `i += 1` is used instead.
-- **Python f-strings are copied verbatim**: `print(f"big {total}")`
-  reports 100% coverage but emits invalid `.ow`. Until fixed or
-  blocked, the corpus prints label and value on separate lines.
-- **Ruby interpolation is copied verbatim**: `puts "big #{total}"`
-  reports 100% coverage but prints the literal `#{total}`. Same
-  workaround as Python.
-- **Python floor division is copied verbatim**: `n = n // 2` reports
-  100% coverage but emits invalid `.ow`, so `03-gcd` avoids division.
-
-The last three are the dangerous kind: coverage says 100% while the
-output is wrong. Blocking them is worth more than translating them.
+- Python f-strings and Ruby `#{...}` interpolation now translate to `.ow` `${...}` (format specs/conversions block); Python `//` blocks with honest coverage instead of being copied verbatim.
 
 ## Growing the corpus
 

@@ -1,6 +1,8 @@
 # Changelog
 
-## Unreleased
+## 0.1.1 - 2026-12-23
+
+- OWToO honesty fix: Python f-strings and Ruby `#{...}` interpolation translate to `.ow` `${...}`; Python floor division `//` and f-string format specs/conversions block with honest coverage instead of silent mistranslation. Regression tests and corpus updated.
 
 - Roadmap 2 slices: Launcher accessibility/diagnostics and performance budgets, local CRDT/policy-gate/offline-bundle primitives, OWToO regression corpus, and per-phase status docs.
 

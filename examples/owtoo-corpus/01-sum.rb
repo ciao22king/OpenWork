@@ -17,7 +17,7 @@ for j in 1..3
 end
 if total > 10
   puts "big"
-  puts total
+  puts "#{total}"
 else
   puts "small"
 end
