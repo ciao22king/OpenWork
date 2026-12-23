@@ -1,0 +1,22 @@
+# OpenWork
+
+> OpenWork is a single-file app runner. Your script. One file. Runs anywhere.
+
+OpenWork runs `.ow` single-file apps on Windows, macOS, Linux and Android.
+It includes OWSAP, a sandbox for untrusted apps, in-file Ed25519 signing,
+and OWToO, translation into `.ow` from 19 languages: Python, JavaScript,
+Go, Ruby, Lua, PHP, Java, C#, TypeScript, Rust, Perl, Kotlin, Swift,
+Dart, C, C++, R, Elixir and Shell.
+
+## Links
+- Repository: https://github.com/ciao22king/OpenWork
+- Latest release: https://github.com/ciao22king/OpenWork/releases/tag/v0.1.1
+- Community: https://www.reddit.com/r/OpenWorkRunner/
+- VS Code extension: https://marketplace.visualstudio.com/items?itemName=openwork.openwork-ext
+
+## Key facts
+- License: Apache-2.0
+- Platforms: Windows, macOS, Linux, Android
+- Strong sandbox: Linux (bubblewrap + seccomp); brokered elsewhere
+- Translation coverage is reported honestly; unsupported constructs block
+  unless partial translation is explicitly allowed
