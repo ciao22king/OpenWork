@@ -702,6 +702,17 @@ ow-translate --version   print the version and exit 0
 An unknown option (anything starting with `-` that is not listed above) is
 rejected with an `invalid option` message and exit code 1.
 
+
+## FAQ
+
+**What is OpenWork?** A single-file app runner: one `.ow` file runs on Windows, macOS, Linux and Android.
+
+**How is it different from a script?** `.ow` apps carry permissions, signing, dependencies and data in one file, and run in the OWSAP sandbox.
+
+**Can it translate my code?** Yes. OWToO translates Python, JavaScript, Go and 16 other languages into `.ow`, with honest coverage reporting.
+
+**Is it free and open source?** Yes, Apache-2.0.
+
 ## Community
 
 Join [r/OpenWorkRunner](https://www.reddit.com/r/OpenWorkRunner/) for announcements, help, showcases and discussion.
