@@ -10,6 +10,12 @@ import {
 } from "./argsForm";
 import { LANGUAGES, languageLabel, setUiLang, t } from "./i18n";
 import {
+  accessibilityPrefs,
+  CACHE_BUDGET_BYTES,
+  diagnosticSummary,
+  onboardingProgress,
+} from "./diagnostics";
+import {
   brandMark,
   icon,
   illustrationDrop,
@@ -348,6 +354,10 @@ async function copyLog(sink: LogSink): Promise<void> {
 function applyTheme(): void {
   document.documentElement.dataset.theme = state.theme;
   document.documentElement.lang = state.language === "it" ? "it" : "en";
+  const prefs = accessibilityPrefs();
+  document.documentElement.dataset.reducedMotion = String(prefs.reducedMotion);
+  document.documentElement.dataset.contrastMore = String(prefs.contrastMore);
+  document.documentElement.dataset.forcedColors = String(prefs.forcedColors);
 }
 
 function persist(): void {
@@ -1181,6 +1191,12 @@ function environmentViewHtml(): string {
             ? `<p class="field-hint">${escapeHtml(t("On Android, language tools install inside Termux with pkg install. .ow apps run with the bundled ow CLI.", "Su Android, gli strumenti dei linguaggi si installano in Termux con pkg install. Le app .ow funzionano con la CLI ow inclusa."))}</p>`
             : ""
         }
+        <p class="field-hint">${escapeHtml(
+          t(
+            `Cache budget: ${formatBytes(CACHE_BUDGET_BYTES)}. ow doctor reports the current cache size; ow clean --dry-run lists what ow clean would remove. Nothing is deleted without you running it.`,
+            `Budget cache: ${formatBytes(CACHE_BUDGET_BYTES)}. ow doctor riporta la dimensione attuale della cache; ow clean --dry-run elenca cosa rimuoverebbe ow clean. Niente viene cancellato senza che tu lo esegua.`,
+          ),
+        )}</p>
       </section>
       <section class="card">
         <div class="card-head">
@@ -2569,6 +2585,26 @@ function onboardingHtml(): string {
   const env = envSummaryLine();
   const missing = status ? status.runtime.languages.filter((item) => item.status === "missing").slice(0, 4) : [];
   const steps = [t("Welcome", "Benvenuto"), t("Environment", "Ambiente"), t("Projects folder", "Cartella progetti")];
+  const progress = onboardingProgress(onboardingStep, steps.length);
+  const diagnostic = diagnosticSummary({
+    checked: status !== null,
+    cliInstalled: status?.cliInstalled ?? false,
+    missingTools: status ? status.runtime.languages.filter((item) => item.status === "missing").length : 0,
+    projectsDir: state.projectsDir,
+  });
+  const diagnosticText =
+    diagnostic.code === "checking"
+      ? t("Diagnostics: checking your setup...", "Diagnostica: controllo della configurazione...")
+      : diagnostic.code === "cli-missing"
+        ? t("Diagnostics: install the ow CLI to continue; everything else can wait.", "Diagnostica: installa la CLI ow per continuare; il resto può aspettare.")
+        : diagnostic.code === "tools-missing"
+          ? t(
+              `Diagnostics: ready to start, ${diagnostic.missingTools} optional tool(s) missing. You can install them later in Environment.`,
+              `Diagnostica: pronto per iniziare, ${diagnostic.missingTools} strumento/i opzionale/i mancante/i. Puoi installarli dopo in Ambiente.`,
+            )
+          : diagnostic.code === "no-projects-folder"
+            ? t("Diagnostics: tools ready; choose a projects folder in the last step.", "Diagnostica: strumenti pronti; scegli una cartella progetti nell'ultimo passaggio.")
+            : t("Diagnostics: everything is ready.", "Diagnostica: tutto pronto.");
   const body =
     onboardingStep === 0
       ? `<div class="onboard-art">${illustrationWelcome()}</div>
@@ -2586,6 +2622,7 @@ function onboardingHtml(): string {
         ? `<div class="onboard-art small">${illustrationHelp()}</div>
            <h2>${t("Let's check your tools", "Controlliamo i tuoi strumenti")}</h2>
            <p>${escapeHtml(env.text)}</p>
+           <p class="field-hint" role="status">${escapeHtml(diagnosticText)}</p>
            ${!status?.cliInstalled ? `<div class="notice warn"><div class="notice-text"><strong>${t("The ow CLI is missing", "La CLI ow manca")}</strong><p>${t("Install it now and the Launcher will use it right away.", "Installala ora e la app la userà subito.")}</p></div><button class="btn primary small" data-action="install" data-component="cli">${icon("install")} ${t("Install ow CLI", "Installa CLI ow")}</button></div>` : ""}
            ${
              missing.length > 0
@@ -2624,8 +2661,8 @@ function onboardingHtml(): string {
         </div>
         <button class="link-btn" data-action="onboarding-skip">${t("Skip tour", "Salta il tour")}</button>
       </div>
-      <div class="onboard-steps">
-        ${steps.map((label, index) => `<span class="onboard-step ${index === onboardingStep ? "active" : index < onboardingStep ? "done" : ""}">${index < onboardingStep ? icon("check") : index + 1} ${escapeHtml(label)}</span>`).join("")}
+      <div class="onboard-steps" role="progressbar" aria-valuemin="1" aria-valuemax="${progress.total}" aria-valuenow="${progress.current}" aria-label="${escapeAttr(t(`Step ${progress.current} of ${progress.total}`, `Passaggio ${progress.current} di ${progress.total}`))}">
+        ${steps.map((label, index) => `<span class="onboard-step ${index === onboardingStep ? "active" : index < onboardingStep ? "done" : ""}"${index === onboardingStep ? ' aria-current="step"' : ""}>${index < onboardingStep ? icon("check") : index + 1} ${escapeHtml(label)}</span>`).join("")}
       </div>
       <div class="onboard-body">${body}</div>
       <div class="onboard-foot">

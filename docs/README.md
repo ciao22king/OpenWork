@@ -23,3 +23,4 @@
 - [OWToO](owtoo.md) — translate declared subsets of all 19 languages to `.ow`
 - [Platform status](platform.md) — roadmap phases and declared limits
 - [Feature status matrix](status.md) — stable, beta, preview, local, inactive, CLI-only
+- [Roadmap 2, phases 7-12](roadmap2.md) — assurance, OWToO deep, commons, learning, standard, forever: status, limits, next verifiable steps

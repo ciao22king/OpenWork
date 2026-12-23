@@ -10,3 +10,5 @@ ow test examples/
 
 Start with `hello.ow`, then look at `arguments.ow`, `lists.ow`,
 `strings.ow`, `stdlib.ow` and the `modules/` folder for imports.
+`owtoo-corpus/` holds the same three programs in Python, JavaScript,
+Go, Ruby and Shell for OWToO differential checks; see its README.

@@ -20,6 +20,8 @@ mod owtoo;
 mod platform_a;
 mod platform_b;
 mod platform_c;
+#[allow(dead_code)]
+mod roadmap2;
 mod trust;
 mod update;
 // FFI calls into the Go translator live in this module.

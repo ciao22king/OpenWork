@@ -41,6 +41,14 @@ On the first start the Launcher opens a three-step tour:
 3. **Projects folder**: pick the folder for new projects.
 
 You can skip the tour and open it again from **Settings** or **Help & docs**.
+The tour is keyboard and screen-reader friendly: the step indicator is a
+progress bar (`Step X of 3`) with `aria-current="step"` on the active step,
+and the Environment step ends with a one-line guided diagnostic (ready,
+optional tools missing, or the `ow` CLI to install first). The Launcher
+also honours the system reduced-motion, higher-contrast and forced-colors
+(Windows High Contrast) settings. Performance and cache budgets are in
+[performance.md](performance.md); the Environment view states the cache
+budget and the `ow doctor` / `ow clean --dry-run` commands.
 
 ## Views
 

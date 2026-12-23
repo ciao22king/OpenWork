@@ -4014,3 +4014,32 @@ button:focus-visible,
 .owtoo-save-row{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px}
 .owtoo-save-row .input{flex:1;min-width:220px}
 .check-row{display:flex;gap:8px;align-items:flex-start;margin:12px 0}
+
+/* Roadmap 2 phase 1: honour OS accessibility settings. Reduced motion is
+   handled above; forced-colors (Windows High Contrast) must keep focus
+   and control boundaries visible with system colors, and a stronger
+   contrast preference thickens the focus ring. */
+@media (forced-colors: active) {
+  button:focus-visible,
+  .btn:focus-visible,
+  .chip-btn:focus-visible,
+  .icon-btn:focus-visible,
+  .seg:focus-visible,
+  .input:focus {
+    outline: 2px solid Highlight;
+    outline-offset: 2px;
+  }
+  .card,
+  .onboard-card,
+  .btn,
+  .input {
+    border: 1px solid ButtonText;
+  }
+}
+html[data-contrast-more="true"] button:focus-visible,
+html[data-contrast-more="true"] .btn:focus-visible,
+html[data-contrast-more="true"] .chip-btn:focus-visible,
+html[data-contrast-more="true"] .icon-btn:focus-visible,
+html[data-contrast-more="true"] .seg:focus-visible {
+  outline-width: 3px;
+}
