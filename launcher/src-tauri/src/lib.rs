@@ -3483,6 +3483,181 @@ async fn owsap_logs(app: AppHandle, ow_path: String, id: String) -> Result<Owsap
     .map_err(|error| error.to_string())?
 }
 
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct OwtooUnsupported {
+    line: u64,
+    what: String,
+}
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct OwtooMapping {
+    source_line: u64,
+    output_line: u64,
+    construct: String,
+}
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct OwtooResult {
+    language: String,
+    coverage_percent: f64,
+    total_lines: u64,
+    translated_lines: u64,
+    scaffolding_lines: u64,
+    unsupported: Vec<OwtooUnsupported>,
+    mappings: Vec<OwtooMapping>,
+    fallback: String,
+    output: String,
+    blocked: bool,
+}
+const OWTOO_EXTS: &[&str] = &[
+    "py", "js", "mjs", "go", "rb", "lua", "php", "java", "cs", "ts", "mts", "rs", "pl", "kt",
+    "swift", "dart", "c", "h", "cpp", "cc", "cxx", "hpp", "r", "ex", "exs", "sh",
+];
+fn owtoo_translate_inner(
+    app: &AppHandle,
+    ow_path: &str,
+    extension: &str,
+    source: &str,
+    allow_partial: bool,
+) -> Result<OwtooResult, String> {
+    if !OWTOO_EXTS.contains(&extension) {
+        return Err("Unsupported OWToO language.".into());
+    }
+    if source.len() > 1024 * 1024 {
+        return Err("Source is larger than 1 MiB.".into());
+    }
+    let dir = std::env::temp_dir().join(format!(
+        "openwork-owtoo-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0)
+    ));
+    fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let input = dir.join(format!("input.{extension}"));
+    let output_path = dir.join("output.ow");
+    let result = (|| {
+        fs::write(&input, source).map_err(|e| e.to_string())?;
+        let input_s = input.to_string_lossy().into_owned();
+        let output_s = output_path.to_string_lossy().into_owned();
+        let mut args = vec![
+            "translate",
+            input_s.as_str(),
+            "--json",
+            "-o",
+            output_s.as_str(),
+        ];
+        if allow_partial {
+            args.push("--allow-partial");
+        }
+        let (ok, _stdout, stderr) = run_ow_capture(app, ow_path, &args)?;
+        let json_start = stderr
+            .find('{')
+            .ok_or_else(|| owsap_failure("", &stderr, "ow translate produced no report"))?;
+        let value: serde_json::Value = serde_json::from_str(stderr[json_start..].trim())
+            .map_err(|e| format!("invalid ow translate report: {e}"))?;
+        let output = fs::read_to_string(&output_path).unwrap_or_default();
+        Ok(OwtooResult {
+            language: value["language"].as_str().unwrap_or_default().to_string(),
+            coverage_percent: value["coverage_percent"].as_f64().unwrap_or(0.0),
+            total_lines: value["total_lines"].as_u64().unwrap_or(0),
+            translated_lines: value["translated_lines"].as_u64().unwrap_or(0),
+            scaffolding_lines: value["scaffolding_lines"].as_u64().unwrap_or(0),
+            unsupported: value["unsupported"]
+                .as_array()
+                .map(|a| {
+                    a.iter()
+                        .map(|v| OwtooUnsupported {
+                            line: v["line"].as_u64().unwrap_or(0),
+                            what: v["what"].as_str().unwrap_or_default().to_string(),
+                        })
+                        .collect()
+                })
+                .unwrap_or_default(),
+            mappings: value["mappings"]
+                .as_array()
+                .map(|a| {
+                    a.iter()
+                        .take(500)
+                        .map(|v| OwtooMapping {
+                            source_line: v["source_line"].as_u64().unwrap_or(0),
+                            output_line: v["output_line"].as_u64().unwrap_or(0),
+                            construct: v["construct"].as_str().unwrap_or_default().to_string(),
+                        })
+                        .collect()
+                })
+                .unwrap_or_default(),
+            fallback: value["fallback"].as_str().unwrap_or_default().to_string(),
+            output,
+            blocked: !ok,
+        })
+    })();
+    let _ = fs::remove_dir_all(&dir);
+    result
+}
+#[tauri::command]
+async fn owtoo_translate(
+    app: AppHandle,
+    ow_path: String,
+    extension: String,
+    source: String,
+    allow_partial: bool,
+) -> Result<OwtooResult, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        owtoo_translate_inner(&app, &ow_path, &extension, &source, allow_partial)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+#[tauri::command]
+fn owtoo_save(path: String, content: String) -> Result<String, String> {
+    if !path.ends_with(".ow") {
+        return Err("Save path must end in .ow".into());
+    }
+    if content.len() > 2 * 1024 * 1024 {
+        return Err("Output is larger than 2 MiB.".into());
+    }
+    let target = std::path::Path::new(&path);
+    if let Some(parent) = target.parent() {
+        if !parent.as_os_str().is_empty() {
+            fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+        }
+    }
+    fs::write(target, content).map_err(|e| e.to_string())?;
+    Ok(path)
+}
+#[tauri::command]
+async fn owtoo_run_quarantine(
+    app: AppHandle,
+    ow_path: String,
+    path: String,
+) -> Result<String, String> {
+    if !path.ends_with(".ow") {
+        return Err("Only .ow files run in quarantine.".into());
+    }
+    tauri::async_runtime::spawn_blocking(move || {
+        let (ok, stdout, stderr) = run_ow_capture(
+            &app,
+            &ow_path,
+            &["run", "--quarantine", "--timeout", "30", &path],
+        )?;
+        let text = format!("{stdout}{stderr}");
+        if ok {
+            Ok(text)
+        } else {
+            Err(if text.trim().is_empty() {
+                "quarantine run failed".into()
+            } else {
+                text
+            })
+        }
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -3518,7 +3693,10 @@ pub fn run() {
             install_update,
             owsap_list,
             owsap_kill,
-            owsap_logs
+            owsap_logs,
+            owtoo_translate,
+            owtoo_save,
+            owtoo_run_quarantine
         ])
         .run(tauri::generate_context!())
         .expect("error while running OpenWork Launcher");

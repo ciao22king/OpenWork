@@ -9,6 +9,7 @@ import type {
   OwsapInstance,
   OwsapList,
   OwsapLogs,
+  OwtooResult,
   PackageInfo,
   ProjectInfo,
   RootStatus,
@@ -738,6 +739,19 @@ function mockOwsapLogs(id: string): Promise<OwsapLogs> {
   });
 }
 
+
+function mockOwtoo(extension: string, source: string): Promise<OwtooResult> {
+  const lines = source.split("\n").filter((line) => line.trim());
+  const output = lines.map((line) => line.replace(/^print\((.*)\)$/, "print $1").replace(/^console\.log\((.*)\);?$/, "print $1")).join("\n") + "\n";
+  return sleep(250).then(() => ({
+    language: extension, coveragePercent: 100, totalLines: lines.length,
+    translatedLines: lines.length, scaffoldingLines: 0, unsupported: [],
+    mappings: lines.map((_, i) => ({ source_line: i + 1, output_line: i + 1, construct: "statement" })),
+    fallback: "Web preview is simulated; the desktop app runs ow translate.",
+    output, blocked: false,
+  }));
+}
+
 export const api = {
   loadState(): Promise<string> {
     return isTauri ? invoke<string>("load_state") : mockLoadState();
@@ -842,5 +856,23 @@ export const api = {
   },
   owsapLogs(owPath: string, id: string): Promise<OwsapLogs> {
     return isTauri ? invoke<OwsapLogs>("owsap_logs", { owPath, id }) : mockOwsapLogs(id);
+  },
+  owtooTranslate(owPath: string, extension: string, source: string, allowPartial: boolean): Promise<OwtooResult> {
+    return isTauri
+      ? invoke<OwtooResult>("owtoo_translate", { owPath, extension, source, allowPartial })
+      : mockOwtoo(extension, source);
+  },
+  owtooSave(path: string, content: string): Promise<string> {
+    if (!isTauri) {
+      const url = URL.createObjectURL(new Blob([content], { type: "text/plain" }));
+      const a = document.createElement("a"); a.href = url; a.download = path.split(/[\/]/).pop() || "translated.ow"; a.click();
+      URL.revokeObjectURL(url); return Promise.resolve(path);
+    }
+    return invoke<string>("owtoo_save", { path, content });
+  },
+  owtooRunQuarantine(owPath: string, path: string): Promise<string> {
+    return isTauri
+      ? invoke<string>("owtoo_run_quarantine", { owPath, path })
+      : sleep(250).then(() => "hello from quarantine (simulated preview)\n");
   },
 };

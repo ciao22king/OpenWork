@@ -247,3 +247,7 @@ For code outside the subset, in order of preference:
 - Equivalence is never claimed beyond the subset and its tests.
   All nineteen languages now have a declared subset; later work
   widens subsets rather than claiming more.
+
+## In the Launcher
+
+The Launcher has an **OWToO translate** view listing all 19 languages. Paste code or choose a file, translate, inspect coverage, unsupported lines and the source map, save the `.ow`, and optionally run the saved file in OWSAP quarantine. Partial output is off by default.

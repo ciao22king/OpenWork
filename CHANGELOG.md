@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Launcher OWToO view: translate a declared subset of 19 languages to `.ow` from pasted code or a chosen file, with coverage, unsupported lines, source map, save, and quarantine run.
+
 ## 0.1.0 - 2026-12-22
 
 - **OWToO fourth staged release (Perl, Kotlin, Swift, Dart, C, C++, R, Elixir, Shell)**: `ow translate` now covers declared subsets of all 19 languages — variables, print forms with string interpolation, functions, `if`/`while`, counted and list loops, `return`/`break`/`continue` and operators, line-oriented as before. Language specifics are translated, not faked: Perl sigils/`.` concatenation/`say`, Kotlin ranges and `listOf`, Swift `\(expr)` interpolation with `_` parameter labels only, Dart typed functions, C `printf`/`puts` and `char*` text, C++ `std::string`/`std::cout` chains, R 1-based indexing rewritten and `c(...)`/`paste`, Elixir single-`defmodule` with implicit last-expression returns and no accumulator rebinding inside `if`/`for` (it does not leak there), Shell arithmetic/`[ ... ]` tests with calls only to functions defined in the file (external commands, pipes and redirection block). Coverage (overall and per construct, scaffolding excluded), source-map comments/JSON mappings, blocking unsupported constructs with line numbers, `--allow-partial` review comments and the OWSAP-quarantine fallback are unchanged. Per-language limits are declared in `docs/owtoo.md`. No new dependencies.

@@ -8,6 +8,7 @@ export type View =
   | "favorites"
   | "activity"
   | "instances"
+  | "owtoo"
   | "updates"
   | "terminal"
   | "settings"
@@ -288,4 +289,19 @@ export interface OwsapLogs {
   id: string;
   text: string;
   truncated: boolean;
+}
+
+export interface OwtooUnsupported { line: number; what: string }
+export interface OwtooMapping { source_line: number; output_line: number; construct: string }
+export interface OwtooResult {
+  language: string;
+  coveragePercent: number;
+  totalLines: number;
+  translatedLines: number;
+  scaffoldingLines: number;
+  unsupported: OwtooUnsupported[];
+  mappings: OwtooMapping[];
+  fallback: string;
+  output: string;
+  blocked: boolean;
 }

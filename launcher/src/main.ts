@@ -37,6 +37,7 @@ import type {
   OwsapInstance,
   OwsapList,
   OwsapLogs,
+  OwtooResult,
   PackageInfo,
   ProjectInfo,
   RecentItem,
@@ -591,6 +592,7 @@ const NAV_ITEMS: Array<{ id: View; icon: IconName; en: string; it: string; group
   { id: "activity", icon: "activity", en: "Activity", it: "Attività", group: "library" },
   { id: "environment", icon: "cpu", en: "Environment", it: "Ambiente", group: "tools" },
   { id: "instances", icon: "shield", en: "Quarantine", it: "Quarantena", group: "tools" },
+  { id: "owtoo", icon: "spark", en: "OWToO translate", it: "OWToO traduci", group: "tools" },
   { id: "updates", icon: "refresh", en: "Updates", it: "Aggiornamenti", group: "tools" },
   { id: "terminal", icon: "terminal", en: "Terminal", it: "Terminale", group: "tools" },
   { id: "settings", icon: "sliders", en: "Settings", it: "Impostazioni", group: "more" },
@@ -1570,6 +1572,92 @@ function owsapInstanceHtml(item: OwsapInstance): string {
   </article>`;
 }
 
+// OWToO: translate a declared subset of 19 languages into .ow.
+const OWTOO_LANGUAGES: Array<[string, string, string]> = [
+  ["Python", "py", "total = 0\nfor i in range(1, 6):\n    total = total + i\nprint(total)"],
+  ["JavaScript", "js", "let total = 0;\nfor (let i = 1; i < 6; i++) { total = total + i; }\nconsole.log(total);"],
+  ["Go", "go", "package main\nimport \"fmt\"\nfunc main() {\n total := 0\n for i := 1; i < 6; i++ { total = total + i }\n fmt.Println(total)\n}"],
+  ["Ruby", "rb", "total = 0\nfor i in 1..5\n total = total + i\nend\nputs total"],
+  ["Lua", "lua", "local total = 0\nfor i = 1, 5 do\n total = total + i\nend\nprint(total)"],
+  ["PHP", "php", "<?php\n$total = 0;\nfor ($i = 1; $i < 6; $i++) { $total = $total + $i; }\necho $total;"],
+  ["Java", "java", "class Main { public static void main(String[] args) { int total = 0; System.out.println(total); } }"],
+  ["C#", "cs", "int total = 0;\nConsole.WriteLine(total);"],
+  ["TypeScript", "ts", "let total: number = 0;\nconsole.log(total);"],
+  ["Rust", "rs", "fn main() {\n let total = 0;\n println!(\"{}\", total);\n}"],
+  ["Perl", "pl", "my $total = 0;\nsay $total;"],
+  ["Kotlin", "kt", "fun main() {\n val total = 0\n println(total)\n}"],
+  ["Swift", "swift", "let total = 0\nprint(total)"],
+  ["Dart", "dart", "void main() {\n var total = 0;\n print(total);\n}"],
+  ["C", "c", "#include <stdio.h>\nint main(void) {\n int total = 0;\n printf(\"%d\\n\", total);\n}"],
+  ["C++", "cpp", "#include <iostream>\nint main() {\n int total = 0;\n std::cout << total << std::endl;\n}"],
+  ["R", "r", "total <- 0\nprint(total)"],
+  ["Elixir", "ex", "total = 0\nIO.puts(total)"],
+  ["Shell", "sh", "total=0\necho $total"],
+];
+let owtooExt = "py";
+let owtooSource = OWTOO_LANGUAGES[0][2];
+let owtooAllowPartial = false;
+let owtooBusy = false;
+let owtooResult: OwtooResult | null = null;
+let owtooError: string | null = null;
+let owtooSavedPath = "";
+let owtooRunOutput = "";
+
+function owtooViewHtml(): string {
+  const result = owtooResult;
+  return `<section class="view">
+    <header class="view-head"><div>
+      <span class="eyebrow">OWToO</span>
+      <h1>${t("Translate to .ow", "Traduci in .ow")}</h1>
+      <p class="view-lead">${t("Pick one of the 19 languages OWToO translates, paste code or choose a file, and get readable .ow. Unsupported lines block the translation unless you allow partial output and review it.", "Scegli uno dei 19 linguaggi che OWToO traduce, incolla codice o scegli un file, e ottieni .ow leggibile. Le righe non supportate bloccano la traduzione, a meno che tu consenta l'output parziale e lo revisioni.")}</p>
+    </div></header>
+    <div class="owtoo-languages" role="listbox" aria-label="${escapeAttr(t("Source language", "Linguaggio sorgente"))}">
+      ${OWTOO_LANGUAGES.map(([name, ext]) => `<button class="chip-btn ${owtooExt === ext ? "active" : ""}" data-action="owtoo-lang" data-value="${ext}" aria-selected="${owtooExt === ext}">${escapeHtml(name)} <small>.${ext}</small></button>`).join("")}
+    </div>
+    <section class="card">
+      <div class="section-head"><div><h2>${t("Source code", "Codice sorgente")}</h2></div>
+      <label class="btn secondary small">${icon("folder")} ${t("Choose file", "Scegli file")}<input id="owtoo-file" type="file" hidden accept=".py,.js,.mjs,.go,.rb,.lua,.php,.java,.cs,.ts,.mts,.rs,.pl,.kt,.swift,.dart,.c,.h,.cpp,.cc,.cxx,.hpp,.r,.ex,.exs,.sh"></label></div>
+      <textarea id="owtoo-source" class="owtoo-code" rows="12" spellcheck="false">${escapeHtml(owtooSource)}</textarea>
+      <label class="check-row"><input id="owtoo-partial" type="checkbox" ${owtooAllowPartial ? "checked" : ""}> ${t("Allow partial output (unsupported lines become comments; review before running)", "Consenti output parziale (le righe non supportate diventano commenti; revisiona prima di eseguire)")}</label>
+      <button class="btn primary" data-action="owtoo-translate" ${owtooBusy ? "disabled" : ""}>${owtooBusy ? `<span class="spinner"></span>` : icon("spark")} ${t("Translate with OWToO", "Traduci con OWToO")}</button>
+      ${owtooError ? `<div class="inline-error">${icon("alert")}<span>${escapeHtml(owtooError)}</span></div>` : ""}
+    </section>
+    ${result ? `<section class="card">
+      <div class="section-head"><div><h2>${escapeHtml(result.language)} → .ow · ${result.coveragePercent.toFixed(1)}% ${t("coverage", "copertura")}</h2>
+      <p>${result.translatedLines}/${result.totalLines} ${t("lines translated", "righe tradotte")}, ${result.scaffoldingLines} scaffolding, ${result.unsupported.length} unsupported${result.blocked ? ` · <strong>${t("blocked, no output written", "bloccata, nessun output scritto")}</strong>` : ""}</p></div></div>
+      ${result.unsupported.length ? `<ul class="owtoo-unsupported">${result.unsupported.map((item) => `<li>${t("Line", "Riga")} ${item.line}: ${escapeHtml(item.what)}</li>`).join("")}</ul><p class="field-hint">${escapeHtml(result.fallback)}</p>` : ""}
+      ${result.output ? `<textarea class="owtoo-code" rows="12" readonly spellcheck="false">${escapeHtml(result.output)}</textarea>
+      <div class="owtoo-save-row">
+        <input id="owtoo-save-path" class="input" type="text" value="${escapeAttr(owtooSavedPath || joinPath(state.projectsDir || ".", "translated.ow"))}" aria-label="${escapeAttr(t("Save .ow path", "Percorso salvataggio .ow"))}">
+        <button class="btn secondary" data-action="owtoo-save">${icon("check")} ${t("Save .ow", "Salva .ow")}</button>
+        <button class="btn primary" data-action="owtoo-run" ${owtooBusy ? "disabled" : ""}>${icon("shield")} ${t("Save and run in quarantine", "Salva ed esegui in quarantena")}</button>
+      </div>` : ""}
+      ${owtooRunOutput ? `<pre class="owsap-log-body">${escapeHtml(owtooRunOutput)}</pre>` : ""}
+      ${result.mappings.length ? `<details><summary>${t("Source map", "Source map")} (${result.mappings.length})</summary><pre class="owsap-log-body">${escapeHtml(result.mappings.map((m) => `${m.source_line} -> ${m.output_line}  ${m.construct}`).join("\n"))}</pre></details>` : ""}
+    </section>` : ""}
+  </section>`;
+}
+
+async function runOwtoo(): Promise<void> {
+  owtooBusy = true; owtooError = null; owtooRunOutput = ""; renderApp();
+  try {
+    owtooResult = await api.owtooTranslate(state.owPath, owtooExt, owtooSource, owtooAllowPartial);
+  } catch (error) { owtooError = errorText(error); owtooResult = null; }
+  owtooBusy = false; renderApp();
+}
+async function saveOwtoo(runAfter: boolean): Promise<void> {
+  if (!owtooResult?.output) return;
+  const input = document.getElementById("owtoo-save-path") as HTMLInputElement | null;
+  const path = (input?.value || owtooSavedPath || "translated.ow").trim();
+  owtooBusy = true; owtooError = null; renderApp();
+  try {
+    owtooSavedPath = await api.owtooSave(path, owtooResult.output);
+    showToast(t("Saved .ow file", "File .ow salvato"));
+    if (runAfter) owtooRunOutput = await api.owtooRunQuarantine(state.owPath, owtooSavedPath);
+  } catch (error) { owtooError = errorText(error); }
+  owtooBusy = false; renderApp();
+}
+
 function instancesViewHtml(): string {
   const items = owsap?.instances ?? [];
   const active = items.filter(owsapActive);
@@ -2138,6 +2226,8 @@ function viewHtml(): string {
       return activityViewHtml();
     case "instances":
       return instancesViewHtml();
+    case "owtoo":
+      return owtooViewHtml();
     case "updates":
       return updatesViewHtml();
     case "terminal":
@@ -2399,6 +2489,7 @@ function paletteResults(): Array<{ icon: IconName; title: string; subtitle: stri
     ["favorites", "heart", "Favorites", "Preferiti"],
     ["activity", "activity", "Activity", "Attività"],
     ["instances", "shield", "Quarantine (OWSAP)", "Quarantena (OWSAP)"],
+    ["owtoo", "spark", "OWToO translate (19 languages)", "OWToO traduci (19 linguaggi)"],
     ["updates", "refresh", "Updates", "Aggiornamenti"],
     ["terminal", "terminal", "Terminal", "Terminale"],
     ["settings", "sliders", "Settings", "Impostazioni"],
@@ -3553,6 +3644,15 @@ function handleClick(event: MouseEvent): void {
       }
       break;
     }
+    case "owtoo-lang": {
+      owtooExt = target.dataset.value ?? "py";
+      const lang = OWTOO_LANGUAGES.find((item) => item[1] === owtooExt);
+      if (lang) owtooSource = lang[2];
+      owtooResult = null; renderApp(); break;
+    }
+    case "owtoo-translate": void runOwtoo(); break;
+    case "owtoo-save": void saveOwtoo(false); break;
+    case "owtoo-run": void saveOwtoo(true); break;
     case "refresh-instances":
       void refreshOwsap();
       break;
@@ -3619,6 +3719,16 @@ function handleChange(event: Event): void {
         : el.value;
     return;
   }
+  if (el.id === "owtoo-partial") { owtooAllowPartial = (el as HTMLInputElement).checked; return; }
+  if (el.id === "owtoo-file") {
+    const file = (el as HTMLInputElement).files?.[0];
+    if (file) {
+      const ext = file.name.split(".").pop()?.toLowerCase() ?? "";
+      if (OWTOO_LANGUAGES.some((item) => item[1] === ext)) owtooExt = ext;
+      void file.text().then((text) => { owtooSource = text; owtooResult = null; renderApp(); });
+    }
+    return;
+  }
   if (el.id === "terminal-root") {
     terminalRoot = (el as HTMLInputElement).checked;
     renderApp();
@@ -3682,6 +3792,7 @@ function handleInput(event: Event): void {
       el.type === "checkbox" ? String(el.checked) : el.value;
     return;
   }
+  if (el.id === "owtoo-source") owtooSource = el.value;
   if (el.id === "picker-input") picker.input = el.value;
   if (el.id === "terminal-input") terminalCommand = el.value;
   if (el.id === "new-name") {
