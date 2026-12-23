@@ -317,6 +317,10 @@ jobs:
             echo "===== END ====="
           fi
           exit $rc
+      - name: OWToO corpus differential check
+        run: |
+          cargo build -p openwork-runner --bin ow
+          OW=target/debug/ow sh examples/owtoo-corpus/check.sh
       # The build lock and the cache are the tests most likely to depend on
       # timing, so they run again on a busy machine.
       - name: Repeat the lock and cache tests

@@ -95,7 +95,7 @@ losing semantic honesty.
 - [ ] Support Go list literals (`xs := []int{10, 20, 30}`),
       condition-only `for` and statement `i++`; acceptance: a corpus
       program uses a list in all five languages.
-- [ ] Run `examples/owtoo-corpus/check.sh` in CI; acceptance: a
+- [x] Run `examples/owtoo-corpus/check.sh` in CI; acceptance: a
       deliberate output change in one corpus file fails the build.
 - [ ] Extend the same three programs to the remaining 14 languages;
       acceptance: 19/19 rows pass the differential check, or the
