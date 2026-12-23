@@ -701,3 +701,9 @@ ow-translate --version   print the version and exit 0
 
 An unknown option (anything starting with `-` that is not listed above) is
 rejected with an `invalid option` message and exit code 1.
+
+## Community
+
+Join [r/OpenWorkRunner](https://www.reddit.com/r/OpenWorkRunner/) for announcements, help, showcases and discussion.
+
+Community guidelines: be civil, no spam, stay on topic, and share code safely — explain what your `.ow` app does and which permissions it needs before asking anyone to run it. Use the Announcement, Help, Showcase and Discussion flairs, include your OpenWork version and OS in bug reports, and never post malicious scripts or secrets.
