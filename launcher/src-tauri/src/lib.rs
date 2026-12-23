@@ -3083,6 +3083,406 @@ async fn run_install(
     }
 }
 
+// ------------------------------------------------------------- OWSAP ------
+// Quarantine instances. `ow ps` has no --json mode (only
+// `ow inspect <id> --json` does), so listing runs `ow ps` first — which
+// also recovers orphans, marking dead workers crashed — then enriches
+// each row with `ow inspect <id> --json`. Without a usable CLI it reads
+// the registry directly: $OW_HOME/instances/*.json, default
+// ~/.openwork/instances (runner/src/owsap.rs, trust_home in trust.rs).
+// Every id is validated before it reaches a process argument; commands
+// are spawned with an argv array via build_command, never a shell line
+// built from frontend input (the Flatpak host path quotes each arg).
+
+const OWSAP_STATES: [&str; 7] = [
+    "starting",
+    "running",
+    "suspended",
+    "stopping",
+    "crashed",
+    "killed-limit",
+    "exited",
+];
+const OWSAP_MAX_INSTANCES: usize = 200;
+const OWSAP_LOG_TAIL_BYTES: usize = 64 * 1024;
+
+#[derive(Serialize, Clone, Debug, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+struct OwsapInstance {
+    id: String,
+    app: String,
+    app_hash: String,
+    pid: u32,
+    state: String,
+    started_unix: u64,
+    exit_code: Option<i32>,
+    sandbox: String,
+    attempts: u32,
+    detail: String,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct OwsapList {
+    instances: Vec<OwsapInstance>,
+    source: String,
+    ow_available: bool,
+    registry_path: String,
+    message: Option<String>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct OwsapLogs {
+    id: String,
+    text: String,
+    truncated: bool,
+}
+
+/// Same shape the runner generates (`ow-<pid>-<nanos>`) and accepts in
+/// valid_instance_id, with a length cap. Rejects path separators, `..`,
+/// leading dashes and anything shell-shaped before it is used as an
+/// argv element or a registry file name.
+fn valid_owsap_id(id: &str) -> bool {
+    id.len() > 3
+        && id.len() <= 128
+        && id.starts_with("ow-")
+        && id
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+}
+
+fn owsap_sandbox(value: Option<&str>) -> String {
+    match value {
+        Some("strong") => "strong".to_string(),
+        Some("brokered") => "brokered".to_string(),
+        _ => "unknown".to_string(),
+    }
+}
+
+fn parse_owsap_instance(value: &serde_json::Value) -> Option<OwsapInstance> {
+    let id = value.get("id")?.as_str()?;
+    if !valid_owsap_id(id) {
+        return None;
+    }
+    let state = value.get("state")?.as_str()?;
+    if !OWSAP_STATES.contains(&state) {
+        return None;
+    }
+    let text = |key: &str| {
+        value
+            .get(key)
+            .and_then(|item| item.as_str())
+            .unwrap_or("")
+            .chars()
+            .take(4096)
+            .collect::<String>()
+    };
+    Some(OwsapInstance {
+        id: id.to_string(),
+        app: text("app"),
+        app_hash: text("app_hash"),
+        pid: value
+            .get("pid")
+            .and_then(|item| item.as_u64())
+            .unwrap_or(0)
+            .min(u64::from(u32::MAX)) as u32,
+        state: state.to_string(),
+        started_unix: value
+            .get("started_unix")
+            .and_then(|item| item.as_u64())
+            .unwrap_or(0),
+        exit_code: value
+            .get("exit_code")
+            .and_then(|item| item.as_i64())
+            .map(|code| code.clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32),
+        sandbox: owsap_sandbox(value.get("sandbox").and_then(|item| item.as_str())),
+        attempts: value
+            .get("attempts")
+            .and_then(|item| item.as_u64())
+            .unwrap_or(1)
+            .min(u64::from(u32::MAX)) as u32,
+        detail: text("detail"),
+    })
+}
+
+/// Parse `ow ps` rows: `INSTANCE STATE PID  APP [sandbox]`. The app path
+/// may contain spaces; only the trailing bracketed level is stripped.
+/// Header, "no OWSAP instances recorded" and orphan-recovery lines on
+/// stderr never match the id/state/pid shape and are skipped.
+fn parse_owsap_ps(text: &str) -> Vec<OwsapInstance> {
+    let mut out = Vec::new();
+    for line in text.lines() {
+        let mut parts = line.split_whitespace();
+        let (Some(id), Some(state), Some(pid)) = (parts.next(), parts.next(), parts.next()) else {
+            continue;
+        };
+        if !valid_owsap_id(id) || !OWSAP_STATES.contains(&state) {
+            continue;
+        }
+        let Ok(pid) = pid.parse::<u32>() else {
+            continue;
+        };
+        let rest = parts.collect::<Vec<_>>().join(" ");
+        let (app, sandbox) = match rest.rsplit_once(" [") {
+            Some((app, level)) if level.ends_with(']') => (
+                app.to_string(),
+                owsap_sandbox(Some(&level[..level.len() - 1])),
+            ),
+            _ => (rest, "unknown".to_string()),
+        };
+        out.push(OwsapInstance {
+            id: id.to_string(),
+            app,
+            app_hash: String::new(),
+            pid,
+            state: state.to_string(),
+            started_unix: 0,
+            exit_code: None,
+            sandbox,
+            attempts: 1,
+            detail: String::new(),
+        });
+        if out.len() >= OWSAP_MAX_INSTANCES {
+            break;
+        }
+    }
+    out
+}
+
+fn owsap_registry_dir(app: &AppHandle) -> PathBuf {
+    if let Ok(dir) = env::var("OW_HOME") {
+        if !dir.trim().is_empty() {
+            return PathBuf::from(dir).join("instances");
+        }
+    }
+    match home_dir(app) {
+        Some(home) => home.join(".openwork").join("instances"),
+        None => PathBuf::from(".openwork").join("instances"),
+    }
+}
+
+fn read_owsap_registry(dir: &Path) -> Vec<OwsapInstance> {
+    let mut out = Vec::new();
+    if let Ok(entries) = fs::read_dir(dir) {
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.extension().map(|ext| ext != "json").unwrap_or(true) {
+                continue;
+            }
+            // Only `<valid-id>.json` registry entries, never subfolders
+            // (instance data/cwd live next to the .json files).
+            let stem = path
+                .file_stem()
+                .map(|stem| stem.to_string_lossy().into_owned())
+                .unwrap_or_default();
+            if !valid_owsap_id(&stem) {
+                continue;
+            }
+            if let Ok(text) = fs::read_to_string(&path) {
+                if let Ok(value) = serde_json::from_str::<serde_json::Value>(&text) {
+                    if let Some(instance) = parse_owsap_instance(&value) {
+                        if instance.id == stem {
+                            out.push(instance);
+                        }
+                    }
+                }
+            }
+            if out.len() >= OWSAP_MAX_INSTANCES {
+                break;
+            }
+        }
+    }
+    sort_owsap(&mut out);
+    out
+}
+
+fn sort_owsap(instances: &mut [OwsapInstance]) {
+    // Active first, then newest; id breaks ties (ps-only rows have no
+    // start time and keep a stable order).
+    instances.sort_by(|a, b| {
+        let active = |item: &OwsapInstance| {
+            matches!(
+                item.state.as_str(),
+                "starting" | "running" | "suspended" | "stopping"
+            )
+        };
+        active(b)
+            .cmp(&active(a))
+            .then(b.started_unix.cmp(&a.started_unix))
+            .then(a.id.cmp(&b.id))
+    });
+}
+
+/// Run one fixed ow subcommand and capture stdout/stderr separately
+/// (orphan-recovery notes go to stderr and must not pollute JSON).
+fn run_ow_capture(
+    app: &AppHandle,
+    ow_path: &str,
+    args: &[&str],
+) -> Result<(bool, String, String), String> {
+    let android = is_android();
+    let ow = resolve_ow(app, ow_path, android, false).ok_or_else(|| {
+        "ow was not found. Install the CLI from Environment, or set the ow path in Settings."
+            .to_string()
+    })?;
+    let argv: Vec<String> = args.iter().map(|arg| arg.to_string()).collect();
+    let mut cmd = build_command(&ow, &argv, None, android, false, false)?;
+    cmd.stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    let output = cmd
+        .output()
+        .map_err(|error| format!("could not run ow {}: {error}", args.join(" ")))?;
+    Ok((
+        output.status.success(),
+        String::from_utf8_lossy(&output.stdout).into_owned(),
+        String::from_utf8_lossy(&output.stderr).into_owned(),
+    ))
+}
+
+fn owsap_failure(stdout: &str, stderr: &str, fallback: &str) -> String {
+    let detail = if stderr.trim().is_empty() {
+        stdout.trim()
+    } else {
+        stderr.trim()
+    };
+    if detail.is_empty() {
+        fallback.to_string()
+    } else {
+        detail.chars().take(2000).collect()
+    }
+}
+
+fn owsap_list_inner(app: &AppHandle, ow_path: &str) -> OwsapList {
+    let registry = owsap_registry_dir(app);
+    let registry_path = registry.display().to_string();
+    let mut message = None;
+    // Preferred source: the CLI itself (host registry under Flatpak,
+    // orphan recovery, inspect JSON). Fall back to the registry files
+    // when ow is missing or too old to know `ps`.
+    match run_ow_capture(app, ow_path, &["ps"]) {
+        Ok((true, stdout, _stderr)) => {
+            let mut instances = parse_owsap_ps(&stdout);
+            for row in instances.iter_mut() {
+                let id = row.id.clone();
+                if let Ok((true, json, _)) =
+                    run_ow_capture(app, ow_path, &["inspect", &id, "--json"])
+                {
+                    if let Ok(value) = serde_json::from_str::<serde_json::Value>(json.trim()) {
+                        if let Some(full) = parse_owsap_instance(&value) {
+                            if full.id == row.id {
+                                *row = full;
+                            }
+                        }
+                    }
+                }
+            }
+            sort_owsap(&mut instances);
+            return OwsapList {
+                instances,
+                source: "ow".to_string(),
+                ow_available: true,
+                registry_path,
+                message: None,
+            };
+        }
+        Ok((false, stdout, stderr)) => {
+            message = Some(owsap_failure(
+                &stdout,
+                &stderr,
+                "ow ps failed; showing the registry on disk.",
+            ));
+        }
+        Err(error) => {
+            message = Some(error);
+        }
+    }
+    let ow_available = resolve_ow(app, ow_path, is_android(), false).is_some();
+    OwsapList {
+        instances: read_owsap_registry(&registry),
+        source: "registry".to_string(),
+        ow_available,
+        registry_path,
+        message,
+    }
+}
+
+#[tauri::command]
+async fn owsap_list(app: AppHandle, ow_path: String) -> Result<OwsapList, String> {
+    tauri::async_runtime::spawn_blocking(move || owsap_list_inner(&app, &ow_path))
+        .await
+        .map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+async fn owsap_kill(app: AppHandle, ow_path: String, id: String) -> Result<String, String> {
+    if !valid_owsap_id(&id) {
+        return Err("Invalid OWSAP instance id.".to_string());
+    }
+    tauri::async_runtime::spawn_blocking(move || {
+        let (ok, stdout, stderr) = run_ow_capture(&app, &ow_path, &["kill", &id])?;
+        if ok {
+            let text = stdout.trim().to_string();
+            Ok(if text.is_empty() {
+                format!("stopped instance {id}")
+            } else {
+                text
+            })
+        } else {
+            Err(owsap_failure(
+                &stdout,
+                &stderr,
+                &format!("could not stop instance {id}"),
+            ))
+        }
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
+
+fn owsap_log_tail(text: &str, max_bytes: usize) -> (String, bool) {
+    if text.len() <= max_bytes {
+        return (text.to_string(), false);
+    }
+    let mut start = text.len() - max_bytes;
+    while start < text.len() && !text.is_char_boundary(start) {
+        start += 1;
+    }
+    // Start at a line boundary when one is nearby.
+    if let Some(newline) = text[start..].find('\n') {
+        if newline < 512 {
+            start += newline + 1;
+        }
+    }
+    (text[start..].to_string(), true)
+}
+
+#[tauri::command]
+async fn owsap_logs(app: AppHandle, ow_path: String, id: String) -> Result<OwsapLogs, String> {
+    if !valid_owsap_id(&id) {
+        return Err("Invalid OWSAP instance id.".to_string());
+    }
+    tauri::async_runtime::spawn_blocking(move || {
+        let (ok, stdout, stderr) = run_ow_capture(&app, &ow_path, &["logs", &id])?;
+        if !ok {
+            return Err(owsap_failure(
+                &stdout,
+                &stderr,
+                &format!("no logs for instance `{id}`; try `ow ps`"),
+            ));
+        }
+        let (text, truncated) = owsap_log_tail(&stdout, OWSAP_LOG_TAIL_BYTES);
+        Ok(OwsapLogs {
+            id: id.clone(),
+            text,
+            truncated,
+        })
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -3115,7 +3515,10 @@ pub fn run() {
             run_shell,
             run_install,
             check_updates,
-            install_update
+            install_update,
+            owsap_list,
+            owsap_kill,
+            owsap_logs
         ])
         .run(tauri::generate_context!())
         .expect("error while running OpenWork Launcher");
@@ -3125,10 +3528,11 @@ pub fn run() {
 mod tests {
     use super::{
         detect_flatpak, executable_file, find_su_in, flatpak_spawn_args, install_kind_for,
-        package_from_fields, parse_release_json, parse_root_identity, parse_toml_fields,
-        parse_version, quote, root_detail_for, root_probe_inner, root_shell_line, select_app_asset,
-        shell_line, split_list, update_status_from_release, update_status_managed,
-        updates_disabled_value, version_from_ow_output, version_is_newer, ReleaseAsset,
+        owsap_log_tail, package_from_fields, parse_owsap_instance, parse_owsap_ps,
+        parse_release_json, parse_root_identity, parse_toml_fields, parse_version, quote,
+        root_detail_for, root_probe_inner, root_shell_line, select_app_asset, shell_line,
+        split_list, update_status_from_release, update_status_managed, updates_disabled_value,
+        valid_owsap_id, version_from_ow_output, version_is_newer, ReleaseAsset,
     };
     use std::collections::HashMap;
     use std::path::Path;
@@ -3619,5 +4023,73 @@ mod tests {
         assert!(status.latest_version.is_none());
         assert!(status.message.contains("package manager"));
         assert!(status.error.is_none());
+    }
+
+    #[test]
+    fn owsap_ids_are_validated_before_any_command() {
+        assert!(valid_owsap_id("ow-4211-902104337"));
+        assert!(valid_owsap_id("ow-a_b-1"));
+        for bad in [
+            "",
+            "ow-",
+            "../ow-1",
+            "ow-../secret",
+            "ow-1; rm -rf /",
+            "ow-1 $(id)",
+            "--help",
+            "ow-1.json",
+            "OW-1-2",
+        ] {
+            assert!(!valid_owsap_id(bad), "{bad}");
+        }
+        assert!(!valid_owsap_id(&format!("ow-{}", "a".repeat(200))));
+    }
+
+    #[test]
+    fn owsap_ps_rows_parse_with_spaces_in_app_paths() {
+        let text = "ow: recovered 1 orphaned instance(s) (marked crashed)\n\
+                    INSTANCE STATE PID  APP\n\
+                    ow-4211-902 running 4211  /home/demo/My Apps/hello.ow [strong]\n\
+                    ow-3980-551 exited 0  /home/demo/untrusted.ow [brokered]\n\
+                    ow-bad running notapid  /x.ow [strong]\n";
+        let rows = parse_owsap_ps(text);
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[0].app, "/home/demo/My Apps/hello.ow");
+        assert_eq!(rows[0].sandbox, "strong");
+        assert_eq!(rows[0].pid, 4211);
+        assert_eq!(rows[1].state, "exited");
+        assert!(parse_owsap_ps("no OWSAP instances recorded\n").is_empty());
+    }
+
+    #[test]
+    fn owsap_registry_json_is_checked_field_by_field() {
+        let value: serde_json::Value = serde_json::from_str(
+            r#"{"id":"ow-1-2","app":"/a/b.ow","app_hash":"fnv1a:00:3","pid":42,
+                "state":"killed-limit","started_unix":1700000000,"exit_code":null,
+                "sandbox":"brokered","attempts":2,"detail":"output cap"}"#,
+        )
+        .unwrap();
+        let item = parse_owsap_instance(&value).unwrap();
+        assert_eq!(item.state, "killed-limit");
+        assert_eq!(item.sandbox, "brokered");
+        assert_eq!(item.attempts, 2);
+        assert_eq!(item.exit_code, None);
+        let bad_state: serde_json::Value =
+            serde_json::from_str(r#"{"id":"ow-1-2","app":"/a.ow","state":"pwned"}"#).unwrap();
+        assert!(parse_owsap_instance(&bad_state).is_none());
+        let bad_id: serde_json::Value =
+            serde_json::from_str(r#"{"id":"../../etc","app":"/a.ow","state":"running"}"#).unwrap();
+        assert!(parse_owsap_instance(&bad_id).is_none());
+    }
+
+    #[test]
+    fn owsap_logs_are_tailed_on_a_char_boundary() {
+        let text = "à".repeat(100);
+        let (tail, truncated) = owsap_log_tail(&text, 51);
+        assert!(truncated);
+        assert!(tail.len() <= 51);
+        let (whole, truncated) = owsap_log_tail("short\n", 51);
+        assert!(!truncated);
+        assert_eq!(whole, "short\n");
     }
 }

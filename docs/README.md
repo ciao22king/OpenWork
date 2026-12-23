@@ -5,6 +5,7 @@
 - [Examples](examples.md) — runnable programs and sessions
 - [Single file](single-file.md) — bundle a project into one `.ow` file
 - [Dependencies](dependencies.md) — automatic dependency handling
+- [OWSAP](owsap.md) — brokered worker isolation, quarantine runs
 - [Trust](trust.md) — permissions, consent, secrets and `ow scan`
 - [Data](data.md) — per-app SQLite/KV storage
 - [HTTP](http.md) — HTTP built-ins
@@ -18,3 +19,6 @@
 - [Release](release.md) — how releases and store packaging work
 - [F-Droid](fdroid.md) and [Flatpak](flatpak.md) — store submissions
 - [Termux](termux.md) and [Android](android-root.md) — mobile notes
+- [Identity](identity.md) — publisher keys, in-file signing, rotation, trusted publishers, revocation
+- [OWToO](owtoo.md) — translate declared subsets of all 19 languages to `.ow`
+- [Platform status](platform.md) — roadmap phases and declared limits

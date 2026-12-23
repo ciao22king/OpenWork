@@ -118,3 +118,39 @@ kind = "gui"
 
 `kind = "cli"` is the default when the file is missing. `ow info` shows the kind
 and `ow info --json` includes `"kind"`.
+
+## Interactive HTML preview (`ow gui`)
+
+`ow gui app.ow -o app.html` renders an HTML form preview from widget
+declarations written as comments in the `.ow` source:
+
+```text
+# ui: label Welcome back
+# ui: input email Email address | type=email required maxlength=80
+# ui: input age Age | type=number min=0 max=120
+# ui: input agree Send me updates | type=checkbox
+# ui: button Save -> save
+```
+
+`label` and `button` take the rest of the line as their text; a button
+may end with `-> handler` naming the `.ow` function it would call.
+`input` takes a field name, optional placeholder text and optional
+validation attributes after `|`: `type` (`text`, `email`, `number`,
+`password`, `tel`, `url`, `date`, `checkbox`), `required`,
+`minlength`, `maxlength`, `min`, `max` (number/date) and `pattern`
+(an HTML pattern, implicitly anchored). Unknown kinds, duplicate
+field names and invalid attribute combinations are errors naming the
+line. Text inputs get a default `maxlength` of 1000, declarations are
+capped at 200 widgets, and every piece of declaration text is escaped
+in the HTML, in attributes and in the embedded script data.
+
+The preview is one self-contained HTML file. Submitting the form
+validates the inputs in the browser (native constraints plus a
+whitespace-only check for required text fields), then shows the
+generated `ow run app.ow -- --email ...` command and args JSON and
+downloads the JSON (`app-args.json`). Empty optional fields are
+omitted from the command, a ticked checkbox becomes a bare `--flag`,
+numbers stay JSON numbers, and the clicked button's handler is
+recorded as `handler`/`action`. The app itself never runs in the
+browser, nothing is sent anywhere, and this is a preview of the form
+shape — not native widgets and not a way to execute the app.

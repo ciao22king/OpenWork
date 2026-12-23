@@ -31,7 +31,7 @@ fail() {
   exit 1
 }
 
-commands="new check run test repl lsp fmt compile verify info languages clean doctor"
+commands="new check run test repl lsp fmt compile verify info languages clean doctor install installed uninstall launch completions scan secret trust data schedule history logs config service open update rollback translate keygen sign ps kill inspect migrate portable sandbox lint profile gui registry sync policy plugin stability payments register unregister search update-check"
 blocks=0
 ran=0
 skipped=0

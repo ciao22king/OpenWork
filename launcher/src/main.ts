@@ -34,6 +34,9 @@ import type {
   DirListing,
   LauncherState,
   LogLine,
+  OwsapInstance,
+  OwsapList,
+  OwsapLogs,
   PackageInfo,
   ProjectInfo,
   RecentItem,
@@ -51,7 +54,7 @@ type ProjectAction = "compile" | "package" | "run" | "check" | "verify" | "info"
 type IconName = string;
 type OnboardingStep = 0 | 1 | 2;
 
-const APP_VERSION = "0.0.5";
+const APP_VERSION = "0.1.0";
 
 const DEFAULT_STATE: LauncherState = {
   theme: "light",
@@ -130,6 +133,16 @@ let updateBusy: "check" | "install" | null = null;
 let updateResult: UpdateResult | null = null;
 let updateError: string | null = null;
 let autoUpdateStarted = false;
+
+// OWSAP quarantine instances
+let owsap: OwsapList | null = null;
+let owsapLoading = false;
+let owsapError: string | null = null;
+let owsapBusy: string | null = null;
+let owsapConfirmKill: string | null = null;
+let owsapResult: ResultBanner | null = null;
+let owsapLogs: OwsapLogs | null = null;
+let owsapLogsError: string | null = null;
 
 // Terminal
 let terminalCommand = "";
@@ -577,6 +590,7 @@ const NAV_ITEMS: Array<{ id: View; icon: IconName; en: string; it: string; group
   { id: "favorites", icon: "heart", en: "Favorites", it: "Preferiti", group: "library" },
   { id: "activity", icon: "activity", en: "Activity", it: "Attività", group: "library" },
   { id: "environment", icon: "cpu", en: "Environment", it: "Ambiente", group: "tools" },
+  { id: "instances", icon: "shield", en: "Quarantine", it: "Quarantena", group: "tools" },
   { id: "updates", icon: "refresh", en: "Updates", it: "Aggiornamenti", group: "tools" },
   { id: "terminal", icon: "terminal", en: "Terminal", it: "Terminale", group: "tools" },
   { id: "settings", icon: "sliders", en: "Settings", it: "Impostazioni", group: "more" },
@@ -589,6 +603,10 @@ function navBadge(id: View): string {
   if (id === "installed") return installedItems().length > 0 ? String(installedItems().length) : "";
   if (id === "favorites") return state.favorites.length > 0 ? String(state.favorites.length) : "";
   if (id === "updates") return updateStatus?.available ? "!" : "";
+  if (id === "instances") {
+    const active = (owsap?.instances ?? []).filter((item) => owsapActive(item)).length;
+    return active > 0 ? String(active) : "";
+  }
   return "";
 }
 
@@ -1453,6 +1471,235 @@ function activityViewHtml(): string {
   </section>`;
 }
 
+// ------------------------------------------------------- OWSAP instances ---
+
+function owsapActive(item: OwsapInstance): boolean {
+  return ["starting", "running", "suspended", "stopping"].includes(item.state);
+}
+
+function owsapStateLabel(item: OwsapInstance): string {
+  switch (item.state) {
+    case "starting":
+      return t("Starting", "Avvio");
+    case "running":
+      return t("Running", "In esecuzione");
+    case "suspended":
+      return t("Suspended", "Sospesa");
+    case "stopping":
+      return t("Stopping", "Arresto");
+    case "crashed":
+      return t("Crashed", "Bloccata");
+    case "killed-limit":
+      return t("Killed (limit)", "Terminata (limite)");
+    default:
+      return t("Exited", "Terminata");
+  }
+}
+
+function owsapStatePill(item: OwsapInstance): string {
+  const cls =
+    item.state === "running"
+      ? "ok"
+      : item.state === "crashed" || item.state === "killed-limit"
+        ? "missing"
+        : owsapActive(item)
+          ? "warn"
+          : "neutral";
+  return `<span class="pill ${cls}"><span class="dot"></span>${escapeHtml(owsapStateLabel(item))}</span>`;
+}
+
+function owsapSandboxPill(item: OwsapInstance): string {
+  if (item.sandbox === "strong") {
+    return `<span class="pill ok" title="${escapeAttr(t("bubblewrap namespaces, no home, only instance data/cwd writable", "namespace bubblewrap, niente home, scrivibili solo data/cwd dell'istanza"))}">${icon("shield")} strong</span>`;
+  }
+  if (item.sandbox === "brokered") {
+    return `<span class="pill warn" title="${escapeAttr(t("Brokered worker: process separation, not a kernel sandbox", "Worker brokered: separazione di processo, non è una sandbox del kernel"))}">${icon("shield")} brokered</span>`;
+  }
+  return `<span class="pill neutral">${icon("shield")} ${escapeHtml(item.sandbox)}</span>`;
+}
+
+function owsapAppName(app: string): string {
+  const name = app.split(/[\\/]/).filter(Boolean).pop();
+  return name ?? (app || t("Unknown app", "App sconosciuta"));
+}
+
+function owsapInstanceHtml(item: OwsapInstance): string {
+  const active = owsapActive(item);
+  const busy = owsapBusy?.startsWith(`${item.id}:`) ?? false;
+  const confirming = owsapConfirmKill === item.id;
+  const meta: string[] = [];
+  if (item.pid > 0) meta.push(`PID ${item.pid}`);
+  if (item.startedUnix > 0) meta.push(formatDate(item.startedUnix * 1000));
+  if (item.attempts > 1) meta.push(`${item.attempts} ${t("attempts", "tentativi")}`);
+  if (item.exitCode !== null) meta.push(`${t("exit code", "codice di uscita")} ${item.exitCode}`);
+  return `<article class="owsap-row ${active ? "active" : ""}">
+    <span class="activity-icon ${active ? "ok" : item.state === "exited" ? "" : "bad"}">${icon("shield")}</span>
+    <div class="activity-main">
+      <div class="activity-title">
+        <strong>${escapeHtml(owsapAppName(item.app))}</strong>
+        ${owsapStatePill(item)}
+        ${owsapSandboxPill(item)}
+      </div>
+      <div class="activity-detail" title="${escapeAttr(item.app)}">${escapeHtml(item.app)}</div>
+      <div class="owsap-meta">
+        <code>${escapeHtml(item.id)}</code>
+        ${meta.map((part) => `<span>${escapeHtml(part)}</span>`).join("")}
+        ${item.appHash ? `<span title="${escapeAttr(item.appHash)}">${escapeHtml(item.appHash)}</span>` : ""}
+      </div>
+      ${item.detail ? `<div class="owsap-detail">${escapeHtml(item.detail)}</div>` : ""}
+      ${
+        confirming
+          ? `<div class="owsap-confirm" role="alert">
+              <span>${t("Stop this quarantined app now?", "Fermare ora questa app in quarantena?")}</span>
+              <button class="btn primary small" data-action="owsap-kill-confirm" data-id="${escapeAttr(item.id)}" ${busy ? "disabled" : ""}>${busy ? `<span class="spinner"></span>` : icon("x")} ${t("Stop it", "Fermala")}</button>
+              <button class="btn ghost small" data-action="owsap-kill-cancel" ${busy ? "disabled" : ""}>${t("Keep running", "Lasciala attiva")}</button>
+            </div>`
+          : ""
+      }
+    </div>
+    <div class="owsap-actions">
+      <button class="btn secondary small" data-action="owsap-logs" data-id="${escapeAttr(item.id)}" ${busy ? "disabled" : ""}>
+        ${owsapBusy === `${item.id}:logs` ? `<span class="spinner dark"></span>` : icon("terminal")} ${t("Logs", "Log")}
+      </button>
+      ${
+        active && !confirming
+          ? `<button class="btn ghost small" data-action="owsap-kill" data-id="${escapeAttr(item.id)}" ${busy || !owsap?.owAvailable ? "disabled" : ""} title="${escapeAttr(owsap?.owAvailable ? t("Stop with ow kill", "Ferma con ow kill") : t("Needs the ow CLI", "Serve la CLI ow"))}">${icon("x")} ${t("Stop", "Ferma")}</button>`
+          : ""
+      }
+    </div>
+  </article>`;
+}
+
+function instancesViewHtml(): string {
+  const items = owsap?.instances ?? [];
+  const active = items.filter(owsapActive);
+  const finished = items.filter((item) => !owsapActive(item));
+  const sourceNote = !owsap
+    ? ""
+    : owsap.source === "ow"
+      ? t("Live from ow ps + ow inspect --json. Dead workers are recovered (marked crashed) on refresh.", "In tempo reale da ow ps + ow inspect --json. I worker morti vengono recuperati (segnati come bloccati) all'aggiornamento.")
+      : t(
+          `ow ps is unavailable, so this reads the registry on disk: ${owsap.registryPath}. Stop and logs need the ow CLI.`,
+          `ow ps non è disponibile, quindi leggo il registro su disco: ${owsap.registryPath}. Arresto e log richiedono la CLI ow.`,
+        );
+  return `<section class="view">
+    <header class="view-head with-tools">
+      <div>
+        <span class="eyebrow">${t("QUARANTINE · OWSAP", "QUARANTENA · OWSAP")}</span>
+        <h1>${t("Quarantined instances", "Istanze in quarantena")}</h1>
+        <p>${t(
+          "Apps run with ow run --quarantine, their state and sandbox level. Strong is bubblewrap isolation; brokered is process separation only, not a kernel sandbox.",
+          "App eseguite con ow run --quarantine, il loro stato e il livello di sandbox. Strong è isolamento bubblewrap; brokered è solo separazione di processo, non una sandbox del kernel.",
+        )}</p>
+      </div>
+      <div class="head-tools">
+        <button class="btn secondary" data-action="refresh-instances" ${owsapLoading ? "disabled" : ""}>
+          ${owsapLoading ? `<span class="spinner dark"></span>` : icon("refresh")} ${t("Refresh", "Aggiorna")}
+        </button>
+      </div>
+    </header>
+    ${sourceNote ? `<p class="view-lead owsap-source">${escapeHtml(sourceNote)}</p>` : ""}
+    ${owsap?.message && owsap.source !== "ow" ? `<div class="inline-error">${icon("alert")}<span>${escapeHtml(owsap.message)}</span></div>` : ""}
+    ${resultHtml(owsapResult)}
+    ${
+      owsapError
+        ? `<div class="empty-state">
+            <div class="empty-art">${illustrationRecents()}</div>
+            <h2>${t("Could not list instances", "Impossibile elencare le istanze")}</h2>
+            <p>${escapeHtml(owsapError)}</p>
+            <button class="btn primary" data-action="refresh-instances">${icon("refresh")} ${t("Try again", "Riprova")}</button>
+          </div>`
+        : owsap === null || (owsapLoading && items.length === 0)
+          ? `<div class="empty-state"><span class="spinner dark"></span><p>${t("Reading the OWSAP registry...", "Leggo il registro OWSAP...")}</p></div>`
+          : items.length === 0
+            ? `<div class="empty-state">
+                <div class="empty-art">${illustrationRecents()}</div>
+                <h2>${t("No quarantined instances", "Nessuna istanza in quarantena")}</h2>
+                <p>${t("Run an untrusted app in isolation and it will show up here:", "Esegui un'app non fidata in isolamento e comparirà qui:")}</p>
+                <code class="owsap-command">ow run --quarantine app.ow</code>
+                <button class="btn secondary" data-action="refresh-instances">${icon("refresh")} ${t("Refresh", "Aggiorna")}</button>
+              </div>`
+            : `${active.length > 0 ? `<div class="tool-section-label">${t("Active", "Attive")} (${active.length})</div><div class="activity-list">${active.map(owsapInstanceHtml).join("")}</div>` : ""}
+               ${finished.length > 0 ? `<div class="tool-section-label">${t("Finished", "Terminate")} (${finished.length})</div><div class="activity-list">${finished.map(owsapInstanceHtml).join("")}</div>` : ""}`
+    }
+    ${
+      owsapLogsError
+        ? `<div class="inline-error">${icon("alert")}<span>${escapeHtml(owsapLogsError)}</span></div>`
+        : ""
+    }
+    ${
+      owsapLogs
+        ? `<section class="card owsap-logs">
+            <div class="card-head">
+              <div class="card-icon">${icon("terminal")}</div>
+              <div>
+                <h2>${t("Instance logs", "Log dell'istanza")}</h2>
+                <p><code>${escapeHtml(owsapLogs.id)}</code>${owsapLogs.truncated ? ` · ${t("showing the last 64 KiB", "mostro gli ultimi 64 KiB")}` : ""}</p>
+              </div>
+              <div class="owsap-log-tools">
+                <button class="chip-btn" data-action="copy-text" data-text="${escapeAttr(owsapLogs.text)}" title="${escapeAttr(t("Copy logs", "Copia log"))}" aria-label="${escapeAttr(t("Copy logs", "Copia log"))}">${icon("copy")}</button>
+                <button class="chip-btn" data-action="owsap-close-logs" title="${escapeAttr(t("Close logs", "Chiudi log"))}" aria-label="${escapeAttr(t("Close logs", "Chiudi log"))}">${icon("x")}</button>
+              </div>
+            </div>
+            <pre class="owsap-log-body">${escapeHtml(owsapLogs.text || t("(no output recorded)", "(nessun output registrato)"))}</pre>
+          </section>`
+        : ""
+    }
+  </section>`;
+}
+
+async function refreshOwsap(): Promise<void> {
+  owsapLoading = true;
+  owsapError = null;
+  if (rendered && view === "instances") renderApp();
+  try {
+    owsap = await api.owsapList(state.owPath);
+  } catch (error) {
+    owsapError = errorText(error);
+  }
+  owsapLoading = false;
+  if (rendered) renderApp();
+}
+
+async function loadOwsapLogs(id: string): Promise<void> {
+  owsapBusy = `${id}:logs`;
+  owsapLogsError = null;
+  renderApp();
+  try {
+    owsapLogs = await api.owsapLogs(state.owPath, id);
+  } catch (error) {
+    owsapLogs = null;
+    owsapLogsError = errorText(error);
+  }
+  owsapBusy = null;
+  renderApp();
+}
+
+async function killOwsap(id: string): Promise<void> {
+  owsapBusy = `${id}:kill`;
+  owsapResult = null;
+  renderApp();
+  try {
+    const output = await api.owsapKill(state.owPath, id);
+    owsapConfirmKill = null;
+    owsapResult = {
+      ok: true,
+      title: t("Instance stopped", "Istanza fermata"),
+      detail: output || id,
+    };
+    addActivity("tool", t(`Stopped OWSAP instance ${id}`, `Fermata istanza OWSAP ${id}`), output, true);
+  } catch (error) {
+    owsapResult = {
+      ok: false,
+      title: t("Could not stop the instance", "Impossibile fermare l'istanza"),
+      detail: errorText(error),
+    };
+    addActivity("tool", t(`Stop OWSAP instance ${id} failed`, `Arresto istanza OWSAP ${id} non riuscito`), errorText(error), false);
+  }
+  owsapBusy = null;
+  await refreshOwsap();
+}
+
 function workspaceHeaderHtml(project: ProjectInfo): string {
   const isApp = project.kind === "app";
   const language = project.language ?? "OpenWork";
@@ -1889,6 +2136,8 @@ function viewHtml(): string {
       return favoritesViewHtml();
     case "activity":
       return activityViewHtml();
+    case "instances":
+      return instancesViewHtml();
     case "updates":
       return updatesViewHtml();
     case "terminal":
@@ -2149,6 +2398,7 @@ function paletteResults(): Array<{ icon: IconName; title: string; subtitle: stri
     ["environment", "cpu", "Environment", "Ambiente"],
     ["favorites", "heart", "Favorites", "Preferiti"],
     ["activity", "activity", "Activity", "Attività"],
+    ["instances", "shield", "Quarantine (OWSAP)", "Quarantena (OWSAP)"],
     ["updates", "refresh", "Updates", "Aggiornamenti"],
     ["terminal", "terminal", "Terminal", "Terminale"],
     ["settings", "sliders", "Settings", "Impostazioni"],
@@ -2330,6 +2580,7 @@ async function navigate(next: View): Promise<void> {
     if (!storeLoaded) await refreshPackages();
   }
   if (next === "projects") await refreshProjects();
+  if (next === "instances") await refreshOwsap();
   if (next === "settings" || next === "terminal" || next === "environment") await refreshStatus();
   window.scrollTo({ top: 0 });
 }
@@ -3300,6 +3551,32 @@ function handleClick(event: MouseEvent): void {
         persist();
         renderApp();
       }
+      break;
+    }
+    case "refresh-instances":
+      void refreshOwsap();
+      break;
+    case "owsap-logs": {
+      const id = target.dataset.id;
+      if (id) void loadOwsapLogs(id);
+      break;
+    }
+    case "owsap-close-logs":
+      owsapLogs = null;
+      owsapLogsError = null;
+      renderApp();
+      break;
+    case "owsap-kill":
+      owsapConfirmKill = target.dataset.id ?? null;
+      renderApp();
+      break;
+    case "owsap-kill-cancel":
+      owsapConfirmKill = null;
+      renderApp();
+      break;
+    case "owsap-kill-confirm": {
+      const id = target.dataset.id;
+      if (id) void killOwsap(id);
       break;
     }
     case "clear-activity":

@@ -3901,3 +3901,108 @@ button:focus-visible,
   font-size: 12px;
   font-weight: 600;
 }
+
+/* ------------------------------------------------------ OWSAP instances --- */
+
+.owsap-source {
+  font-size: 12.5px;
+}
+
+.owsap-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 11px 12px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--surface);
+}
+
+.owsap-row.active {
+  border-color: color-mix(in srgb, var(--ok) 35%, var(--line));
+}
+
+.owsap-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  margin-top: 4px;
+  font-size: 11.5px;
+  color: var(--ink-muted);
+  font-family: var(--font-mono);
+  overflow-wrap: anywhere;
+}
+
+.owsap-detail {
+  margin-top: 4px;
+  font-size: 12.5px;
+  color: var(--ink-soft);
+  overflow-wrap: anywhere;
+}
+
+.owsap-actions {
+  display: flex;
+  gap: 6px;
+  flex: none;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+
+.owsap-confirm {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-top: 10px;
+  padding: 9px 11px;
+  border: 1px solid color-mix(in srgb, var(--danger) 35%, var(--line));
+  border-radius: 11px;
+  background: var(--danger-soft);
+  font-size: 13px;
+}
+
+.owsap-command {
+  padding: 7px 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface-soft);
+  font-family: var(--font-mono);
+  font-size: 13px;
+}
+
+.owsap-logs {
+  margin-top: 14px;
+}
+
+.owsap-log-tools {
+  display: flex;
+  gap: 6px;
+  margin-left: auto;
+  flex: none;
+}
+
+.owsap-log-body {
+  margin: 0;
+  max-height: 420px;
+  overflow: auto;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 11px;
+  background: var(--surface-soft);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  line-height: 1.55;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 640px) {
+  .owsap-row {
+    flex-wrap: wrap;
+  }
+
+  .owsap-actions {
+    width: 100%;
+    justify-content: flex-start;
+  }
+}

@@ -2,7 +2,7 @@
   "name": "openwork-ext",
   "displayName": "OpenWork Runner",
   "publisher": "openwork",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Language support for OpenWork .ow files: syntax highlighting, snippets, diagnostics, formatting, run/test/watch commands and built-in hover and completion, with an `ow lsp` language server when available.",
   "license": "Apache-2.0",
   "icon": "icon.png",

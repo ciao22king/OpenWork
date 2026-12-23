@@ -13,7 +13,13 @@ mod certificate;
 mod deps;
 mod dev;
 mod embed;
+mod identity;
 mod lsp;
+mod owsap;
+mod owtoo;
+mod platform_a;
+mod platform_b;
+mod platform_c;
 mod trust;
 mod update;
 // FFI calls into the Go translator live in this module.
@@ -244,11 +250,52 @@ fn execute(args: &[String]) -> Result<i32, String> {
                         | "update"
                         | "rollback"
                         | "lsp"
+                        | "translate"
+                        | "keygen"
+                        | "sign"
+                        | "ps"
+                        | "kill"
+                        | "inspect"
+                        | "migrate"
+                        | "portable"
+                        | "sandbox"
+                        | "lint"
+                        | "profile"
+                        | "gui"
+                        | "registry"
+                        | "sync"
+                        | "policy"
+                        | "plugin"
+                        | "stability"
+                        | "payments"
                 ) =>
         {
             print_command_help(command);
             Ok(0)
         }
+        [command, rest @ ..] if command == "run" && rest.iter().any(|a| a == "--quarantine") => {
+            owsap::run_quarantined(rest)
+        }
+        [command, rest @ ..] if command == "__owsap-worker" => owsap::worker_command(rest),
+        [command] if command == "__owsap-probe" => owsap::probe_command(),
+        [command, rest @ ..] if command == "translate" => owtoo::translate_command(rest),
+        [command, rest @ ..] if command == "keygen" => identity::keygen_command(rest),
+        [command, rest @ ..] if command == "sign" => identity::sign_command(rest),
+        [command, rest @ ..] if command == "ps" => owsap::ps_command(rest),
+        [command, rest @ ..] if command == "kill" => owsap::kill_command(rest),
+        [command, rest @ ..] if command == "inspect" => owsap::inspect_command(rest),
+        [command, rest @ ..] if command == "migrate" => platform_a::migrate_command(rest),
+        [command, rest @ ..] if command == "portable" => platform_a::portable_command(rest),
+        [command, rest @ ..] if command == "sandbox" => platform_a::sandbox_command(rest),
+        [command, rest @ ..] if command == "lint" => platform_b::lint_command(rest),
+        [command, rest @ ..] if command == "profile" => platform_b::profile_command(rest),
+        [command, rest @ ..] if command == "gui" => platform_b::gui_command(rest),
+        [command, rest @ ..] if command == "registry" => platform_c::registry_command(rest),
+        [command, rest @ ..] if command == "sync" => platform_c::sync_command(rest),
+        [command, rest @ ..] if command == "policy" => platform_c::policy_command(rest),
+        [command, rest @ ..] if command == "plugin" => platform_c::plugin_command(rest),
+        [command, rest @ ..] if command == "stability" => platform_c::stability_command(rest),
+        [command, rest @ ..] if command == "payments" => platform_c::payments_command(rest),
         [command, rest @ ..] if command == "run" => run_command(rest),
         [command, rest @ ..] if command == "test" => dev::test_command(rest),
         [command, rest @ ..] if command == "repl" => dev::repl_command(rest),
@@ -333,10 +380,25 @@ fn execute(args: &[String]) -> Result<i32, String> {
         [command, rest @ ..] if command == "compile" => compile_command(rest),
         [command, rest @ ..] if command == "scan" => trust::scan_command(rest),
         [command, rest @ ..] if command == "secret" => trust::secret_command(rest),
+        [command, rest @ ..]
+            if command == "trust"
+                && matches!(
+                    rest.first().map(|arg| arg.as_str()),
+                    Some("publisher" | "publishers" | "key" | "keys")
+                ) =>
+        {
+            identity::trust_publisher_command(rest)
+        }
         [command, rest @ ..] if command == "trust" => trust::trust_command(rest),
         [command, rest @ ..] if command == "data" => appdata::data_command(rest),
         [command, rest @ ..] if command == "schedule" => automation::schedule_command(rest),
         [command, rest @ ..] if command == "history" => automation::history_command(rest),
+        [command, rest @ ..]
+            if command == "logs"
+                && rest.first().map(|id| id.starts_with("ow-")).unwrap_or(false) =>
+        {
+            owsap::logs_command(rest)
+        }
         [command, rest @ ..] if command == "logs" => automation::logs_command(rest),
         [command, rest @ ..] if command == "update" => update::update_command(rest),
         [command, rest @ ..] if command == "rollback" => update::rollback_command(rest),
@@ -353,14 +415,18 @@ fn execute(args: &[String]) -> Result<i32, String> {
              \u{20}      ow compile <directory> [-o <output.ow>] [--force] [--no-embed] [--strict-secrets]\n\
              \u{20}      ow scan [file|folder] [--json]\n\
              \u{20}      ow secret <set|list|remove> <app> [NAME]\n\
-             \u{20}      ow trust <list|forget <app>>\n\
+             \u{20}      ow trust <list|forget <app>|publisher <fingerprint>>\n\
              \u{20}      ow schedule add <app.ow> (--every 1h|--daily 09:00|--weekly mon 09:00|--cron \"0 9 * * 1\")\n\
              \u{20}      ow schedule list|remove|enable|disable|run-now|install\n\
              \u{20}      ow history [app] [--limit N] [--json]\n\
              \u{20}      ow logs <run-id>\n\
              \u{20}      ow data <list|path|export|import|backup|restore|verify|clear> <app>\n\
              \u{20}      ow update <app>|--all [--check] [--yes]\n\
-             \u{20}      ow rollback <app>"
+             \u{20}      ow rollback <app>\n\
+             \u{20}      ow run --quarantine [--sandbox auto|strong|brokered] [--timeout <secs>] [--restart <n>] [--max-output <size>] [--max-memory <size>] <file.ow> [-- <app arguments>]\n\
+             \u{20}      ow ps | ow inspect <instance-id> [--json] | ow kill <instance-id>\n\
+             \u{20}      ow keygen [--rotate] | ow sign <file.ow>\n\
+             \u{20}      ow translate <file.py|.js|.go|.rb|.lua|.php|.java|.cs|.ts|.rs|.pl|.kt|.swift|.dart|.c|.cpp|.r|.ex|.sh> [-o <out.ow>] [--json] [--allow-partial]"
                 .to_owned(),
         ),
     }
@@ -1833,20 +1899,20 @@ fn completions_command(shell: &str) -> Result<i32, String> {
 const BASH_COMPLETION: &str = r#"# bash completion for ow
 _ow() {
   local cur="${COMP_WORDS[COMP_CWORD]}"
-  local commands="run test repl lsp check verify info new compile fmt clean install installed uninstall launch completions languages doctor scan secret trust data schedule history logs config service open update rollback update-check"
+  local commands="run test repl lsp check verify info new compile fmt clean install installed uninstall launch completions languages doctor scan secret trust data schedule history logs config service open update rollback update-check translate keygen sign ps kill inspect"
   if [[ $COMP_CWORD -eq 1 ]]; then
     COMPREPLY=( $(compgen -W "$commands --version --help" -- "$cur") )
     return 0
   fi
   case "${COMP_WORDS[1]}" in
-    run) COMPREPLY=( $(compgen -W "--time --list --show-command --watch --no-deps --offline --yes --deny --dry-run --report --report-file --help" -- "$cur") ) ;;
+    run) COMPREPLY=( $(compgen -W "--time --list --show-command --watch --no-deps --offline --yes --deny --dry-run --report --report-file --quarantine --sandbox --timeout --restart --max-output --max-memory --help" -- "$cur") ) ;;
     test) COMPREPLY=( $(compgen -W "-u --update-snapshots --verbose --json --help" -- "$cur") ) ;;
     repl) COMPREPLY=( $(compgen -W "--help" -- "$cur") ) ;;
     lsp) COMPREPLY=( $(compgen -W "--stdio --help" -- "$cur") ) ;;
     compile) COMPREPLY=( $(compgen -W "-o --force --no-embed --strict-secrets --help" -- "$cur") ) ;;
     scan) COMPREPLY=( $(compgen -W "--json --help" -- "$cur") ) ;;
     secret) COMPREPLY=( $(compgen -W "set list remove --help" -- "$cur") ) ;;
-    trust) COMPREPLY=( $(compgen -W "list forget --help" -- "$cur") ) ;;
+    trust) COMPREPLY=( $(compgen -W "list forget publisher key --help" -- "$cur") ) ;;
     data) COMPREPLY=( $(compgen -W "list path export import backup restore verify clear --force --yes --help" -- "$cur") ) ;;
     schedule) COMPREPLY=( $(compgen -W "add list remove enable disable run-now install --every --daily --weekly --cron --name --missed --notify --timeout --yes --disabled --json --help" -- "$cur") ) ;;
     history) COMPREPLY=( $(compgen -W "--limit --json --prune --help" -- "$cur") ) ;;
@@ -1854,6 +1920,10 @@ _ow() {
     config) COMPREPLY=( $(compgen -W "path show set crash-reporting --help" -- "$cur") ) ;;
     update) COMPREPLY=( $(compgen -W "--all --check --yes --help" -- "$cur") ) ;;
     rollback) COMPREPLY=( $(compgen -W "--help" -- "$cur") ) ;;
+    translate) COMPREPLY=( $(compgen -W "-o --json --allow-partial --help" -- "$cur") ) ;;
+    inspect) COMPREPLY=( $(compgen -W "--json --help" -- "$cur") ) ;;
+    keygen) COMPREPLY=( $(compgen -W "--rotate --help" -- "$cur") ) ;;
+    sign|ps|kill) COMPREPLY=( $(compgen -W "--help" -- "$cur") ) ;;
     info|verify|check|fmt) COMPREPLY=( $(compgen -W "--json --help" -- "$cur") ) ;;
     doctor) COMPREPLY=( $(compgen -W "--json --lang --allow-missing --help" -- "$cur") ) ;;
     languages) COMPREPLY=( $(compgen -W "--json --wide --help" -- "$cur") ) ;;
@@ -1889,7 +1959,7 @@ _ow() {
     'doctor:Check tools'
     'scan:Scan for likely secrets'
     'secret:Manage per-app secrets'
-    'trust:Permission decisions'
+    'trust:Permission decisions and trusted publishers'
     'data:Per-app data folders'
     'schedule:Run apps on a schedule'
     'history:Recorded runs'
@@ -1899,6 +1969,12 @@ _ow() {
     'open:Open an app through the daemon'
     'update:Update an app (or --all) with rollback kept'
     'rollback:Restore the previous app version'
+    'translate:Translate a declared subset of 19 languages (Python, JavaScript, Go, Ruby, Lua, PHP, Java, C#, TypeScript, Rust, Perl, Kotlin, Swift, Dart, C, C++, R, Elixir, Shell) to .ow'
+    'keygen:Create or rotate a publisher key'
+    'sign:Sign an app inside the file'
+    'ps:List quarantined instances'
+    'kill:Stop a quarantined instance'
+    'inspect:Show a quarantined instance'
   )
   _describe 'command' commands
 }
@@ -1907,8 +1983,8 @@ compdef _ow ow
 
 const FISH_COMPLETION: &str = r#"# fish completion for ow
 complete -c ow -f
-complete -c ow -n '__fish_use_subcommand' -a 'run test repl lsp check verify info new compile fmt clean install installed uninstall launch completions languages doctor scan secret trust data schedule history logs config service open update rollback'
-complete -c ow -n '__fish_seen_subcommand_from run' -l time -l list -l show-command -l watch -l no-deps -l offline -l yes -l deny -l dry-run -l report -l report-file
+complete -c ow -n '__fish_use_subcommand' -a 'run test repl lsp check verify info new compile fmt clean install installed uninstall launch completions languages doctor scan secret trust data schedule history logs config service open update rollback translate keygen sign ps kill inspect'
+complete -c ow -n '__fish_seen_subcommand_from run' -l time -l list -l show-command -l watch -l no-deps -l offline -l yes -l deny -l dry-run -l report -l report-file -l quarantine -l sandbox -l timeout -l restart -l max-output -l max-memory
 complete -c ow -n '__fish_seen_subcommand_from test' -s u -l update-snapshots -l verbose -l json
 complete -c ow -n '__fish_seen_subcommand_from info verify check fmt' -l json
 complete -c ow -n '__fish_seen_subcommand_from doctor' -l json -l lang -l allow-missing
@@ -1916,7 +1992,7 @@ complete -c ow -n '__fish_seen_subcommand_from languages' -l json -l wide
 complete -c ow -n '__fish_seen_subcommand_from compile' -s o -l force -l no-embed -l strict-secrets
 complete -c ow -n '__fish_seen_subcommand_from scan' -l json
 complete -c ow -n '__fish_seen_subcommand_from secret' -a 'set list remove'
-complete -c ow -n '__fish_seen_subcommand_from trust' -a 'list forget'
+complete -c ow -n '__fish_seen_subcommand_from trust' -a 'list forget publisher key'
 complete -c ow -n '__fish_seen_subcommand_from install' -l list -l upgrade
 complete -c ow -n '__fish_seen_subcommand_from schedule' -a 'add list remove enable disable run-now install' -l every -l daily -l weekly -l cron -l name -l missed -l notify -l timeout -l yes -l disabled -l json
 complete -c ow -n '__fish_seen_subcommand_from history' -l limit -l json -l prune
@@ -1924,6 +2000,9 @@ complete -c ow -n '__fish_seen_subcommand_from logs' -l stdout -l stderr
 complete -c ow -n '__fish_seen_subcommand_from config' -a 'path show set crash-reporting'
 complete -c ow -n '__fish_seen_subcommand_from update' -l all -l check -l yes
 complete -c ow -n '__fish_seen_subcommand_from completions' -a 'bash zsh fish'
+complete -c ow -n '__fish_seen_subcommand_from translate' -s o -l json -l allow-partial
+complete -c ow -n '__fish_seen_subcommand_from inspect' -l json
+complete -c ow -n '__fish_seen_subcommand_from keygen' -l rotate
 "#;
 
 fn config_path() -> PathBuf {
@@ -8195,8 +8274,45 @@ fn verify_files(paths: &[String]) -> Result<i32, String> {
                 None => validate_extension(path).and_then(|()| verify_one(path)),
             }
         } else {
-            validate_extension(path).and_then(|()| verify_one(path))
+            validate_extension(path).and_then(|()| match identity::verify_signed(path) {
+                Ok(identity::VerifyOutcome::Intact { .. }) => {
+                    Ok(format!("{} signature", path.display()))
+                }
+                Ok(outcome @ identity::VerifyOutcome::Modified)
+                | Ok(outcome @ identity::VerifyOutcome::Revoked { .. }) => Err(user_error(
+                    "verify",
+                    &format!(
+                        "{}: {}",
+                        path.display(),
+                        identity::describe_outcome(&outcome)
+                    ),
+                    "do not run this file",
+                )),
+                _ => verify_one(path),
+            })
         };
+        let result = result.and_then(|message| {
+            if path.extension().and_then(|ext| ext.to_str()) == Some("ow") {
+                match identity::verify_signed(path)? {
+                    outcome @ identity::VerifyOutcome::Modified
+                    | outcome @ identity::VerifyOutcome::Revoked { .. } => Err(user_error(
+                        "verify",
+                        &format!(
+                            "{}: {}",
+                            path.display(),
+                            identity::describe_outcome(&outcome)
+                        ),
+                        "do not run this file",
+                    )),
+                    outcome => Ok(format!(
+                        "{message}; {}",
+                        identity::describe_outcome(&outcome)
+                    )),
+                }
+            } else {
+                Ok(message)
+            }
+        });
         match result {
             Ok(message) => out_line(format_args!("OK {message}")),
             Err(message) => errors.push(message),
@@ -8960,6 +9076,22 @@ fn print_command_help(command: &str) {
              --report        Write a JSON run report (permissions, dependencies,\n\
                              embedded bundle, outcome) under ~/.openwork/reports\n\
              --report-file <path>  Write the run report to this file instead\n\
+             --quarantine    Run in a separate supervised OWSAP worker. On Linux\n\
+                             the strong bubblewrap sandbox is used when its live\n\
+                             probe passes (no home, no network namespace, only\n\
+                             instance data/cwd writable); otherwise it falls back\n\
+                             to brokered process separation and says why\n\
+             --sandbox <level>  With --quarantine: auto (default), strong (fail\n\
+                             instead of falling back) or brokered\n\
+             --timeout <secs>  With --quarantine: wall-clock limit (default 300);\n\
+                             the process tree is stopped and the exit code is 124\n\
+             --restart <n>   With --quarantine: restart a failed app up to n\n\
+                             times (max 10) with exponential backoff\n\
+             --max-output <size>  With --quarantine: stdout+stderr quota\n\
+                             (default 1M); exceeding it stops the app, exit 124\n\
+             --max-memory <size>  With --quarantine: resident-memory quota\n\
+                             (minimum 16M; Linux RSS polling + RLIMIT_DATA\n\
+                             backstop, Unix ulimit)\n\
              \n\
              The options can come in any order, and app arguments go after `--`.\n\
              Python projects (PEP 723 metadata, requirements.txt, pyproject.toml) and\n\
@@ -8983,6 +9115,7 @@ fn print_command_help(command: &str) {
              ow run app.ow --time\n\
              ow run --show-command app.ow -- one two\n\
              ow run --watch app.ow\n\
+             ow run --quarantine --timeout 30 --restart 2 app.ow\n\
              ow run - < app.ow\n"
         }
         "test" => {
@@ -9046,7 +9179,12 @@ fn print_command_help(command: &str) {
         "verify" => {
             "ow verify <file.ow>...\n\
              \n\
-             Check apps against the `certificate.json` written by `ow compile`.\n\
+             Check apps against the `certificate.json` written by `ow compile` and,\n\
+             when present, the in-file publisher signature written by `ow sign`:\n\
+             signed and intact (trusted or untrusted publisher), MODIFIED,\n\
+             unsigned or REVOKED. A modified or revoked signature fails\n\
+             verification; an intact signature by a publisher you have not\n\
+             trusted yet is reported as untrusted. See docs/identity.md.\n\
              \n\
              Example:\n\
              ow verify app.ow\n"
@@ -9226,9 +9364,15 @@ fn print_command_help(command: &str) {
         "trust" => {
             "ow trust list\n\
              ow trust forget <app>\n\
+             ow trust publisher <fingerprint> [--label <name>]\n\
+             ow trust publisher list\n\
+             ow trust publisher forget <fingerprint>\n\
              \n\
-             Remembered permission decisions for compiled apps. `forget` makes the\n\
-             next run ask consent again.\n"
+             Remembered permission decisions for compiled apps (`forget` makes\n\
+             the next run ask consent again), plus explicit consent for\n\
+             publisher keys: trusting a fingerprint (as printed by `ow verify`)\n\
+             makes `ow verify` report that publisher as trusted. `ow trust key`\n\
+             is an alias for `ow trust publisher`. See docs/identity.md.\n"
         }
         "data" => {
             "ow data list\n\
@@ -9327,6 +9471,94 @@ fn print_command_help(command: &str) {
              it again goes forward to the version you rolled back from. Data\n\
              and secrets are not touched.\n"
         }
+        "migrate" => "ow migrate [--check] <app.ow>\n\nAdd or update format-2 metadata inside the file. See docs/platform.md.\n\nExample:\now migrate app.ow\n",
+        "portable" => "ow portable [--doctor] [--json] [--strict] [--require <runtime[>=x.y|==x.y]>]... [app.ow]\n\nWrite a portable manifest and report detected runtimes (version, path, arch) against the app requirement. No runtime is bundled yet.\n\nExample:\now portable --doctor --require python>=3.10\n",
+        "sandbox" => "ow sandbox [--json] [--policy <file>] [app.ow]\n\nReport the sandbox level `ow run --quarantine` enforces on this machine. Strong is claimed only when the wired sandbox (bubblewrap+seccomp on Linux, sandbox-exec on macOS) passes its live probe; otherwise the report says brokered and why. Landlock is detected, not enforced.\n\nExample:\now sandbox --json\n",
+        "lint" => "ow lint <app.ow>\n\nStrict static checks for .ow sources.\n\nExample:\now lint app.ow\n",
+        "profile" => "ow profile <app.ow>\n\nStatic profile report: functions, loops, built-ins.\n\nExample:\now profile app.ow\n",
+        "gui" => "ow gui <app.ow> [-o <out.html>]\n\nGenerate an interactive HTML form preview from ui declarations: inputs are validated in the browser and submitting downloads the command/args JSON. Preview, not native widgets; the app itself does not run.\n\nExample:\now gui app.ow -o app.html\n",
+        "registry" => "ow registry <publish|search|list|index|verify> ...\n\nLocal registry index for sharing apps, with size limits and SHA-256 verification. No hosted store yet.\n\nExample:\now registry verify --registry ./registry\n",
+        "sync" => "ow sync <export|import|verify> ...\n\nFile-based export/import with a SHA-256 manifest, size limits and conflict checks. No cloud sync.\n\nExample:\now sync verify ./bundle\n",
+        "policy" => "ow policy <check> <file>\n\nCheck a local policy file.\n\nExample:\now policy check policy.txt\n",
+        "plugin" => "ow plugin <list> [dir]\n\nList local plugin manifests.\n\nExample:\now plugin list\n",
+        "stability" => "ow stability\n\nReport API stability and declared limits. Pre-1.0 may change.\n\nExample:\now stability\n",
+        "payments" => "ow payments\n\nPayments are not active; this reports that honestly.\n\nExample:\now payments\n",
+        "translate" => {
+            "ow translate <file.py|.js|.go|.rb|.lua|.php|.java|.cs|.ts|.rs|.pl|.kt|.swift|.dart|.c|.cpp|.r|.ex|.sh> [-o <out.ow>] [--json] [--allow-partial]\n\
+             \n\
+             Translate a declared subset of 19 languages (Python, JavaScript,\n\
+             Go, Ruby, Lua, PHP, Java, C#, TypeScript, Rust, Perl, Kotlin,\n\
+             Swift, Dart, C, C++, R, Elixir, Shell) to readable .ow (OWToO,\n\
+             staged releases). Every emitted line carries a source-map\n\
+             comment;\n\
+             coverage is measured overall and per construct. Unsupported\n\
+             constructs are listed with line numbers and block the translation\n\
+             (no output written) unless --allow-partial is given. No equivalence\n\
+             is claimed beyond the subset: rewrite the listed lines, keep the\n\
+             original on its own toolchain, or run a reviewed .ow in OWSAP\n\
+             quarantine. See docs/owtoo.md.\n\
+             \n\
+             Examples:\n\
+             ow translate app.py -o app.ow\n\
+             ow translate Main.java --json\n\
+             ow translate main.rs --allow-partial\n\
+             ow translate run.sh -o run.ow\n"
+        }
+        "keygen" => {
+            "ow keygen [name] [--rotate]\n\
+             \n\
+             Create a local Ed25519 publisher key under ~/.openwork/keys/ for\n\
+             `ow sign`. --rotate archives the old key under keys/archive/ and\n\
+             creates a fresh one; apps signed with the old key still verify,\n\
+             and the new key is trusted only after `ow trust publisher`.\n\
+             Signing uses the system ssh-keygen -Y; no new dependency.\n\
+             See docs/identity.md.\n\
+             \n\
+             Examples:\n\
+             ow keygen\n\
+             ow keygen --rotate\n"
+        }
+        "sign" => {
+            "ow sign <file.ow>\n\
+             \n\
+             Embed a publisher signature block inside the file itself (comment\n\
+             lines): renaming keeps it valid, one changed byte breaks it, and the\n\
+             app still runs. `ow verify` reports intact (trusted or untrusted\n\
+             publisher), MODIFIED, unsigned or REVOKED. See docs/identity.md.\n\
+             \n\
+             Example:\n\
+             ow sign app.ow\n"
+        }
+        "ps" => {
+            "ow ps [--prune]\n\
+             \n\
+             List OWSAP quarantined instances: id, app fingerprint, PID, state,\n\
+             sandbox level and exit code. Instances whose worker is gone are\n\
+             recovered (marked crashed) first; --prune also removes terminal\n\
+             instances and their folders. See docs/owsap.md.\n\
+             \n\
+             Examples:\n\
+             ow ps\n\
+             ow ps --prune\n"
+        }
+        "kill" => {
+            "ow kill <instance-id>\n\
+             \n\
+             Stop a running OWSAP quarantined instance (ids from `ow ps`) without\n\
+             touching the Launcher or other instances. See docs/owsap.md.\n\
+             \n\
+             Example:\n\
+             ow kill ow-1234\n"
+        }
+        "inspect" => {
+            "ow inspect <instance-id> [--json]\n\
+             \n\
+             Show one OWSAP quarantined instance (ids from `ow ps`): app, state,\n\
+             start time and exit code. See docs/owsap.md.\n\
+             \n\
+             Example:\n\
+             ow inspect ow-1234 --json\n"
+        }
         _ => "",
     };
     if text.is_empty() {
@@ -9351,7 +9583,7 @@ USAGE:\n\
   ow repl                               Interactive .ow session\n\
   ow lsp                                Language server for editors (LSP on stdio)\n\
   ow check <file.ow>...                 Validate one or more apps\n\
-  ow verify <file.ow>...                 Check apps against their certificate.json\n\
+  ow verify <file.ow>...                 Check certificate and in-file signature\n\
   ow info <file.ow>...                   Show the certificate of one or more apps\n\
   ow languages [--json] [--wide]        List supported languages and tool availability\n\
   ow new <file.ow> [--template <name>]   Create a starter app (hello, loop, function, input)\n\
@@ -9375,7 +9607,7 @@ USAGE:\n\
   ow doctor [--json] [--lang <language>] Check every language tool, version and install steps\n\
   ow scan [file|folder] [--json]        Scan for likely secrets (values redacted)\n\
   ow secret <set|list|remove> <app> [NAME] Manage per-app secrets\n\
-  ow trust <list|forget <app>>          Remembered permission decisions\n\
+  ow trust <list|forget|publisher>      Permission decisions, trusted publishers\n\
   ow data list|export|backup|verify|clear      Per-app data (kv, SQLite, files)\n\
   ow schedule add <app.ow> --daily 09:00 Run an app on a schedule (daemon)\n\
   ow schedule list|remove|run-now       Manage schedules\n\
@@ -9383,6 +9615,13 @@ USAGE:\n\
   ow logs <run-id>                      Captured output of a recorded run\n\
   ow update <app>|--all [--check]       Update an app, previous version kept\n\
   ow rollback <app>                     Restore the previous app version\n\
+  ow run --quarantine [options] <file.ow>  Run in a supervised OWSAP worker (strong bubblewrap sandbox on Linux when probed ok)\n\
+  ow ps [--prune]                       List quarantined instances\n\
+  ow inspect <instance-id> [--json]     Show a quarantined instance\n\
+  ow kill <instance-id>                 Stop a quarantined instance\n\
+  ow keygen [--rotate]                  Create or rotate a publisher key\n\
+  ow sign <file.ow>                     Sign an app inside the file\n\
+  ow translate <file> [-o <out.ow>]  Translate to .ow (OWToO: 19 languages, py/js/go/rb/lua/php/java/cs/ts/rs/pl/kt/swift/dart/c/cpp/r/ex/sh)\n\
   ow register                           Install the .ow file association for the current user\n\
   ow unregister                         Remove the .ow file association\n\
   ow service <subcommand>               Manage the background daemon (install, uninstall, start, stop, restart, status, run)\n\
@@ -9596,11 +9835,36 @@ mod tests {
             "fmt",
             "languages",
             "clean",
+            "translate",
+            "keygen",
+            "sign",
+            "ps",
+            "kill",
+            "inspect",
+            "migrate",
+            "portable",
+            "sandbox",
+            "lint",
+            "profile",
+            "gui",
+            "registry",
+            "sync",
+            "policy",
+            "plugin",
+            "stability",
+            "payments",
         ] {
             print_command_help(command);
         }
         assert_eq!(execute(&["run".to_owned(), "--help".to_owned()]), Ok(0));
         assert_eq!(execute(&["clean".to_owned(), "--help".to_owned()]), Ok(0));
+        for command in ["translate", "keygen", "sign", "ps", "kill", "inspect"] {
+            assert_eq!(
+                execute(&[command.to_owned(), "--help".to_owned()]),
+                Ok(0),
+                "{command} --help"
+            );
+        }
     }
 
     #[test]

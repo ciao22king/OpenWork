@@ -47,10 +47,10 @@ Download the Launcher or the `ow` CLI for your system from the
 [latest release](https://github.com/ciao22king/OpenWork/releases/latest),
 then:
 
-```sh
+```text
 ow new hello.ow       # create a single-file app
 ow run hello.ow       # run it
-ow compile ./my-project  # wrap a project into one file
+ow check hello.ow     # validate it before sharing
 ```
 
 See [docs/install.md](docs/install.md) for install instructions per platform.

@@ -6,6 +6,9 @@ import type {
   DirListing,
   LanguageInfo,
   LogEvent,
+  OwsapInstance,
+  OwsapList,
+  OwsapLogs,
   PackageInfo,
   ProjectInfo,
   RootStatus,
@@ -166,7 +169,7 @@ function mockSystemStatus(defaultLanguage: string): Promise<SystemStatus> {
     rootSuPath: null,
     rootDetail: "Root is not needed on this system.",
     owPath: "/home/demo/.local/bin/ow",
-    owVersion: "ow 0.0.5 (build 1)",
+    owVersion: "ow 0.1.0 (build 1)",
     cliInstalled: true,
     runtime: {
       found,
@@ -178,7 +181,7 @@ function mockSystemStatus(defaultLanguage: string): Promise<SystemStatus> {
     framework: {
       installed: true,
       sourcePath: "/home/demo/OpenWork/framework",
-      version: "0.0.5",
+      version: "0.1.0",
     },
     repoPath: "/home/demo/OpenWork",
   });
@@ -588,7 +591,7 @@ async function mockRunOw(args: RunOwArgs): Promise<CommandResult> {
     return { code: 0, success: true };
   }
   if (args.command === "update-check") {
-    await mockStreamLines(args.taskId, [[160, "stdout", "OpenWork is up to date (0.0.5)."]]);
+    await mockStreamLines(args.taskId, [[160, "stdout", "OpenWork is up to date (0.1.0)."]]);
     return { code: 0, success: true };
   }
   if (args.command === "clean") {
@@ -603,8 +606,8 @@ async function mockRunInstall(args: RunInstallArgs): Promise<CommandResult> {
   if (args.component === "cli") {
     await mockStreamLines(args.taskId, [
       [200, "stdout", "Building the release runner..."],
-      [400, "stdout", "Compiling openwork-framework v0.0.5"],
-      [400, "stdout", "Compiling openwork-runner v0.0.5"],
+      [400, "stdout", "Compiling openwork-framework v0.1.0"],
+      [400, "stdout", "Compiling openwork-runner v0.1.0"],
       [300, "stdout", "Installed /home/demo/.local/bin/ow"],
     ]);
     return { code: 0, success: true };
@@ -619,7 +622,7 @@ async function mockRunInstall(args: RunInstallArgs): Promise<CommandResult> {
     return { code: 0, success: true };
   }
   await mockStreamLines(args.taskId, [
-    [200, "stdout", "Compiling openwork-framework v0.0.5"],
+    [200, "stdout", "Compiling openwork-framework v0.1.0"],
     [400, "stdout", "Finished release profile"],
   ]);
   return { code: 0, success: true };
@@ -627,13 +630,13 @@ async function mockRunInstall(args: RunInstallArgs): Promise<CommandResult> {
 
 function mockCheckUpdates(): Promise<UpdateStatus> {
   return Promise.resolve({
-    currentVersion: "0.0.5",
-    cliVersion: "0.0.5",
-    latestVersion: "0.0.5",
+    currentVersion: "0.1.0",
+    cliVersion: "0.1.0",
+    latestVersion: "0.1.0",
     available: false,
     appUpdateAvailable: false,
     cliUpdateAvailable: false,
-    releaseUrl: "https://github.com/ciao22king/OpenWork/releases/tag/v0.0.5",
+    releaseUrl: "https://github.com/ciao22king/OpenWork/releases/tag/v0.1.0",
     publishedAt: "2026-12-19T10:00:00Z",
     notes: "Automatic updates and exact package install hints.",
     assetName: null,
@@ -657,14 +660,82 @@ async function mockInstallUpdate(taskId: string): Promise<UpdateResult> {
   ]);
   return {
     success: true,
-    installedVersion: "0.0.5",
+    installedVersion: "0.1.0",
     appUpdated: false,
     cliUpdated: false,
     frameworkUpdated: false,
     needsConfirmation: false,
     message: "OpenWork is up to date.",
-    detail: "Version 0.0.5 is the latest release.",
+    detail: "Version 0.1.0 is the latest release.",
   };
+}
+
+
+// ------------------------------------------------------------- OWSAP mock ---
+// Web-preview instances so the quarantine screen is explorable without
+// Tauri. Kill/logs mutate this in-memory list only.
+
+const mockOwsap: OwsapInstance[] = [
+  {
+    id: "ow-4211-902104337",
+    app: "/home/demo/Projects/hello-demo/hello.ow",
+    appHash: "fnv1a:9f3ac1d200000001:37",
+    pid: 4211,
+    state: "running",
+    startedUnix: Math.floor(Date.now() / 1000) - 184,
+    exitCode: null,
+    sandbox: "strong",
+    attempts: 1,
+    detail: "bubblewrap probe passed",
+  },
+  {
+    id: "ow-3980-551209812",
+    app: "/home/demo/Downloads/untrusted.ow",
+    appHash: "fnv1a:51be77aa00000002:512",
+    pid: 0,
+    state: "exited",
+    startedUnix: Math.floor(Date.now() / 1000) - 5400,
+    exitCode: 0,
+    sandbox: "brokered",
+    attempts: 2,
+    detail: "bwrap not found; brokered fallback",
+  },
+];
+
+const OWSAP_ID = /^ow-[A-Za-z0-9_-]{1,124}$/;
+
+function mockOwsapList(): Promise<OwsapList> {
+  return Promise.resolve({
+    instances: mockOwsap.map((item) => ({ ...item })),
+    source: "ow",
+    owAvailable: true,
+    registryPath: "/home/demo/.openwork/instances",
+    message: null,
+  });
+}
+
+function mockOwsapKill(id: string): Promise<string> {
+  if (!OWSAP_ID.test(id)) return Promise.reject("Invalid OWSAP instance id.");
+  const item = mockOwsap.find((entry) => entry.id === id);
+  if (!item) return Promise.reject(`No OWSAP instance \`${id}\`; try \`ow ps\`.`);
+  item.state = "exited";
+  item.pid = 0;
+  item.exitCode = null;
+  return Promise.resolve(`stopped instance ${id}`);
+}
+
+function mockOwsapLogs(id: string): Promise<OwsapLogs> {
+  if (!OWSAP_ID.test(id)) return Promise.reject("Invalid OWSAP instance id.");
+  const item = mockOwsap.find((entry) => entry.id === id);
+  if (!item) return Promise.reject(`No logs for instance \`${id}\`; try \`ow ps\`.`);
+  return Promise.resolve({
+    id,
+    text:
+      item.sandbox === "strong"
+        ? "owsap: strong sandbox ready (bubblewrap)\nhello from quarantine\n"
+        : "owsap: brokered worker (not a kernel sandbox)\ndone\n",
+    truncated: false,
+  });
 }
 
 export const api = {
@@ -760,5 +831,16 @@ export const api = {
     return isTauri
       ? invoke<UpdateResult>("install_update", { taskId })
       : mockInstallUpdate(taskId);
+  },
+  // OWSAP: dedicated Tauri commands with validated ids; the frontend
+  // never builds shell lines for ps/inspect/kill/logs.
+  owsapList(owPath: string): Promise<OwsapList> {
+    return isTauri ? invoke<OwsapList>("owsap_list", { owPath }) : mockOwsapList();
+  },
+  owsapKill(owPath: string, id: string): Promise<string> {
+    return isTauri ? invoke<string>("owsap_kill", { owPath, id }) : mockOwsapKill(id);
+  },
+  owsapLogs(owPath: string, id: string): Promise<OwsapLogs> {
+    return isTauri ? invoke<OwsapLogs>("owsap_logs", { owPath, id }) : mockOwsapLogs(id);
   },
 };

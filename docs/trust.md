@@ -73,6 +73,18 @@ developer's own app: permissions are enforced and secrets injected,
 but no consent prompt appears. `ow test` and `ow repl` do not apply
 a manifest; they are development tools running your own code.
 
+## Trusted publishers
+
+Permission consent (above) is per app. Publisher consent is separate
+and per signing key: `ow verify` reports a signed app as **trusted**
+only when its publisher fingerprint was recorded explicitly with
+`ow trust publisher <fingerprint>` (persisted in
+`~/.openwork/trusted-publishers.tsv`); an intact signature by an
+unknown key is reported as **untrusted**, and a revoked key
+(`~/.openwork/revoked.tsv`) fails verification even if it was
+trusted. Key rotation (`ow keygen --rotate`) archives the old key and
+never trusts the new one automatically. See [identity.md](identity.md).
+
 ## What is enforced, honestly
 
 Enforced by `ow`:

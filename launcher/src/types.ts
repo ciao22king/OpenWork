@@ -7,6 +7,7 @@ export type View =
   | "environment"
   | "favorites"
   | "activity"
+  | "instances"
   | "updates"
   | "terminal"
   | "settings"
@@ -245,4 +246,46 @@ export interface UpdateResult {
   needsConfirmation: boolean;
   message: string;
   detail: string;
+}
+
+// OWSAP quarantine instances (registry: $OW_HOME/instances/*.json,
+// default ~/.openwork/instances; listed via `ow ps` + `ow inspect --json`
+// when the CLI is available, since `ow ps` has no --json mode).
+export type OwsapState =
+  | "starting"
+  | "running"
+  | "suspended"
+  | "stopping"
+  | "crashed"
+  | "killed-limit"
+  | "exited";
+
+export interface OwsapInstance {
+  id: string;
+  app: string;
+  appHash: string;
+  pid: number;
+  state: OwsapState;
+  /** Unix seconds; 0 when unknown (row parsed from `ow ps` only). */
+  startedUnix: number;
+  exitCode: number | null;
+  /** "strong" (bubblewrap) or "brokered" (not a kernel sandbox). */
+  sandbox: string;
+  attempts: number;
+  detail: string;
+}
+
+export interface OwsapList {
+  instances: OwsapInstance[];
+  /** "ow" = ow ps + ow inspect --json, "registry" = read from disk. */
+  source: string;
+  owAvailable: boolean;
+  registryPath: string;
+  message: string | null;
+}
+
+export interface OwsapLogs {
+  id: string;
+  text: string;
+  truncated: boolean;
 }
